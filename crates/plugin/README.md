@@ -42,16 +42,24 @@ The venue's streams are `MyAdapter::streams()` in its order, so the first is
 the stream whose trades feed the session's bars. `session` must equal what the
 adapter's `session()` returns, or the host refuses its adapters.
 
-Build the plugin with the workspace `ffi` profile, or any profile with
-`panic = "unwind"`:
+Build the plugin with a profile that sets `panic = "unwind"`. Cargo reads
+profiles only from the root of the workspace it builds, so a plugin in its own
+repository defines one in its root `Cargo.toml`, as this workspace does:
+
+```toml
+[profile.ffi]
+inherits = "release"
+panic = "unwind"
+```
 
 ```bash
 cargo build --profile ffi -p my-plugin
 ```
 
 Every entry point catches a panic, returns `POLARIS_PLUGIN_ERR_PANIC` and
-poisons the handle it happened on. A plugin built with `panic = "abort"`,
-the workspace `release` setting, aborts the host process on a panic instead.
+poisons the handle it happened on. A plugin built with `panic = "abort"`, as
+this workspace's `release` profile sets, aborts the host process on a panic
+instead.
 
 ## Hosting a plugin
 

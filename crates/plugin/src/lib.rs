@@ -13,9 +13,9 @@
 //!
 //! The crate depends on the adapter seam and the record types only, so a
 //! plugin crate links nothing of the datafeed runtime. A plugin catches every
-//! panic at its entry points, which needs a build with `panic = "unwind"`,
-//! such as the workspace `ffi` profile. The C view of these types is part of
-//! `polaris_abi.h` in `polaris-datafeed-ffi`.
+//! panic at its entry points, which needs a build with `panic = "unwind"`
+//! from a profile the plugin's own workspace defines. The C view of these
+//! types is part of `polaris_abi.h` in `polaris-datafeed-ffi`.
 
 mod abi;
 pub mod export;

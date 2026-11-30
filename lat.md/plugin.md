@@ -60,9 +60,9 @@ A plugin status other than success, or a record the host cannot rebuild, sets th
 
 ## Panics and the ffi profile
 
-Catching a panic needs `panic = "unwind"`. A plugin's cdylib builds with the root `ffi` profile, which inherits `release` and unwinds; built with `abort`, a plugin panic ends the host process.
+Catching a panic needs `panic = "unwind"`. Built with `abort`, as the workspace `release` profile sets, a plugin panic ends the host process.
 
-The header states this on `POLARIS_PLUGIN_ERR_PANIC` and the crate README gives the build command.
+Cargo reads profiles only from the root of the workspace it builds. A plugin in this workspace builds with the root `ffi` profile, which inherits `release` and unwinds; a plugin in another repository defines such a profile in its own root manifest. The header states the need on `POLARIS_PLUGIN_ERR_PANIC`, and the crate README gives the profile and the build command.
 
 ## Header
 

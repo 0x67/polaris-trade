@@ -29,9 +29,9 @@ pub const POLARIS_PLUGIN_ERR_CONFIG: i32 = -2;
 
 /// A Rust panic was caught at the entry point. A handle it happened on is
 /// poisoned: every later call on it returns this status, and `destroy` still
-/// frees it. Only a plugin built with `panic = "unwind"` (the workspace `ffi`
-/// profile) returns it; a plugin built with `panic = "abort"` aborts the host
-/// process instead.
+/// frees it. Only a plugin built with `panic = "unwind"`, from a profile its
+/// own workspace defines, returns it; a plugin built with `panic = "abort"`
+/// aborts the host process instead.
 pub const POLARIS_PLUGIN_ERR_PANIC: i32 = -3;
 
 /// `venue` and `session` only: the session model names a zone other than the
