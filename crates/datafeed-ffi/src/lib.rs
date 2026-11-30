@@ -25,7 +25,7 @@ pub use polaris_plugin::PolarisRecord;
 /// Version of this ABI. It changes when an exported signature, a struct
 /// layout or the meaning of a status changes. `polaris_abi_version` returns
 /// the version the loaded library was built with.
-pub const POLARIS_ABI_VERSION: u32 = 1;
+pub const POLARIS_ABI_VERSION: u32 = 2;
 
 /// Success.
 pub const POLARIS_OK: i32 = 0;
@@ -46,8 +46,9 @@ pub const POLARIS_ERR_CONFIG: i32 = -2;
 /// The replay file or the live connection did not open, or failed while open.
 pub const POLARIS_ERR_SOURCE: i32 = -3;
 
-/// The session stopped on a capture tap fault or a session anchor it could
-/// not resolve.
+/// The session stopped on a capture tap fault, a session anchor it could
+/// not resolve, or a venue adapter fault: a plugin adapter failed a call or
+/// handed out a record the host cannot read.
 pub const POLARIS_ERR_SESSION: i32 = -4;
 
 /// `polaris_feed_close` could not finish the capture: close the open file or

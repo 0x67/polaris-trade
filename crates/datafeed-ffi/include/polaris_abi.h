@@ -11,7 +11,7 @@
  layout or the meaning of a status changes. `polaris_abi_version` returns
  the version the loaded library was built with.
  */
-#define POLARIS_ABI_VERSION 1
+#define POLARIS_ABI_VERSION 2
 
 /*
  Success.
@@ -43,8 +43,9 @@
 #define POLARIS_ERR_SOURCE -3
 
 /*
- The session stopped on a capture tap fault or a session anchor it could
- not resolve.
+ The session stopped on a capture tap fault, a session anchor it could
+ not resolve, or a venue adapter fault: a plugin adapter failed a call or
+ handed out a record the host cannot read.
  */
 #define POLARIS_ERR_SESSION -4
 
