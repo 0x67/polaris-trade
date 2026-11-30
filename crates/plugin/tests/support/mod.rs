@@ -15,7 +15,7 @@ use proto_nasdaq::adapter::{Config, NasdaqAdapter};
 pub const VENUE_ID: u16 = 2;
 
 /// The session model NASDAQ declares, New York midnight.
-pub const SESSION: SessionModel = SessionModel {
+const SESSION: SessionModel = SessionModel {
     roll: RollModel::DailyZoned {
         tz: "America/New_York",
         local_ns: 0,

@@ -104,7 +104,7 @@ A panic inside `feed` returns `POLARIS_PLUGIN_ERR_PANIC`, every later call on th
 
 Through the host wrapper, a panic and a malformed record each set the typed fault after the events drained before them, and nothing is emitted after it.
 
-[[crates/plugin/src/tests.rs#a_panic_faults_the_host_adapter]] expects `AdapterFault::Panicked` and zero counters from the poisoned handle, and `a_malformed_record_faults_the_host_adapter` expects `MalformedRecord` with the `Control` rtype and length after one good event. `the_host_adapter_runs_the_plugin_adapter` checks the events, counters and anchor against the same adapter run natively, `null_pointers_return_the_null_status` passes NULL to every pointer argument, and `a_refused_config_returns_the_config_status` refuses invalid and non-UTF-8 configs.
+[[crates/plugin/src/tests.rs#a_panic_faults_the_host_adapter]] expects `AdapterFault::Panicked` and zero counters from the poisoned handle, and `a_malformed_record_faults_the_host_adapter` expects `MalformedRecord` with the `Control` rtype and length after one good event. `a_later_failure_keeps_the_first_fault` swaps in a `stats` entry that returns an unknown status, and after a malformed record expects zero counters and the `MalformedRecord` fault, not the later `Status`. `the_host_adapter_runs_the_plugin_adapter` checks the events, counters and anchor against the same adapter run natively, `null_pointers_return_the_null_status` passes NULL to every pointer argument, and `a_refused_config_returns_the_config_status` refuses invalid and non-UTF-8 configs.
 
 ### Version checked first
 
@@ -116,7 +116,7 @@ A vtable of another ABI version is refused with both versions named, before any 
 
 The NASDAQ adapter exported through `export_adapter!` and run through `PluginAdapter` emits the same events, counters, record types and session as the same adapter boxed as a native `DynAdapter`.
 
-[[crates/plugin/tests/nasdaq_plugin.rs#nasdaq_through_the_plugin_matches_the_native_adapter]] feeds the venue crate's ITCH prefix fixture (14,348 frames of definitions, trading states and a system event), then the order-book reference fixture's 34 book messages, and sets a New York anchor on both adapters between them. It compares every event in order and requires every frame decoded and order events present. `the_plugin_declares_the_nasdaq_venue` checks the venue fields the plugin hands the host.
+[[crates/plugin/tests/nasdaq_plugin.rs#nasdaq_through_the_plugin_matches_the_native_adapter]] feeds the venue crate's ITCH prefix fixture (14,348 frames of definitions, trading states and a system event), then the order-book reference fixture's 34 book messages, and sets a New York anchor on both adapters between them. It compares every event in order and requires every frame decoded and order events present.
 
 ## Bench
 

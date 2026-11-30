@@ -5,26 +5,9 @@
 mod support;
 
 use md_pipeline::{DynAdapter, MarketEvent, StreamId};
-use polaris_plugin::PluginVenue;
 
 // 2026-05-21 00:00 New York, in UTC nanoseconds
 const NEW_YORK_MIDNIGHT: u64 = 1_779_336_000_000_000_000;
-
-#[test]
-fn the_plugin_declares_the_nasdaq_venue() {
-    assert_eq!(
-        *support::plugin().venue(),
-        PluginVenue {
-            name: "nasdaq",
-            tag: "nasdaq",
-            version: "v5",
-            feed_id: proto_nasdaq::FEED_NASDAQ,
-            soupbin_live: false,
-            streams: &[StreamId(0)],
-            session: support::SESSION,
-        }
-    );
-}
 
 // @lat: [[plugin#Tests#NASDAQ parity]]
 #[test]

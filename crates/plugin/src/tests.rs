@@ -350,11 +350,6 @@ fn a_panic_faults_the_host_adapter() {
     assert_eq!(out.len(), 1);
     assert_eq!(adapter.fault(), Some(AdapterFault::Panicked));
     assert_eq!(DynAdapter::stats(&adapter), AdapterStats::default());
-    assert_eq!(
-        adapter.fault(),
-        Some(AdapterFault::Panicked),
-        "the first fault stays"
-    );
 }
 
 // A record the host cannot read ends the adapter after the records before it.
@@ -368,6 +363,33 @@ fn a_malformed_record_faults_the_host_adapter() {
     adapter.drain_into(&mut out);
 
     assert_eq!(out.len(), 1);
+    assert_eq!(
+        adapter.fault(),
+        Some(AdapterFault::MalformedRecord {
+            rtype: Some(rtype::CONTROL),
+            len: size_of::<Control>(),
+        })
+    );
+}
+
+// A failed `stats` after a malformed record leaves the record's fault, the cause.
+#[test]
+fn a_later_failure_keeps_the_first_fault() {
+    extern "C" fn failing_stats(_: *mut PolarisAdapter, _: *mut PolarisAdapterStats) -> i32 {
+        -9
+    }
+    static FAILING: OnceLock<PolarisAdapterVtable> = OnceLock::new();
+    let failing = FAILING.get_or_init(|| PolarisAdapterVtable {
+        stats: Some(failing_stats),
+        ..*vtable()
+    });
+    // SAFETY: every other entry is this binary's own export.
+    let plugin = unsafe { Plugin::new(failing) }.expect("the plugin loads");
+    let mut adapter = plugin.create(c"3").expect("the adapter builds");
+    DynAdapter::feed(&mut adapter, StreamId(0), b"bad", 1, 1);
+    adapter.drain_into(&mut Vec::new());
+
+    assert_eq!(DynAdapter::stats(&adapter), AdapterStats::default());
     assert_eq!(
         adapter.fault(),
         Some(AdapterFault::MalformedRecord {
