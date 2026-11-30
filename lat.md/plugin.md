@@ -2,7 +2,7 @@
 
 `polaris-plugin` under `crates/plugin/` is a versioned C ABI for venue adapters, so a closed adapter can be delivered as a shared library that an open host loads at run time.
 
-A plugin crate turns its [[pipeline#Venue adapter seam]] adapter into a vtable with one macro. On the host side the crate checks the vtable and drives one adapter of it as a `DynAdapter`, which the session runner runs like any built-in venue. This crate has no loader: the datafeed's loader opens the shared library, finds the entry symbol and hands its vtable to [[crates/plugin/src/host.rs#Plugin#new]].
+A plugin crate turns its [[pipeline#Venue adapter seam]] adapter into a vtable with one macro. On the host side the crate checks the vtable and drives one adapter of it as a `DynAdapter`, which the session runner runs like any built-in venue. This crate has no loader: the datafeed's loader opens the shared library, finds the entry symbol and hands the pointer it returns to [[crates/plugin/src/host.rs#Plugin#new]].
 
 ## Placement
 
@@ -16,7 +16,7 @@ A third-party adapter crate pins `polaris-plugin` by git tag and links nothing o
 
 The plugin ABI has its own `POLARIS_PLUGIN_ABI_VERSION`, 1, apart from the embedding API's `POLARIS_ABI_VERSION`, so a change to one does not refuse every build of the other.
 
-It moves when the vtable, a struct one of its entries takes, the meaning of a status, or the layout of a record in `md_events.h` changes. A change to `polaris_record` or `polaris_record_header` moves both versions. There is no negotiation: [[crates/plugin/src/host.rs#Plugin#new]] reads `abi_version`, the vtable's first field, before anything else and refuses a mismatch with `PluginError::AbiVersion`, which names both versions.
+It moves when the vtable, a struct one of its entries takes, the meaning of a status, or the layout of a record in `md_events.h` changes. A change to `polaris_record` or `polaris_record_header` moves both versions. There is no negotiation: [[crates/plugin/src/host.rs#Plugin#new]] refuses a NULL pointer, reads `abi_version`, the vtable's first field, as four bytes before anything else, and refuses a mismatch with `PluginError::AbiVersion`, which names both versions. It forms a reference to the vtable only after the version matches, because a vtable of another version may be smaller than this one.
 
 ## Vtable
 
@@ -47,6 +47,8 @@ Strings and arrays a plugin hands out sit in its static storage while its librar
 ## Host wrapper
 
 [[crates/plugin/src/host.rs#PluginAdapter]] is one plugin adapter as a `DynAdapter`. It reads the record types and session model once at create, calls the plugin per `feed` and per `drain`, and frees the handle on drop.
+
+`Plugin::new` also refuses a misaligned vtable and one with a NULL entry, then copies the nine entries into non-optional function pointers, so no later call checks for a missing entry.
 
 Every drained record goes through [[crates/plugin/src/host/decode.rs#event]] before it becomes a `MarketEvent`: the rtype must name a variant, the length must equal that record's size and its header's `length` words, and every enum field must hold one of its variants. A list of each enum's variants in an exhaustive match stops the build when md-events adds one. A record that fails, or a NULL or misaligned array, faults the adapter, so a bad record from a plugin is an error and never undefined behavior. The wrapper is `!Send`, as a handle stays on the thread that created it.
 
@@ -108,7 +110,7 @@ Through the host wrapper, a panic and a malformed record each set the typed faul
 
 A vtable of another ABI version is refused with both versions named, before any other field is read.
 
-[[crates/plugin/src/tests.rs#another_abi_version_is_refused_before_any_entry_is_read]] leaves every entry NULL, so a host that read past `abi_version` would report a missing entry instead. `a_null_entry_is_refused_at_load` expects `MissingEntry` for a NULL `destroy`.
+[[crates/plugin/src/tests.rs#another_abi_version_is_refused_before_any_entry_is_read]] passes a full-size vtable with every entry NULL, so a host that checked entries first would report a missing entry, and a vtable of four bytes, the version alone, on which Miri reports a host that forms a reference to this version's layout. `an_unusable_vtable_is_refused_at_load` expects `Invalid` for a NULL and a misaligned vtable and `MissingEntry` for a NULL `destroy`.
 
 ### NASDAQ parity
 

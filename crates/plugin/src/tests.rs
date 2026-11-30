@@ -158,8 +158,8 @@ fn vtable() -> &'static PolarisAdapterVtable {
 }
 
 fn plugin() -> Plugin {
-    // SAFETY: the vtable comes from this binary's own export.
-    unsafe { Plugin::new(vtable()) }.expect("the test plugin loads")
+    // SAFETY: the entry is this binary's own export and returns its static vtable.
+    unsafe { Plugin::new(polaris_adapter_entry()) }.expect("the test plugin loads")
 }
 
 /// A handle from the raw `create` entry.
@@ -426,7 +426,7 @@ fn a_refused_config_returns_the_config_status() {
     ));
 }
 
-// Every other entry is NULL: a host reading past `abi_version` reports a missing entry.
+// NULL entries catch an entry check run first; Miri sees a read past the bare version.
 // @lat: [[plugin#Tests#Version checked first]]
 #[test]
 fn another_abi_version_is_refused_before_any_entry_is_read() {
@@ -442,31 +442,63 @@ fn another_abi_version_is_refused_before_any_entry_is_read() {
         set_session_anchor: None,
         destroy: None,
     };
-    // SAFETY: the host reads only the version of a vtable of another version.
-    let err = unsafe { Plugin::new(&OTHER) }.err();
-    assert!(
-        matches!(
-            err,
-            Some(PluginError::AbiVersion {
-                found: 2,
-                expected: 1
-            })
-        ),
-        "{err:?}"
-    );
+    static SHORT: u32 = POLARIS_PLUGIN_ABI_VERSION + 1;
+    for other in [&raw const OTHER, (&raw const SHORT).cast()] {
+        // SAFETY: each starts with a version of four readable bytes.
+        let err = unsafe { Plugin::new(other) }.err();
+        assert!(
+            matches!(
+                err,
+                Some(PluginError::AbiVersion {
+                    found: 2,
+                    expected: 1
+                })
+            ),
+            "{err:?}"
+        );
+    }
 }
 
 #[test]
-fn a_null_entry_is_refused_at_load() {
+fn an_unusable_vtable_is_refused_at_load() {
     static MISSING: OnceLock<PolarisAdapterVtable> = OnceLock::new();
     let missing = MISSING.get_or_init(|| PolarisAdapterVtable {
         destroy: None,
         ..*vtable()
     });
-    // SAFETY: every other entry is this binary's own export.
-    let err = unsafe { Plugin::new(missing) }.err();
+    // A vtable of this version one byte past an 8-byte boundary.
+    let mut words = [0_u64; 1 + size_of::<PolarisAdapterVtable>() / 8];
+    let misaligned = words.as_mut_ptr().cast::<u8>().wrapping_add(1);
+    // SAFETY: `misaligned` is one byte into `words`, which has room for a vtable after it.
+    unsafe {
+        misaligned
+            .cast::<u32>()
+            .write_unaligned(POLARIS_PLUGIN_ABI_VERSION);
+    }
+
+    // SAFETY: NULL, a version on a misaligned pointer, and this binary's own entries but one.
+    let errs = unsafe {
+        [
+            Plugin::new(ptr::null()).err(),
+            Plugin::new(misaligned.cast_const().cast()).err(),
+            Plugin::new(missing).err(),
+        ]
+    };
     assert!(
-        matches!(err, Some(PluginError::MissingEntry { entry: "destroy" })),
-        "{err:?}"
+        matches!(
+            errs,
+            [
+                Some(PluginError::Invalid {
+                    entry: "polaris_adapter_entry",
+                    what: "a NULL vtable"
+                }),
+                Some(PluginError::Invalid {
+                    entry: "polaris_adapter_entry",
+                    what: "a misaligned vtable"
+                }),
+                Some(PluginError::MissingEntry { entry: "destroy" }),
+            ]
+        ),
+        "{errs:?}"
     );
 }

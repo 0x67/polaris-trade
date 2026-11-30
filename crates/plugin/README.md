@@ -59,8 +59,9 @@ the workspace `release` setting, aborts the host process on a panic instead.
 use md_pipeline::DynAdapter;
 use polaris_plugin::Plugin;
 
-// SAFETY: the vtable comes from a loaded plugin library that stays loaded.
-let plugin = unsafe { Plugin::new(vtable) }?;
+// SAFETY: `entry` is the `polaris_adapter_entry` of a plugin library that
+// stays loaded.
+let plugin = unsafe { Plugin::new(entry()) }?;
 let venue = plugin.venue();
 let mut adapter = plugin.create(c"{\"venue_id\": 2, \"session_midnight_ns\": 0}")?;
 adapter.feed(venue.streams[0], payload, ts_recv, venue_seq);
@@ -68,8 +69,10 @@ adapter.drain_into(&mut events);
 if let Some(fault) = adapter.fault() { /* the adapter stopped */ }
 ```
 
-`Plugin::new` reads `abi_version` before any other field and refuses a vtable
-of another `POLARIS_PLUGIN_ABI_VERSION`, naming both versions. Every record a
+`Plugin::new` takes the pointer the entry returns, refuses NULL, and reads
+`abi_version` before it reads any other field or forms a reference to the
+vtable. It refuses a vtable of another `POLARIS_PLUGIN_ABI_VERSION`, naming
+both versions, and a misaligned one or one with a NULL entry. Every record a
 plugin hands out is checked (rtype, length, enum fields) before it becomes a
 `MarketEvent`; a bad one, a panic, or any failed call sets the adapter's
 `AdapterFault`, and the datafeed session runner ends the session on it.

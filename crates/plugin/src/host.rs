@@ -20,9 +20,9 @@ use md_pipeline::{
 
 use crate::abi::{
     POLARIS_CLOSURE_NONE, POLARIS_CLOSURE_WEEKEND, POLARIS_PLUGIN_ABI_VERSION,
-    POLARIS_PLUGIN_ERR_NULL, POLARIS_PLUGIN_ERR_PANIC, POLARIS_PLUGIN_OK, POLARIS_ROLL_CONTINUOUS,
-    POLARIS_ROLL_DAILY_FIXED, POLARIS_ROLL_DAILY_ZONED, PolarisAdapter, PolarisAdapterStats,
-    PolarisAdapterVtable, PolarisRecord, PolarisSessionModel, PolarisVenue,
+    POLARIS_PLUGIN_ERR_PANIC, POLARIS_PLUGIN_OK, POLARIS_ROLL_CONTINUOUS, POLARIS_ROLL_DAILY_FIXED,
+    POLARIS_ROLL_DAILY_ZONED, PolarisAdapter, PolarisAdapterStats, PolarisAdapterVtable,
+    PolarisRecord, PolarisSessionModel, PolarisVenue,
 };
 
 /// Why the host refused a plugin or one of its adapters.
@@ -53,8 +53,9 @@ pub enum PluginError {
         /// The status it returned.
         status: i32,
     },
-    /// An entry returned `POLARIS_PLUGIN_OK` but handed out data the host
-    /// cannot use.
+    /// An entry handed out data the host cannot use: `polaris_adapter_entry`
+    /// a NULL or misaligned vtable, or another entry bad data along with
+    /// `POLARIS_PLUGIN_OK`.
     #[error("plugin entry {entry} handed out {what}")]
     Invalid {
         /// The entry's field name.
@@ -89,45 +90,80 @@ pub struct PluginVenue {
 /// A plugin whose vtable passed the version check, with the venue it declares.
 #[derive(Clone, Copy)]
 pub struct Plugin {
-    vtable: &'static PolarisAdapterVtable,
+    entries: Entries,
     venue: PluginVenue,
 }
 
+/// The vtable's entries, every one checked non-NULL by [`Plugin::new`].
+#[derive(Clone, Copy)]
+struct Entries {
+    venue: unsafe extern "C" fn(*mut PolarisVenue) -> i32,
+    create: unsafe extern "C" fn(*const c_char, *mut *mut PolarisAdapter) -> i32,
+    record_types: unsafe extern "C" fn(*mut PolarisAdapter, *mut *const u8, *mut usize) -> i32,
+    session: unsafe extern "C" fn(*mut PolarisAdapter, *mut PolarisSessionModel) -> i32,
+    feed: unsafe extern "C" fn(*mut PolarisAdapter, u16, *const u8, usize, u64, u64) -> i32,
+    drain: unsafe extern "C" fn(*mut PolarisAdapter, *mut *const PolarisRecord, *mut usize) -> i32,
+    stats: unsafe extern "C" fn(*mut PolarisAdapter, *mut PolarisAdapterStats) -> i32,
+    set_session_anchor: unsafe extern "C" fn(*mut PolarisAdapter, u64) -> i32,
+    destroy: unsafe extern "C" fn(*mut PolarisAdapter) -> i32,
+}
+
+impl Entries {
+    /// Fails on the first NULL entry in vtable order, naming it.
+    fn new(vtable: &PolarisAdapterVtable) -> Result<Self, PluginError> {
+        let missing = |entry| PluginError::MissingEntry { entry };
+        Ok(Entries {
+            venue: vtable.venue.ok_or_else(|| missing("venue"))?,
+            create: vtable.create.ok_or_else(|| missing("create"))?,
+            record_types: vtable.record_types.ok_or_else(|| missing("record_types"))?,
+            session: vtable.session.ok_or_else(|| missing("session"))?,
+            feed: vtable.feed.ok_or_else(|| missing("feed"))?,
+            drain: vtable.drain.ok_or_else(|| missing("drain"))?,
+            stats: vtable.stats.ok_or_else(|| missing("stats"))?,
+            set_session_anchor: vtable
+                .set_session_anchor
+                .ok_or_else(|| missing("set_session_anchor"))?,
+            destroy: vtable.destroy.ok_or_else(|| missing("destroy"))?,
+        })
+    }
+}
+
 impl Plugin {
-    /// Checks `abi_version` first, then that no entry is NULL, then reads the venue.
+    /// Loads the vtable a plugin's `polaris_adapter_entry` returned, reading
+    /// `abi_version` before any other field and before forming a reference.
     ///
     /// # Safety
-    /// `vtable` behaves as `polaris_abi.h` documents, and its library stays
-    /// loaded for the rest of the process: its strings, arrays and functions
-    /// are used as `'static`.
+    /// `vtable` is NULL or starts with four readable bytes of ABI version, and
+    /// at this version is the vtable `polaris_abi.h` documents. Its library
+    /// stays loaded: its strings, arrays and functions are used as `'static`.
     ///
     /// # Errors
-    /// [`PluginError::AbiVersion`] naming both versions, a `MissingEntry`, or a
-    /// `Failed` or `Invalid` venue entry.
-    pub unsafe fn new(vtable: &'static PolarisAdapterVtable) -> Result<Self, PluginError> {
-        if vtable.abi_version != POLARIS_PLUGIN_ABI_VERSION {
+    /// [`PluginError::AbiVersion`] naming both versions, `MissingEntry`, `Invalid` or `Failed`.
+    pub unsafe fn new(vtable: *const PolarisAdapterVtable) -> Result<Self, PluginError> {
+        let invalid = |what| PluginError::Invalid {
+            entry: "polaris_adapter_entry",
+            what,
+        };
+        if vtable.is_null() {
+            return Err(invalid("a NULL vtable"));
+        }
+        // SAFETY: non-null, and a vtable of any ABI version starts with its `u32` version, so these
+        // four bytes are readable whatever layout follows; the read needs no alignment.
+        let abi_version = unsafe { (&raw const (*vtable).abi_version).read_unaligned() };
+        if abi_version != POLARIS_PLUGIN_ABI_VERSION {
             return Err(PluginError::AbiVersion {
-                found: vtable.abi_version,
+                found: abi_version,
                 expected: POLARIS_PLUGIN_ABI_VERSION,
             });
         }
-        let entries = [
-            ("venue", vtable.venue.is_some()),
-            ("create", vtable.create.is_some()),
-            ("record_types", vtable.record_types.is_some()),
-            ("session", vtable.session.is_some()),
-            ("feed", vtable.feed.is_some()),
-            ("drain", vtable.drain.is_some()),
-            ("stats", vtable.stats.is_some()),
-            ("set_session_anchor", vtable.set_session_anchor.is_some()),
-            ("destroy", vtable.destroy.is_some()),
-        ];
-        if let Some(&(entry, _)) = entries.iter().find(|(_, set)| !set) {
-            return Err(PluginError::MissingEntry { entry });
+        if !vtable.is_aligned() {
+            return Err(invalid("a misaligned vtable"));
         }
-        // SAFETY: the caller vouches for the vtable and for the library staying loaded.
-        let venue = unsafe { read_venue(vtable) }?;
-        Ok(Plugin { vtable, venue })
+        // SAFETY: non-null, aligned, and of this version's layout, as the caller vouches.
+        let entries = Entries::new(unsafe { &*vtable })?;
+        // SAFETY: the caller vouches for the plugin and for its library staying loaded.
+        let venue = unsafe { read_venue(entries.venue) }?;
+        Ok(Plugin { entries, venue })
     }
 
     /// The venue the plugin declared.
@@ -146,12 +182,9 @@ impl Plugin {
     /// a session model other than the venue's.
     pub fn create(&self, config_json: &CStr) -> Result<PluginAdapter, PluginError> {
         let mut handle = ptr::null_mut();
-        let status = match self.vtable.create {
-            // SAFETY: `config_json` is NUL-terminated and outlives the call, and `handle` is a
-            // local the entry writes once.
-            Some(create) => unsafe { create(config_json.as_ptr(), &raw mut handle) },
-            None => POLARIS_PLUGIN_ERR_NULL,
-        };
+        // SAFETY: `config_json` is NUL-terminated and outlives the call, and `handle` is a local
+        // the entry writes once.
+        let status = unsafe { (self.entries.create)(config_json.as_ptr(), &raw mut handle) };
         succeeded("create", status)?;
         let handle = NonNull::new(handle).ok_or(PluginError::Invalid {
             entry: "create",
@@ -159,7 +192,7 @@ impl Plugin {
         })?;
         // dropping the adapter on an error below destroys the handle
         let mut adapter = PluginAdapter {
-            vtable: self.vtable,
+            entries: self.entries,
             handle,
             record_types: &[],
             session: self.venue.session,
@@ -183,7 +216,7 @@ impl Plugin {
 /// plugin's handle. It stays on the thread that created it, as the plugin ABI
 /// requires of a handle.
 pub struct PluginAdapter {
-    vtable: &'static PolarisAdapterVtable,
+    entries: Entries,
     handle: NonNull<PolarisAdapter>,
     record_types: &'static [u8],
     session: SessionModel,
@@ -195,12 +228,9 @@ impl PluginAdapter {
     fn read_record_types(&self) -> Result<&'static [u8], PluginError> {
         let mut types = ptr::null();
         let mut len = 0;
-        let status = match self.vtable.record_types {
-            // SAFETY: the handle is live and no other call holds it; `types` and `len` are locals.
-            Some(record_types) => unsafe {
-                record_types(self.handle.as_ptr(), &raw mut types, &raw mut len)
-            },
-            None => POLARIS_PLUGIN_ERR_NULL,
+        // SAFETY: the handle is live and no other call holds it; `types` and `len` are locals.
+        let status = unsafe {
+            (self.entries.record_types)(self.handle.as_ptr(), &raw mut types, &raw mut len)
         };
         succeeded("record_types", status)?;
         if len == 0 {
@@ -219,11 +249,8 @@ impl PluginAdapter {
 
     fn read_session(&self) -> Result<SessionModel, PluginError> {
         let mut out = PolarisSessionModel::default();
-        let status = match self.vtable.session {
-            // SAFETY: the handle is live and no other call holds it; `out` is a local.
-            Some(session) => unsafe { session(self.handle.as_ptr(), &raw mut out) },
-            None => POLARIS_PLUGIN_ERR_NULL,
-        };
+        // SAFETY: the handle is live and no other call holds it; `out` is a local.
+        let status = unsafe { (self.entries.session)(self.handle.as_ptr(), &raw mut out) };
         succeeded("session", status)?;
         // SAFETY: the zone, if any, is a static string of the loaded library.
         unsafe { rust_session(&out) }.ok_or(PluginError::Invalid {
@@ -268,20 +295,17 @@ impl DynAdapter for PluginAdapter {
         if self.fault.get().is_some() {
             return;
         }
-        let status = match self.vtable.feed {
-            // SAFETY: the handle is live and no other call holds it; `payload` is valid for its
-            // length for the call.
-            Some(feed) => unsafe {
-                feed(
-                    self.handle.as_ptr(),
-                    stream.0,
-                    payload.as_ptr(),
-                    payload.len(),
-                    ts_recv,
-                    venue_seq,
-                )
-            },
-            None => POLARIS_PLUGIN_ERR_NULL,
+        // SAFETY: the handle is live and no other call holds it; `payload` is valid for its length
+        // for the call.
+        let status = unsafe {
+            (self.entries.feed)(
+                self.handle.as_ptr(),
+                stream.0,
+                payload.as_ptr(),
+                payload.len(),
+                ts_recv,
+                venue_seq,
+            )
         };
         self.faulted_by(status);
     }
@@ -292,13 +316,10 @@ impl DynAdapter for PluginAdapter {
         }
         let mut records = ptr::null();
         let mut written = 0;
-        let status = match self.vtable.drain {
-            // SAFETY: the handle is live and no other call holds it; `records` and `written` are
-            // locals.
-            Some(drain) => unsafe {
-                drain(self.handle.as_ptr(), &raw mut records, &raw mut written)
-            },
-            None => POLARIS_PLUGIN_ERR_NULL,
+        // SAFETY: the handle is live and no other call holds it; `records` and `written` are
+        // locals.
+        let status = unsafe {
+            (self.entries.drain)(self.handle.as_ptr(), &raw mut records, &raw mut written)
         };
         if self.faulted_by(status) {
             return;
@@ -327,11 +348,8 @@ impl DynAdapter for PluginAdapter {
     /// Zero counters when the plugin fails the call, which also sets the fault.
     fn stats(&self) -> AdapterStats {
         let mut counters = PolarisAdapterStats::default();
-        let status = match self.vtable.stats {
-            // SAFETY: the handle is live and no other call holds it; `counters` is a local.
-            Some(stats) => unsafe { stats(self.handle.as_ptr(), &raw mut counters) },
-            None => POLARIS_PLUGIN_ERR_NULL,
-        };
+        // SAFETY: the handle is live and no other call holds it; `counters` is a local.
+        let status = unsafe { (self.entries.stats)(self.handle.as_ptr(), &raw mut counters) };
         let mut out = AdapterStats::default();
         if !self.faulted_by(status) {
             out.decoded = counters.decoded;
@@ -345,13 +363,8 @@ impl DynAdapter for PluginAdapter {
         if self.fault.get().is_some() {
             return;
         }
-        let status = match self.vtable.set_session_anchor {
-            // SAFETY: the handle is live and no other call holds it.
-            Some(set_session_anchor) => unsafe {
-                set_session_anchor(self.handle.as_ptr(), anchor_ns)
-            },
-            None => POLARIS_PLUGIN_ERR_NULL,
-        };
+        // SAFETY: the handle is live and no other call holds it.
+        let status = unsafe { (self.entries.set_session_anchor)(self.handle.as_ptr(), anchor_ns) };
         self.faulted_by(status);
     }
 
@@ -362,11 +375,8 @@ impl DynAdapter for PluginAdapter {
 
 impl Drop for PluginAdapter {
     fn drop(&mut self) {
-        let status = match self.vtable.destroy {
-            // SAFETY: the handle is live, and nothing uses it after this call.
-            Some(destroy) => unsafe { destroy(self.handle.as_ptr()) },
-            None => POLARIS_PLUGIN_ERR_NULL,
-        };
+        // SAFETY: the handle is live, and nothing uses it after this call.
+        let status = unsafe { (self.entries.destroy)(self.handle.as_ptr()) };
         if status != POLARIS_PLUGIN_OK {
             tracing::warn!(status, "plugin adapter destroy failed");
         }
@@ -382,14 +392,13 @@ fn succeeded(entry: &'static str, status: i32) -> Result<(), PluginError> {
 
 /// # Safety
 ///
-/// As [`Plugin::new`].
-unsafe fn read_venue(vtable: &PolarisAdapterVtable) -> Result<PluginVenue, PluginError> {
+/// As [`Plugin::new`], `venue` being that vtable's entry.
+unsafe fn read_venue(
+    venue: unsafe extern "C" fn(*mut PolarisVenue) -> i32,
+) -> Result<PluginVenue, PluginError> {
     let mut out = PolarisVenue::default();
-    let status = match vtable.venue {
-        // SAFETY: `out` is a local the entry writes once.
-        Some(venue) => unsafe { venue(&raw mut out) },
-        None => POLARIS_PLUGIN_ERR_NULL,
-    };
+    // SAFETY: `out` is a local the entry writes once.
+    let status = unsafe { venue(&raw mut out) };
     succeeded("venue", status)?;
     let invalid = |what| PluginError::Invalid {
         entry: "venue",

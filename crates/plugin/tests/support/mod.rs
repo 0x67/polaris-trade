@@ -54,8 +54,8 @@ fn config(json: &str) -> Option<Config> {
 
 /// The exported plugin, loaded by the host.
 pub fn plugin() -> Plugin {
-    // SAFETY: the entry returns this binary's own static vtable.
-    unsafe { Plugin::new(&*polaris_adapter_entry()) }.expect("the NASDAQ plugin loads")
+    // SAFETY: the entry is this binary's own export and returns its static vtable.
+    unsafe { Plugin::new(polaris_adapter_entry()) }.expect("the NASDAQ plugin loads")
 }
 
 /// The JSON a host hands `create`, and the native adapter of the same config.
