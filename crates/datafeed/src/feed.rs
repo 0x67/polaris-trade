@@ -109,8 +109,8 @@ impl<S: OutputSink> SinkSession<S> {
     /// # Errors
     ///
     /// Once the source ends, [`FeedError::Closed`], or the fault that ended
-    /// it (sink, tap, anchor, or source) once and then `Closed`. The records
-    /// routed before the end are already in the sink.
+    /// it (sink, tap, anchor, adapter, or source) once and then `Closed`. The
+    /// records routed before the end are already in the sink.
     pub fn poll(&mut self) -> Result<(), FeedError> {
         if self.ended {
             return Err(FeedError::Closed);
@@ -196,9 +196,9 @@ impl FeedSession {
     ///
     /// # Errors
     ///
-    /// A fault that ends the source (sink, tap, anchor, or source) returns
-    /// once, after the records routed before it; then every call returns
-    /// [`FeedError::Closed`].
+    /// A fault that ends the source (sink, tap, anchor, adapter, or source)
+    /// returns once, after the records routed before it; then every call
+    /// returns [`FeedError::Closed`].
     #[inline]
     pub fn poll(&mut self, out: &mut Vec<OwnedRecord>, max: usize) -> Result<usize, FeedError> {
         let queue = self.session.sink();

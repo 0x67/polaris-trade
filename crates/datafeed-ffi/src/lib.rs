@@ -3,9 +3,10 @@
 //! C ABI over [`datafeed::FeedSession`]. A host checks [`polaris_abi_version`]
 //! against the header it was compiled with, opens a session from a JSON
 //! config, polls stamped records into an array it owns, and closes the
-//! session. cbindgen generates `include/polaris_abi.h` from this file with
-//! `cbindgen.toml`, and `tests/header.rs` fails when the committed header
-//! differs from its output.
+//! session. cbindgen generates `include/polaris_abi.h` from this file and the
+//! plugin ABI in `polaris-plugin`'s `src/abi.rs` with `cbindgen.toml`, and
+//! `tests/header.rs` fails when the committed header differs from its output.
+//! [`PolarisRecord`] is that crate's, shared by both ABIs.
 //!
 //! The open, poll and close entry points catch a Rust panic and return
 //! [`POLARIS_ERR_PANIC`], which needs a library built with `panic = "unwind"`.
@@ -19,11 +20,12 @@ use std::{
 };
 
 use datafeed::{FeedError, FeedSession, FeedSessionBuilder, OwnedRecord, config::DatafeedConfig};
+pub use polaris_plugin::PolarisRecord;
 
 /// Version of this ABI. It changes when an exported signature, a struct
 /// layout or the meaning of a status changes. `polaris_abi_version` returns
 /// the version the loaded library was built with.
-pub const POLARIS_ABI_VERSION: u32 = 1;
+pub const POLARIS_ABI_VERSION: u32 = 2;
 
 /// Success.
 pub const POLARIS_OK: i32 = 0;
@@ -44,8 +46,9 @@ pub const POLARIS_ERR_CONFIG: i32 = -2;
 /// The replay file or the live connection did not open, or failed while open.
 pub const POLARIS_ERR_SOURCE: i32 = -3;
 
-/// The session stopped on a capture tap fault or a session anchor it could
-/// not resolve.
+/// The session stopped on a capture tap fault, a session anchor it could
+/// not resolve, or a venue adapter fault: a plugin adapter failed a call or
+/// handed out a record the host cannot read.
 pub const POLARIS_ERR_SESSION: i32 = -4;
 
 /// `polaris_feed_close` could not finish the capture: close the open file or
@@ -64,22 +67,6 @@ pub const POLARIS_ERR_PANIC: i32 = -7;
 
 /// A failure this ABI version has no status for.
 pub const POLARIS_ERR_OTHER: i32 = -8;
-
-/// One record handed out by `polaris_feed_poll`: the egress stream it was
-/// published on, and its bytes as published, the 56-byte `RecordHeader` then
-/// the body (layouts in the events crate's `md_events.h`).
-///
-/// `bytes` points into a buffer the handle owns and reuses. It stays valid
-/// until the next call on the same handle, so copy what you keep first.
-#[repr(C)]
-pub struct PolarisRecord {
-    /// Egress stream the record was published on.
-    pub stream: u16,
-    /// Number of bytes at `bytes`, header included.
-    pub len: u32,
-    /// First byte of the record header.
-    pub bytes: *const u8,
-}
 
 /// An open feed session, opaque to C. `polaris_feed_open` creates it and
 /// `polaris_feed_close` releases it. Calls on one handle must not overlap,

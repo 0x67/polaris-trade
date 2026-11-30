@@ -21,7 +21,8 @@ pub enum FeedError {
     /// A live or replay source could not be opened or failed while open.
     #[error(transparent)]
     Source(#[from] SourceError),
-    /// The session loop stopped on a sink fault, a tap fault, or an unresolved anchor.
+    /// The session loop stopped on a sink fault, a tap fault, an unresolved anchor, or a
+    /// venue adapter fault.
     #[error(transparent)]
     Session(#[from] SessionError),
     /// Closing the capture tap failed after the session ended.
