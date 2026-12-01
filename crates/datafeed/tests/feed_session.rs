@@ -13,7 +13,7 @@ use datafeed::{
     session::{self, SessionState},
     source::SourceError,
     tap::NoopTap,
-    venue::NASDAQ,
+    venue::{NASDAQ, VenueRegistry},
 };
 use md_events::rtype;
 use md_pipeline::{EgressSequencer, OutputSink, RecordRef, SinkError, StreamId};
@@ -57,11 +57,11 @@ fn replay_source(path: &Path, format: ReplayFormat) -> SourceConfig {
 /// replay always was: unthrottled pacing driving a `SharedClock`, batch 64,
 /// and the adapter the descriptor's `make` builds.
 fn runner_records(dump: Vec<u8>) -> Published {
-    let config: DatafeedConfig = serde_json::from_str(&format!(
+    let json = format!(
         r#"{{"venue": "nasdaq", "venue_id": {NASDAQ_VENUE}, "session_midnight_ns": 0,
             "source": {{"kind": "replay", "path": "fixture"}}}}"#
-    ))
-    .expect("runner config");
+    );
+    let config = DatafeedConfig::from_json(&json, VenueRegistry::default()).expect("runner config");
     let clock = SharedClock::new();
     let paced = PacedSource::new(
         ReplayDriver::new(
@@ -74,7 +74,7 @@ fn runner_records(dump: Vec<u8>) -> Published {
     let sink = BytesSink::default();
     session::run(
         paced,
-        &mut *(config.venue.make)(&config),
+        &mut *(config.venue.make)(&config).expect("the adapter builds"),
         &mut EgressSequencer::new(sink.clone(), clock),
         &mut NoopTap,
         &mut SessionState::from_config(&config).expect("default resolutions"),

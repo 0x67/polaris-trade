@@ -61,6 +61,8 @@ socket2 = { version = "0.6.5", features = ["all"] }
 mio = { version = "1.2.3", default-features = false, features = ["net", "os-poll"] }
 tokio = { version = "1.53.1", default-features = false }
 libc = "0.2.189"
+# opens plugin libraries: dlopen on Unix, LoadLibraryExW on Windows
+libloading = "0.9.1"
 # 0.7.13 kept from the old backend; bump only after reading the changelog
 io-uring = "0.7.13"
 tracing = "0.1.44"

@@ -3,6 +3,9 @@
 //! Warnings are errors, under `-std=c99 -pedantic` on GCC and Clang and
 //! `/std:c11` on MSVC, which has no C99 mode.
 
+#[path = "../../datafeed/tests/support/plugins.rs"]
+mod plugins;
+
 use std::{
     env::{self, consts},
     fs,
@@ -10,7 +13,8 @@ use std::{
     process::Command,
 };
 
-use datafeed::{FeedError, FeedSessionBuilder, config::DatafeedConfig};
+use datafeed::{FeedError, FeedSessionBuilder, config::DatafeedConfig, venue::VenueRegistry};
+use serde_json::{Value, json};
 
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 const SCRATCH: &str = env!("CARGO_TARGET_TMPDIR");
@@ -126,20 +130,28 @@ fn build_harness() -> (PathBuf, PathBuf) {
     (exe, lib_dir)
 }
 
-fn replay_config() -> String {
+fn replay_config() -> Value {
     let path =
         Path::new(MANIFEST_DIR).join("../venues/nasdaq/tests/fixtures/nasdaq_itch_v5_prefix.bin");
-    serde_json::json!({
+    json!({
         "venue": "nasdaq",
         "venue_id": 2,
         "session_midnight_ns": 0,
         "source": {"kind": "replay", "path": path},
     })
-    .to_string()
 }
 
-fn rust_records(config: &str) -> Records {
-    let config: DatafeedConfig = serde_json::from_str(config).expect("replay config");
+/// [`replay_config`] through the NASDAQ adapter of the test plugin.
+fn plugin_config() -> Value {
+    let mut config = replay_config();
+    config["plugin"] = json!(plugins::plugin("datafeed_ffi_test_plugin_nasdaq"));
+    config["venue"] = json!("test-nasdaq-plugin");
+    config
+}
+
+fn rust_records(config: &Value) -> Records {
+    let config = DatafeedConfig::from_json(&config.to_string(), VenueRegistry::default())
+        .expect("replay config");
     let mut session = FeedSessionBuilder::from(config)
         .build()
         .expect("session builds");
@@ -186,31 +198,37 @@ fn header_compiles_alone_under_strict_c() {
     run(cmd);
 }
 
-// The harness polls 7 records at a time through the C ABI and must write, in order and byte
-// for byte, the records `FeedSession::poll` hands a Rust host over the same config.
-#[test]
-fn c_host_reads_the_records_rust_polls() {
-    let config = replay_config();
-    let expected = rust_records(&config);
-    assert!(expected.len() > 7, "the fixture fills more than one C poll");
-    let (exe, lib_dir) = build_harness();
+/// Runs the harness on `config` and returns the records it wrote.
+fn harness_records(exe: &Path, lib_dir: &Path, config: &Value) -> Records {
     let output = scratch_dir("c_host").join("records.bin");
-
-    let mut cmd = Command::new(&exe);
-    cmd.arg(&config).arg(&output);
+    let mut cmd = Command::new(exe);
+    cmd.arg(config.to_string()).arg(&output);
     if cfg!(windows) {
         // the loader finds a DLL on PATH; elsewhere the rpath points at it
         let path = env::var_os("PATH").unwrap_or_default();
-        let paths = std::iter::once(lib_dir).chain(env::split_paths(&path));
+        let paths = std::iter::once(lib_dir.to_path_buf()).chain(env::split_paths(&path));
         cmd.env("PATH", env::join_paths(paths).expect("PATH entries"));
     }
     run(cmd);
+    c_records(&fs::read(&output).expect("read the harness output"))
+}
 
-    let records = c_records(&fs::read(&output).expect("read the harness output"));
-    assert_eq!(records.len(), expected.len(), "record count");
-    let first_diff = records
-        .iter()
-        .zip(&expected)
-        .position(|(c, rust)| c != rust);
-    assert_eq!(first_diff, None, "first record that differs");
+// The harness polls 7 records at a time through the C ABI and must write, in order and byte
+// for byte, the records `FeedSession::poll` hands a Rust host over the built-in venue. The
+// same replay through a plugin, which the C library opens from its JSON, must match them too.
+#[test]
+fn c_host_reads_the_records_rust_polls() {
+    let expected = rust_records(&replay_config());
+    assert!(expected.len() > 7, "the fixture fills more than one C poll");
+    let (exe, lib_dir) = build_harness();
+
+    for config in [replay_config(), plugin_config()] {
+        let records = harness_records(&exe, &lib_dir, &config);
+        assert_eq!(records.len(), expected.len(), "record count of {config}");
+        let first_diff = records
+            .iter()
+            .zip(&expected)
+            .position(|(c, rust)| c != rust);
+        assert_eq!(first_diff, None, "first record that differs of {config}");
+    }
 }

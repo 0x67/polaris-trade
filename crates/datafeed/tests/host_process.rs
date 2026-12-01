@@ -14,7 +14,7 @@ use datafeed::{
     FeedError, FeedSession,
     app::run_config,
     config::{DatafeedConfig, ReplayFormat, SourceConfig},
-    venue::NASDAQ,
+    venue::{NASDAQ, VenueRegistry},
 };
 use support::reference_parity::binary_dump;
 
@@ -78,13 +78,14 @@ fn run_config_leaves_signal_dispositions_and_subscriber_alone() {
     fs::write(&path, binary_dump(STREAM_HEX)).expect("write replay dump");
     let before = SIGNALS.map(disposition);
 
-    let config: DatafeedConfig = serde_json::from_value(serde_json::json!({
+    let json = serde_json::json!({
         "venue": "nasdaq",
         "venue_id": 2,
         "session_midnight_ns": 0,
         "source": {"kind": "replay", "path": path},
-    }))
-    .expect("replay config");
+    });
+    let config = DatafeedConfig::from_json(&json.to_string(), VenueRegistry::default())
+        .expect("replay config");
     let outcome = run_config(config, Arc::new(AtomicBool::new(false)));
     let _ = fs::remove_file(path);
 

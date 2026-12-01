@@ -20,16 +20,26 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# loads the example below in the bench
+libloading = { workspace = true }
 md-replay = { workspace = true }
 proto-nasdaq = { workspace = true, features = ["adapter"] }
 serde_json = { workspace = true }
 
-# The NASDAQ adapter through the export and the host wrapper against the same
-# adapter boxed as a native `DynAdapter`, per record, over the committed
-# NASDAQ fixtures.
+# The NASDAQ adapter through the export and the host wrapper, in process and
+# from a shared library, against the same adapter boxed as a native
+# `DynAdapter`, per record, over the committed NASDAQ fixtures.
 [[bench]]
 name = "plugin_path"
 harness = false
+
+# The shared library the bench loads: the NASDAQ test plugin of
+# polaris-datafeed, built here under its own name. `cargo bench` does not
+# build examples, so build it first, with the command in the README.
+[[example]]
+name = "plugin_bench_nasdaq"
+path = "../datafeed/tests/plugins/nasdaq.rs"
+crate-type = ["cdylib"]
 
 [lints]
 workspace = true

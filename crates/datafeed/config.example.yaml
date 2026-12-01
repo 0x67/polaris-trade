@@ -6,8 +6,15 @@
 #
 # Fields with a sensible default may be omitted entirely.
 
-# nasdaq
+# nasdaq, or the venue a plugin declares
 venue: nasdaq
+
+# Venue adapter plugin: the path of a shared library built with polaris-plugin.
+# `venue` above must then be the name the plugin declares, which no built-in
+# venue may have. A relative path resolves against the directory the binary
+# starts in. The library's code runs in this process and stays loaded, so name
+# only one you trust. Leave it out for a built-in venue.
+# plugin: /absolute/path/to/libmyvenue.so
 
 # Venue registry id stamped on every record's RecordHeader.venue. On MDC1
 # replay, 0 adopts the capture header's venue; a nonzero value that disagrees

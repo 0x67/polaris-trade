@@ -27,6 +27,31 @@ required-features = ["bin"]
 name = "binary_deploy"
 required-features = ["bin"]
 
+# Plugin libraries that tests/plugin.rs and tests/binary_deploy.rs load, found
+# through tests/support/plugins.rs. Examples, because cargo builds those with
+# the package's tests, under one path on every toolchain, and no other build
+# ships them. The names are long because `examples/` is shared by every
+# package of a target directory.
+[[example]]
+name = "datafeed_test_plugin_nasdaq"
+path = "tests/plugins/nasdaq.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "datafeed_test_plugin_panicking"
+path = "tests/plugins/panicking.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "datafeed_test_plugin_other_abi"
+path = "tests/plugins/other_abi.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "datafeed_test_plugin_no_entry"
+path = "tests/plugins/no_entry.rs"
+crate-type = ["cdylib"]
+
 # Per-stage latency and throughput bench over a local NASDAQ capture. It owns
 # its replay loop (no criterion) and reads the stage timers, which exist only
 # with the feature on.
@@ -70,6 +95,10 @@ md-pipeline = { workspace = true, features = ["tz"] }
 md-replay = { workspace = true }
 md-capture = { workspace = true }
 proto-nasdaq = { workspace = true, features = ["adapter"] }
+# The plugin ABI's host side; `src/plugin.rs` opens the library and hands it
+# the vtable.
+polaris-plugin = { path = "../plugin" }
+libloading = { workspace = true }
 
 # SoupBinTCP client and the transport under it. `tokio` on transport-socket
 # provides the async TCP stream the live source connects with.

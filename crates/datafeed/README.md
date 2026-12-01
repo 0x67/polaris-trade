@@ -46,6 +46,10 @@ subscriber and recorder, and passes its own stop flag to
 cargo nextest run -p polaris-datafeed --no-default-features
 ```
 
+`DatafeedConfig::from_json` and `app::load_config` resolve the config's venue
+in a `VenueRegistry` the host passes. `VenueRegistry::default()` holds the
+built-in venues, and `register` adds the host's own.
+
 A host written in C, or in a language that calls C, links the C ABI in
 `crates/datafeed-ffi` instead: `polaris_feed_open`, `polaris_feed_poll` and
 `polaris_feed_close` over the same feed session, with the generated header
@@ -66,6 +70,52 @@ extension falls back to YAML (a JSON superset). `config.yaml`, `config.yml` and
 live endpoints or SoupBinTCP credentials placed there stays out of git; the
 `config.example.*` template stays checked in. A config kept anywhere else in the
 repository is not ignored.
+
+### Venue plugins
+
+A plugin is a shared library with one venue adapter, built with the
+`polaris-plugin` crate. It adds a venue to a `datafeed` binary that was built
+without it, so a closed adapter can be delivered as a library. The
+`crates/plugin` README shows how to build one. Set the library's path and the
+venue it declares:
+
+```yaml
+plugin: /opt/datafeed/libmyvenue.so
+venue: myvenue
+```
+
+A relative path resolves against the directory the binary starts in, and a
+config takes at most one plugin. The library's code runs inside the process, and
+nothing unloads it before the process exits, so use only one you trust.
+
+A plugin that cannot run stops the binary at startup. The error shows the
+library's path, unless the only problem is that the venue's name is taken:
+
+- The file does not exist, is not a shared library for this platform, or needs
+  a library that is missing.
+- It does not export `polaris_adapter_entry`, or that function returns no
+  usable vtable.
+- It was built for another plugin ABI version. The error gives both versions;
+  rebuild the plugin with the `polaris-plugin` of the same release as the
+  binary.
+- It declares a venue other than the config's `venue`, or one whose name is
+  already taken.
+- Its tag or version is empty or has a character other than a lowercase letter,
+  a digit or a hyphen, its feed id is 0, or its first stream is not 0.
+- Its session does not resolve, for example because its time zone is not in the
+  zone database built into the binary.
+
+When a running plugin panics or hands out a bad record, the session ends with
+an error and the capture is still finished. Only a plugin built with
+`panic = "unwind"` can catch a panic; one built with `abort` ends the process.
+
+The binaries in the Linux musl archives are linked statically, and musl does
+not support loading a library from a static program. Those binaries are not
+expected to load plugins, so use a gnu archive with one.
+
+A host that embeds the library can load a plugin through the same `plugin` key,
+or call `plugin::load` and pass the result to `FeedSession::builder`. The C ABI
+takes the key in its JSON config.
 
 ### Capturing raw data
 
@@ -104,6 +154,10 @@ root anywhere else in the repository is not ignored.
 cargo nextest run -p polaris-datafeed
 cargo nextest run -p polaris-datafeed --features observability
 ```
+
+The plugin tests load the shared libraries that the package's `[[example]]`
+targets build. Both commands build them, and a run of one target does not.
+Build them first for one: `cargo build -p polaris-datafeed --examples`.
 
 The tests that need local data are `#[ignore]`d and take their inputs from the
 environment. A test runs with `crates/datafeed/` as its working directory, so

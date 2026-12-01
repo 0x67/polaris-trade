@@ -30,7 +30,7 @@ use datafeed::{
     restart::RestartState,
     session::{self, SessionState},
     tap::NoopTap,
-    venue::NASDAQ,
+    venue::{NASDAQ, VenueRegistry},
 };
 use md_pipeline::{EgressSequencer, OutputSink, RecordRef, SinkError};
 use md_replay::{BinaryFileReplay, PacedSource, Pacing, PacingMode, ReplayDriver, SharedClock};
@@ -79,11 +79,11 @@ fn source(path: &Path) -> SourceConfig {
 /// `session::run` publishing in place, assembled as the replay feed assembles
 /// its source. Returns the records published and the time of the run alone.
 fn runner_pass(path: &Path) -> (u64, Duration) {
-    let config: DatafeedConfig = serde_json::from_str(&format!(
+    let json = format!(
         r#"{{"venue": "nasdaq", "venue_id": {NASDAQ_VENUE}, "session_midnight_ns": 0,
             "source": {{"kind": "replay", "path": "bench"}}}}"#
-    ))
-    .expect("runner config");
+    );
+    let config = DatafeedConfig::from_json(&json, VenueRegistry::default()).expect("runner config");
     let clock = SharedClock::new();
     let paced = PacedSource::new(
         ReplayDriver::new(
@@ -93,7 +93,7 @@ fn runner_pass(path: &Path) -> (u64, Duration) {
         ),
         clock.clone(),
     );
-    let mut adapter = (config.venue.make)(&config);
+    let mut adapter = (config.venue.make)(&config).expect("the adapter builds");
     let mut state = SessionState::from_config(&config).expect("default resolutions");
     let sink = CountingSink::default();
     let mut seq = EgressSequencer::new(sink.clone(), clock);

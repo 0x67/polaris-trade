@@ -19,13 +19,16 @@ use std::{
     ptr,
 };
 
-use datafeed::{FeedError, FeedSession, FeedSessionBuilder, OwnedRecord, config::DatafeedConfig};
+use datafeed::{
+    FeedError, FeedSession, FeedSessionBuilder, OwnedRecord, config::DatafeedConfig,
+    venue::VenueRegistry,
+};
 pub use polaris_plugin::PolarisRecord;
 
 /// Version of this ABI. It changes when an exported signature, a struct
 /// layout or the meaning of a status changes. `polaris_abi_version` returns
 /// the version the loaded library was built with.
-pub const POLARIS_ABI_VERSION: u32 = 2;
+pub const POLARIS_ABI_VERSION: u32 = 3;
 
 /// Success.
 pub const POLARIS_OK: i32 = 0;
@@ -39,8 +42,9 @@ pub const POLARIS_FEED_END: i32 = 1;
 /// A required pointer argument is NULL.
 pub const POLARIS_ERR_NULL: i32 = -1;
 
-/// The config is not UTF-8, does not decode as a config, or contradicts
-/// itself or the header of the capture it replays.
+/// The config is not UTF-8, does not decode as a config, names an unknown
+/// venue, or contradicts itself, the plugin it names or the header of the
+/// capture it replays.
 pub const POLARIS_ERR_CONFIG: i32 = -2;
 
 /// The replay file or the live connection did not open, or failed while open.
@@ -68,6 +72,11 @@ pub const POLARIS_ERR_PANIC: i32 = -7;
 /// A failure this ABI version has no status for.
 pub const POLARIS_ERR_OTHER: i32 = -8;
 
+/// The venue adapter plugin the config names did not load, is of another
+/// plugin ABI version, or did not create its adapter. A plugin that fails
+/// later ends the session with `POLARIS_ERR_SESSION`.
+pub const POLARIS_ERR_PLUGIN: i32 = -9;
+
 /// An open feed session, opaque to C. `polaris_feed_open` creates it and
 /// `polaris_feed_close` releases it. Calls on one handle must not overlap,
 /// and a handle stays on the thread that opened it.
@@ -81,13 +90,9 @@ pub struct PolarisFeed {
 
 impl PolarisFeed {
     fn open(config_json: &CStr) -> Result<Self, i32> {
-        let config: DatafeedConfig = config_json
-            .to_str()
-            .ok()
-            .and_then(|json| serde_json::from_str(json).ok())
-            .ok_or(POLARIS_ERR_CONFIG)?;
-        let session = FeedSessionBuilder::from(config)
-            .build()
+        let json = config_json.to_str().map_err(|_| POLARIS_ERR_CONFIG)?;
+        let session = DatafeedConfig::from_json(json, VenueRegistry::default())
+            .and_then(|config| FeedSessionBuilder::from(config).build())
             .map_err(|err| status(&err))?;
         Ok(PolarisFeed {
             session,
@@ -110,6 +115,7 @@ fn status(err: &FeedError) -> i32 {
     match err {
         FeedError::Closed => POLARIS_FEED_END,
         FeedError::Config(_) => POLARIS_ERR_CONFIG,
+        FeedError::Plugin(_) => POLARIS_ERR_PLUGIN,
         FeedError::Source(_) => POLARIS_ERR_SOURCE,
         FeedError::Session(_) => POLARIS_ERR_SESSION,
         FeedError::Tap(_) => POLARIS_ERR_TAP,
@@ -174,9 +180,10 @@ pub extern "C" fn polaris_abi_version() -> u32 {
 
 /// Opens a session from `config_json`: NUL-terminated UTF-8 JSON shaped like
 /// the datafeed config file, whose `sink` and `observability` keys are
-/// ignored. A replay opens its file here, a live source dials on the first
-/// poll. Writes the handle to `*out` and returns `POLARIS_OK`, or writes NULL
-/// there and returns a negative status.
+/// ignored. A `plugin` key loads that library into this process for good, so
+/// name only one you trust. A replay opens its file here, a live source
+/// dials on the first poll. Writes the handle to `*out` and returns
+/// `POLARIS_OK`, or writes NULL there and returns a negative status.
 ///
 /// # Safety
 ///

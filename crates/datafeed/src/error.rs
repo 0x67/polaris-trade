@@ -8,7 +8,8 @@ use std::{io, path::PathBuf};
 use md_replay::{ContainerKind, PacingScheduleError};
 
 use crate::{
-    config::ResolutionParseError, session::SessionError, source::SourceError, tap::CaptureTapError,
+    config::ResolutionParseError, plugin::PluginLoadError, session::SessionError,
+    source::SourceError, tap::CaptureTapError,
 };
 
 /// Failure of a feed run, from config load to session end.
@@ -18,6 +19,10 @@ pub enum FeedError {
     /// The deployment config is unreadable, invalid, or contradicts its capture.
     #[error(transparent)]
     Config(#[from] ConfigError),
+    /// A venue adapter plugin did not load or did not build its adapter. One
+    /// that fails later ends the session with [`Session`](Self::Session).
+    #[error(transparent)]
+    Plugin(#[from] PluginLoadError),
     /// A live or replay source could not be opened or failed while open.
     #[error(transparent)]
     Source(#[from] SourceError),
@@ -59,6 +64,22 @@ pub enum ConfigError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Yaml(#[from] serde_norway::Error),
+    #[error("unknown venue {name:?}, expected one of {known:?}")]
+    UnknownVenue {
+        name: String,
+        known: Vec<&'static str>,
+    },
+    #[error("venue {name:?} is already registered")]
+    DuplicateVenue { name: &'static str },
+    #[error(
+        "config venue {venue:?} is not {declared:?}, the venue of its plugin {}",
+        path.display()
+    )]
+    PluginVenueMismatch {
+        path: PathBuf,
+        declared: &'static str,
+        venue: String,
+    },
     #[error(transparent)]
     Resolution(#[from] ResolutionParseError),
     #[error(transparent)]

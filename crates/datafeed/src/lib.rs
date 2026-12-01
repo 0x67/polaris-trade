@@ -8,10 +8,12 @@
 //! [`app::run_config`]; the binary tree handles argv, signals and telemetry.
 
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+#![warn(clippy::undocumented_unsafe_blocks)]
 
 pub mod app;
 pub mod config;
 pub mod error;
+pub mod plugin;
 pub mod restart;
 pub mod session;
 pub mod sink;

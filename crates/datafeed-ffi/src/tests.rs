@@ -1,9 +1,9 @@
 use std::{ffi::CString, ptr};
 
 use super::{
-    POLARIS_ERR_CONFIG, POLARIS_ERR_NULL, POLARIS_ERR_PANIC, POLARIS_ERR_SOURCE, POLARIS_OK,
-    PolarisFeed, PolarisRecord, polaris_feed_close, polaris_feed_open, polaris_feed_poll,
-    with_feed,
+    POLARIS_ERR_CONFIG, POLARIS_ERR_NULL, POLARIS_ERR_PANIC, POLARIS_ERR_PLUGIN,
+    POLARIS_ERR_SOURCE, POLARIS_OK, PolarisFeed, PolarisRecord, polaris_feed_close,
+    polaris_feed_open, polaris_feed_poll, with_feed,
 };
 
 const PREFIX: &str = concat!(
@@ -80,6 +80,13 @@ fn open_returns_the_status_of_each_refusal() {
     for config in [&not_utf8, &not_json, &unknown_venue] {
         assert_eq!(open(config), (POLARIS_ERR_CONFIG, ptr::null_mut()));
     }
+    // an empty path is refused before the library opens, which Miri cannot do
+    let no_plugin = CString::new(
+        r#"{"plugin":"","venue":"nasdaq","venue_id":2,"session_midnight_ns":0,
+            "source":{"kind":"replay","path":"x.bin"}}"#,
+    )
+    .expect("no NUL");
+    assert_eq!(open(&no_plugin), (POLARIS_ERR_PLUGIN, ptr::null_mut()));
     let missing = replay_config(concat!(env!("CARGO_MANIFEST_DIR"), "/no-such-capture.bin"));
     assert_eq!(open(&missing), (POLARIS_ERR_SOURCE, ptr::null_mut()));
 }

@@ -708,6 +708,7 @@ mod tests {
 
         let config = DatafeedConfig {
             venue: &NASDAQ,
+            plugin: None,
             venue_id: 1,
             session_midnight_ns: 0,
             source: SourceConfig::Live {
