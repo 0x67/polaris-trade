@@ -36,6 +36,8 @@ use support::{
 
 const STREAM_HEX: &str = include_str!("fixtures/orderbook-reference/stream.hex");
 const CAPTURE_DATE: u32 = 20260521;
+/// 2026-05-21 14:00 UTC, which is 10:00 in New York.
+const TEN_IN_NEW_YORK: u64 = 1_779_372_000_000_000_000;
 
 /// A scratch directory holding configs and capture trees. Removed when dropped.
 struct Scratch(PathBuf);
@@ -78,13 +80,20 @@ impl Scratch {
     }
 }
 
-/// Makes the config at `path` run `venue` of the plugin at `library`.
-fn select_plugin(path: &Path, library: &Path, venue: &str) {
+/// Rewrites the config at `path` with `edit`.
+fn edit_config(path: &Path, edit: impl FnOnce(&mut Value)) {
     let json = fs::read(path).expect("read config");
     let mut config: Value = serde_json::from_slice(&json).expect("config parses");
-    config["plugin"] = json!(library);
-    config["venue"] = json!(venue);
+    edit(&mut config);
     fs::write(path, config.to_string()).expect("write config");
+}
+
+/// Makes the config at `path` run `venue` of the plugin at `library`.
+fn select_plugin(path: &Path, library: &Path, venue: &str) {
+    edit_config(path, |config| {
+        config["plugin"] = json!(library);
+        config["venue"] = json!(venue);
+    });
 }
 
 impl Drop for Scratch {
@@ -151,9 +160,9 @@ fn binary_capture_tree_matches_the_library_path_and_the_seam_baseline() {
 }
 
 // The plugin declares NASDAQ's tag, version, feed id and session under another
-// name, so its run must leave the tree that a built-in NASDAQ run leaves. Its
-// config holds a bare file name, which must open the file in the directory the
-// binary starts in. Linux would search only its library directories for one.
+// name, so its run must leave a built-in run's tree. The file name has the hours
+// since the session opened: 10, or 14 from UTC midnight. The bare library name
+// must open in the binary's start directory, which Linux does not search.
 // @lat: [[tests#Deployed binary#Binary runs a plugin venue]]
 #[test]
 fn binary_captures_a_plugin_venue_under_the_data_it_declares() {
@@ -165,6 +174,12 @@ fn binary_captures_a_plugin_venue_under_the_data_it_declares() {
     fs::copy(&library, scratch.0.join(file)).expect("copy the plugin");
     select_plugin(&bin_config, file, "test-nasdaq-plugin");
     let (lib_config, lib_out) = scratch.config("lib", &dump, json!({}), 1);
+    for path in [&bin_config, &lib_config] {
+        edit_config(path, |config| {
+            config["source"]["base_ts"] = json!(TEN_IN_NEW_YORK);
+            config["taps"]["partition"] = json!("1h");
+        });
+    }
 
     let run = binary(&bin_config)
         .current_dir(&scratch.0)

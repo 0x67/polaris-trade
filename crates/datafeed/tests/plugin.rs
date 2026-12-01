@@ -18,7 +18,7 @@ use datafeed::{
     session::SessionError,
     venue::VenueRegistry,
 };
-use md_pipeline::{AdapterFault, OutputSink};
+use md_pipeline::{AdapterFault, ClosureModel, OutputSink, RollModel, SessionModel, StreamId};
 use polaris_plugin::{POLARIS_PLUGIN_ABI_VERSION, POLARIS_PLUGIN_ERR_CONFIG, PluginError};
 use serde_json::json;
 use support::{
@@ -32,11 +32,28 @@ const STREAM_HEX: &str = include_str!("fixtures/orderbook-reference/stream.hex")
 // venue id every NASDAQ test uses; a BinaryFILE has no header to adopt one from
 const NASDAQ_VENUE: u16 = 2;
 const NASDAQ_PLUGIN: &str = "test-nasdaq-plugin";
+const PANICKING_PLUGIN: &str = "test-panicking-plugin";
 
 /// Writes the order book reference fixture where a replay source can open it.
 fn reference_dump(name: &str) -> PathBuf {
     let path = env::temp_dir().join(format!("datafeed_plugin_{name}_{}.bin", process::id()));
     fs::write(&path, binary_dump(STREAM_HEX)).expect("write replay dump");
+    path
+}
+
+/// Writes a capture for the panicking plugin with one frame, on its second
+/// stream. Only a capture can replay into a venue that has two.
+fn stream_1_capture(name: &str, venue: u16) -> PathBuf {
+    let meta = md_capture::CaptureMeta {
+        venue,
+        date: 20260521,
+        schema: 1,
+        feed: 200, // the feed id that plugin declares
+    };
+    let mut writer = md_capture::RawWriter::new(Vec::new(), meta).expect("open capture writer");
+    writer.write_row(1, 0, b"frame").expect("write capture row");
+    let path = env::temp_dir().join(format!("datafeed_plugin_{name}_{}.mdc1", process::id()));
+    fs::write(&path, writer.finish().expect("finish capture")).expect("write capture");
     path
 }
 
@@ -47,7 +64,7 @@ fn config_json(library: &Path, venue: &str, venue_id: u16, dump: &Path) -> Strin
         "venue": venue,
         "venue_id": venue_id,
         "session_midnight_ns": 0,
-        "source": {"kind": "replay", "path": dump},
+        "source": {"kind": "replay", "path": dump, "format": "auto"},
     })
     .to_string()
 }
@@ -114,12 +131,40 @@ fn a_plugin_venue_replays_to_the_seam_baseline() {
     let _ = (fs::remove_file(dump), fs::remove_file(file));
 }
 
+// A wrong session rolls the plugin's captures at the wrong time. Wrong streams
+// or a wrong `soupbin_live` make the host refuse a source the plugin supports.
+// @lat: [[tests#Plugin loading#Declared venue]]
+#[test]
+fn a_descriptor_takes_session_streams_and_soupbin_live_from_its_plugin() {
+    let library = plugin("datafeed_test_plugin_panicking");
+    // SAFETY: the library is this package's own test plugin.
+    let venue = unsafe { plugin::load(&library) }.expect("the plugin loads");
+
+    assert_eq!(
+        venue.session,
+        SessionModel {
+            roll: RollModel::DailyZoned {
+                tz: "Asia/Singapore",
+                local_ns: -7 * 3_600_000_000_000,
+            },
+            closure: ClosureModel::Weekend {
+                close_dow: 5,
+                open_dow: 0,
+            },
+        }
+    );
+    assert_eq!(venue.streams, [StreamId(0), StreamId(1)]);
+    assert!(venue.soupbin_live);
+}
+
+// The frame is on stream 1, so a session that loses the plugin's second stream
+// ends before the plugin sees it.
 // @lat: [[tests#Plugin loading#Plugin panic]]
 #[test]
 fn a_plugin_panic_ends_the_session_and_the_host_survives() {
-    let dump = reference_dump("panic");
+    let capture = stream_1_capture("panic", 1);
     let library = plugin("datafeed_test_plugin_panicking");
-    let config = decode(&config_json(&library, "test-panicking-plugin", 1, &dump))
+    let config = decode(&config_json(&library, PANICKING_PLUGIN, 1, &capture))
         .expect("the plugin config loads");
     let mut session = FeedSessionBuilder::from(config)
         .build()
@@ -139,6 +184,7 @@ fn a_plugin_panic_ends_the_session_and_the_host_survives() {
     assert!(matches!(end, Err(FeedError::Closed)), "got: {end:?}");
     session.close().expect("close frees the poisoned adapter");
 
+    let dump = reference_dump("after_panic");
     let library = plugin("datafeed_test_plugin_nasdaq");
     let config = decode(&config_json(&library, NASDAQ_PLUGIN, 1, &dump)).expect("config loads");
     let session = FeedSessionBuilder::from(config).build();
@@ -147,14 +193,14 @@ fn a_plugin_panic_ends_the_session_and_the_host_survives() {
         !records.is_empty(),
         "the host runs another plugin after the panic"
     );
-    let _ = fs::remove_file(dump);
+    let _ = (fs::remove_file(capture), fs::remove_file(dump));
 }
 
 #[test]
 fn a_plugin_that_refuses_its_config_fails_the_build() {
-    let dump = reference_dump("refused");
+    let capture = stream_1_capture("refused", 0);
     let library = plugin("datafeed_test_plugin_panicking");
-    let config = decode(&config_json(&library, "test-panicking-plugin", 0, &dump))
+    let config = decode(&config_json(&library, PANICKING_PLUGIN, 0, &capture))
         .expect("the plugin itself loads");
     let err = FeedSessionBuilder::from(config).build().err();
     assert!(
@@ -170,7 +216,7 @@ fn a_plugin_that_refuses_its_config_fails_the_build() {
         ),
         "got: {err:?}"
     );
-    let _ = fs::remove_file(dump);
+    let _ = fs::remove_file(capture);
 }
 
 // @lat: [[tests#Plugin loading#Another ABI version]]

@@ -149,7 +149,7 @@ A replay ignores the stop flag, so a SIGINT in the middle of one neither kills t
 
 A config that names the NASDAQ test plugin by a bare file name runs through the binary and leaves the same capture tree as a run of the built-in NASDAQ venue.
 
-[[crates/datafeed/tests/binary_deploy.rs#binary_captures_a_plugin_venue_under_the_data_it_declares]] copies the plugin into the directory that the binary starts in. The plugin declares NASDAQ's tag, version, feed id and session under another name, so a descriptor that lost one of them changes a path or a header byte. The bare name checks that the loader opens the file in the current directory. Linux would look it up in its library directories only, so the Linux run is the one that fails when the loader passes the name on as it is.
+[[crates/datafeed/tests/binary_deploy.rs#binary_captures_a_plugin_venue_under_the_data_it_declares]] copies the plugin into the directory that the binary starts in. The plugin declares NASDAQ's tag, version, feed id and session under another name, so a descriptor that lost one of them changes a path or a header byte. To cover the session, both runs write hourly files and receive every frame at 14:00 UTC, which is 10:00 in New York. The file name has the hours since the session opened: 10, or 14 for a session that opens at UTC midnight. [[tests#Plugin loading#Declared venue]] covers the streams and `soupbin_live`. The bare name checks that the loader opens the file in the current directory. Linux would look it up in its library directories only, so the Linux run is the one that fails when the loader passes the name on as it is.
 
 ### Binary names a refused plugin
 
@@ -164,7 +164,7 @@ A plugin of another ABI version makes the binary exit with an error and print on
 Each test plugin is an `[[example]]` target of `polaris-datafeed` with `crate-type = ["cdylib"]`, so no shipped artifact holds its code. Cargo builds the examples of a package together with all of its tests and puts each one in `<target>/<profile>/examples/` under its plain name. Cargo 1.96 and 1.100 agree on that path, unlike the library cdylib of [[tests#C ABI from a C host#C harness]]. [[crates/datafeed/tests/support/plugins.rs#plugin]] looks for `examples/` in the directories above the test binary. A run of one target, such as `--test plugin`, does not build the examples: the lookup then panics with the build command, or finds the plugins of an earlier build.
 
 - `nasdaq.rs` exports `NasdaqAdapter` with `export_adapter!` as `test-nasdaq-plugin`, with the tag, version, feed id and session of the built-in descriptor. `polaris-datafeed-ffi` and `polaris-plugin` build the same file as examples of their own.
-- `panicking.rs` panics on every frame, and refuses a config whose `venue_id` is 0.
+- `panicking.rs` panics on every frame, and refuses a config whose `venue_id` is 0. It sets `soupbin_live` and declares two streams and a session that rolls in the evening in Singapore and closes over the weekend. All three differ from NASDAQ's values.
 - `other_abi.rs` declares the next plugin ABI version, and its one vtable entry aborts the process. A host that calls that entry before it checks the version does not survive the test.
 - `no_entry.rs` is a shared library without `polaris_adapter_entry`.
 
@@ -176,11 +176,17 @@ The NASDAQ plugin replays the order book reference fixture to the committed dige
 
 [[crates/datafeed/tests/plugin.rs#a_plugin_venue_replays_to_the_seam_baseline]] builds two sessions and checks both: one from a YAML config file with a `plugin` key, and one from `plugin::load` and `FeedSession::builder`, as a host that writes no config does.
 
+### Declared venue
+
+A loaded plugin's descriptor has the session, streams and `soupbin_live` that the plugin declares.
+
+[[crates/datafeed/tests/plugin.rs#a_descriptor_takes_session_streams_and_soupbin_live_from_its_plugin]] loads `panicking.rs` and compares the three, so a loader that uses a default or NASDAQ's value for one of them fails. With the wrong session, a plugin's captures roll at the wrong time. With the wrong streams or `soupbin_live`, the host refuses a source that the plugin supports. [[tests#Deployed binary#Binary runs a plugin venue]] covers the tag, version and feed id, and [[tests#Plugin loading#Venue name]] the name.
+
 ### Plugin panic
 
 A plugin that panics on its first frame ends the session with a typed error, and the test process carries on.
 
-[[crates/datafeed/tests/plugin.rs#a_plugin_panic_ends_the_session_and_the_host_survives]] expects `SessionError::Adapter(AdapterFault::Panicked)` from the first poll, `Closed` from the second and `Ok` from close. It then replays the fixture through the NASDAQ plugin in the same process. `a_plugin_that_refuses_its_config_fails_the_build` expects `FeedError::Plugin` with the path, the entry `create` and the status `POLARIS_PLUGIN_ERR_CONFIG` when the session builds.
+[[crates/datafeed/tests/plugin.rs#a_plugin_panic_ends_the_session_and_the_host_survives]] replays a capture whose one frame is on stream 1, so a session that lost the plugin's second stream ends before the plugin gets the frame. It expects `SessionError::Adapter(AdapterFault::Panicked)` from the first poll, `Closed` from the second and `Ok` from close. It then replays the fixture through the NASDAQ plugin in the same process. `a_plugin_that_refuses_its_config_fails_the_build` expects `FeedError::Plugin` with the path, the entry `create` and the status `POLARIS_PLUGIN_ERR_CONFIG` when the session builds.
 
 ### Another ABI version
 

@@ -1,5 +1,6 @@
 //! Test plugin whose adapter panics on every frame, and which refuses a config
-//! whose `venue_id` is 0.
+//! whose `venue_id` is 0. Its streams, session and `soupbin_live` differ from
+//! NASDAQ's, so a loader that does not copy them from the plugin is caught.
 
 use md_pipeline::{
     AdapterStats, ClosureModel, CoverageMatrix, MarketEvent, RollModel, SessionModel, StreamId,
@@ -8,8 +9,14 @@ use md_pipeline::{
 use polaris_plugin::export::Venue;
 
 const SESSION: SessionModel = SessionModel {
-    roll: RollModel::Continuous,
-    closure: ClosureModel::None,
+    roll: RollModel::DailyZoned {
+        tz: "Asia/Singapore",
+        local_ns: -7 * 3_600_000_000_000,
+    },
+    closure: ClosureModel::Weekend {
+        close_dow: 5,
+        open_dow: 0,
+    },
 };
 
 struct PanickingAdapter(AdapterStats);
@@ -22,7 +29,7 @@ impl VenueAdapter for PanickingAdapter {
     }
 
     fn streams() -> &'static [StreamId] {
-        &[StreamId(0)]
+        &[StreamId(0), StreamId(1)]
     }
 
     fn coverage(_stream: StreamId) -> CoverageMatrix {
@@ -57,7 +64,7 @@ polaris_plugin::export_adapter!(
         tag: c"panicking",
         version: c"v1",
         feed_id: 200,
-        soupbin_live: false,
+        soupbin_live: true,
         session: SESSION,
     },
     config: config,
