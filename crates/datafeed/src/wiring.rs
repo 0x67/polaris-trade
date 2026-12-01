@@ -186,6 +186,7 @@ mod tests {
     fn config_with(taps: TapConfig) -> DatafeedConfig {
         DatafeedConfig {
             venue: &NASDAQ,
+            plugin: None,
             venue_id: 1,
             session_midnight_ns: 0,
             source: SourceConfig::Live {

@@ -4,7 +4,7 @@ Test specs for `polaris-datafeed`: determinism and parity gates over the session
 
 Tests that need a venue run on NASDAQ: `NasdaqAdapter`, the `NASDAQ` descriptor, `proto_nasdaq::FEED_NASDAQ` (3), New York session timestamps, and capture paths under `nasdaq/v5/`. A test that needs a property the built-in descriptor lacks builds a test-only descriptor from it with struct-update syntax (`..NASDAQ`). Expected values come from the in-test inputs and the descriptor. [[tests#Seam parity gate]] and [[tests#Order book reference parity]] are the gates that compare against committed fixtures.
 
-The integration test binaries share one set of ITCH 5.0 message builders in `tests/support/itch.rs` (system event, stock directory, trading action, add, executed, delete), sized from the generated `proto_nasdaq::itch_v5` views. `tests/support/digest.rs` holds the digest sink and replay assembly of the seam gate, `tests/support/capture_tree.rs` the capture tree reader and manifest check, and `tests/support/soupbin.rs` the packet builders of the mock servers. The binaries that hash or compare records as a sink stores them read each header's bytes through [[crates/datafeed/tests/support/record.rs#header_bytes]].
+The integration test binaries share one set of ITCH 5.0 message builders in `tests/support/itch.rs` (system event, stock directory, trading action, add, executed, delete), sized from the generated `proto_nasdaq::itch_v5` views. `tests/support/digest.rs` holds the digest sink and replay assembly of the seam gate, `tests/support/capture_tree.rs` the capture tree reader and manifest check, `tests/support/soupbin.rs` the packet builders of the mock servers, and `tests/support/plugins.rs` the lookup of the test plugin libraries ([[tests#Plugin loading]]). The binaries that hash or compare records as a sink stores them read each header's bytes through [[crates/datafeed/tests/support/record.rs#header_bytes]].
 
 ## Output determinism
 
@@ -145,6 +145,61 @@ A replay ignores the stop flag, so a SIGINT in the middle of one neither kills t
 
 [[crates/datafeed/tests/binary_deploy.rs#sigint_during_a_replay_leaves_the_tree_of_an_undisturbed_run]] is unix-only. It paces a replay in real time at 100 ms per frame, waits one second, checks the child is still running, sends SIGINT, and requires exit status 0, a tree equal to an unpaced library run, and verified manifests. A change that lets a replay stop on SIGINT fails it on purpose: amend it together with the replay contract.
 
+### Binary runs a plugin venue
+
+A config that names the NASDAQ test plugin by a bare file name runs through the binary and leaves the same capture tree as a run of the built-in NASDAQ venue.
+
+[[crates/datafeed/tests/binary_deploy.rs#binary_captures_a_plugin_venue_under_the_data_it_declares]] copies the plugin into the directory that the binary starts in. The plugin declares NASDAQ's tag, version, feed id and session under another name, so a descriptor that lost one of them changes a path or a header byte. The bare name checks that the loader opens the file in the current directory. Linux would look it up in its library directories only, so the Linux run is the one that fails when the loader passes the name on as it is.
+
+### Binary names a refused plugin
+
+A plugin of another ABI version makes the binary exit with an error and print one line that names the library and both versions.
+
+[[crates/datafeed/tests/binary_deploy.rs#binary_names_a_refused_plugin_and_both_abi_versions]] compares the whole line, since an operator has nothing else to tell which library to rebuild and for which version. It also requires that nothing is captured.
+
+## Plugin loading
+
+`tests/plugin.rs` loads real shared libraries, the test plugins under `tests/plugins/`, through a config and through `plugin::load`, on Linux, macOS and Windows.
+
+Each test plugin is an `[[example]]` target of `polaris-datafeed` with `crate-type = ["cdylib"]`, so no shipped artifact holds its code. Cargo builds the examples of a package together with all of its tests and puts each one in `<target>/<profile>/examples/` under its plain name. Cargo 1.96 and 1.100 agree on that path, unlike the library cdylib of [[tests#C ABI from a C host#C harness]]. [[crates/datafeed/tests/support/plugins.rs#plugin]] looks for `examples/` in the directories above the test binary. A run of one target, such as `--test plugin`, does not build the examples: the lookup then panics with the build command, or finds the plugins of an earlier build.
+
+- `nasdaq.rs` exports `NasdaqAdapter` with `export_adapter!` as `test-nasdaq-plugin`, with the tag, version, feed id and session of the built-in descriptor. `polaris-datafeed-ffi` and `polaris-plugin` build the same file as examples of their own.
+- `panicking.rs` panics on every frame, and refuses a config whose `venue_id` is 0.
+- `other_abi.rs` declares the next plugin ABI version, and its one vtable entry aborts the process. A host that calls that entry before it checks the version does not survive the test.
+- `no_entry.rs` is a shared library without `polaris_adapter_entry`.
+
+No case is limited to one platform. Miri cannot load a library, so these tests stay out of the Miri job ([[session#Plugin loading#Plugin adapters]]).
+
+### Plugin replay matches the seam baseline
+
+The NASDAQ plugin replays the order book reference fixture to the committed digests of [[tests#Seam parity gate]], the same digests the built-in venue must reproduce.
+
+[[crates/datafeed/tests/plugin.rs#a_plugin_venue_replays_to_the_seam_baseline]] builds two sessions and checks both: one from a YAML config file with a `plugin` key, and one from `plugin::load` and `FeedSession::builder`, as a host that writes no config does.
+
+### Plugin panic
+
+A plugin that panics on its first frame ends the session with a typed error, and the test process carries on.
+
+[[crates/datafeed/tests/plugin.rs#a_plugin_panic_ends_the_session_and_the_host_survives]] expects `SessionError::Adapter(AdapterFault::Panicked)` from the first poll, `Closed` from the second and `Ok` from close. It then replays the fixture through the NASDAQ plugin in the same process. `a_plugin_that_refuses_its_config_fails_the_build` expects `FeedError::Plugin` with the path, the entry `create` and the status `POLARIS_PLUGIN_ERR_CONFIG` when the session builds.
+
+### Another ABI version
+
+A plugin of the next plugin ABI version is refused before any of its vtable entries is called, with an error that holds its path and both versions.
+
+[[crates/datafeed/tests/plugin.rs#a_plugin_of_another_abi_version_is_refused_with_both_versions]] loads `other_abi.rs` through a config. [[plugin#Tests#Version checked first]] covers the order of the reads inside the vtable.
+
+### Not a plugin
+
+A library without the entry symbol, a file that is no library, a missing file and an empty path each get their own typed error.
+
+[[crates/datafeed/tests/plugin.rs#a_file_that_is_no_plugin_is_refused]] expects `MissingSymbol` with the path and the symbol, `Open` for `Cargo.toml` and for a name that does not exist, and `Path` for the empty path. Both `Open` errors hold the absolute path. The NULL vtable case is in [[plugin#Tests#Version checked first]].
+
+### Venue name
+
+A config has to select the venue its plugin declares, and a name that is already registered cannot be taken by a plugin.
+
+[[crates/datafeed/tests/plugin.rs#a_config_selects_its_plugins_venue_and_the_name_is_free]] selects `nasdaq` with the NASDAQ plugin and expects `PluginVenueMismatch` with both names and the path. It then registers the plugin's venue as a host would, loads a config that names the same plugin, and expects `DuplicateVenue`. The `venue.rs` unit test `a_registered_venue_resolves_and_its_name_stays_unique` refuses a host venue's name a second time and the built-in name `nasdaq`, and resolves the host venue from a config. The `plugin.rs` unit test `a_declared_venue_the_session_cannot_run_is_refused` covers each rule of `PluginLoadError::Venue` ([[session#Plugin loading#Refusals]]).
+
 ## Live shutdown
 
 A live run whose stop flag is set mid-run ends, and its capture tap is finished with a manifest. The binary cannot be driven live, because NASDAQ declares no live source.
@@ -165,13 +220,13 @@ A changed signature, constant or doc comment without a regenerated header fails 
 
 `tests/c_host.rs` builds C with the platform compiler that the `cc` crate finds, warnings as errors, `-std=c99 -pedantic` on GCC and Clang and `/std:c11` on MSVC, which has no C99 mode.
 
-`header_compiles_alone_under_strict_c` compiles `tests/c/header_only.c`, which includes only the header, so a header that depends on an include from its includer fails. Its one function uses the plugin ABI as a host does: it takes a `polaris_adapter_entry_fn`, checks `abi_version`, then calls `create` and `drain` through the vtable and reads a record's `polaris_record_header`. The header's record header size check runs in the same compile, and a size other than 56 fails it ([[plugin#Header]]). `c_host_reads_the_records_rust_polls` links `tests/c/harness.c` against the cdylib cargo builds for the test's library dependency, runs it on the NASDAQ venue crate's committed ITCH prefix fixture (14,348 records), and compares each record's stream and bytes, in order, with what `FeedSession::poll` hands a Rust host over the same config. The harness first compares `polaris_abi_version()` with the header's `POLARIS_ABI_VERSION` and exits 1 when they differ. It polls 7 records at a time, so records carry over between polls, and it must end on `POLARIS_FEED_END` with close returning `POLARIS_OK`. Cargo 1.96 puts that cdylib beside the test binary in `deps/`. Cargo 1.100, the CI stable toolchain, gives every build unit its own `build/<package>/<hash>/out/`, and the test takes the newest cdylib among the package's units. Both tests run on Linux, macOS and Windows; on Windows the test puts the DLL's directory on `PATH`, elsewhere the harness is linked with an rpath to it.
+`header_compiles_alone_under_strict_c` compiles `tests/c/header_only.c`, which includes only the header, so a header that depends on an include from its includer fails. Its one function uses the plugin ABI as a host does: it takes a `polaris_adapter_entry_fn`, checks `abi_version`, then calls `create` and `drain` through the vtable and reads a record's `polaris_record_header`. The header's record header size check runs in the same compile, and a size other than 56 fails it ([[plugin#Header]]). `c_host_reads_the_records_rust_polls` links `tests/c/harness.c` against the cdylib cargo builds for the test's library dependency, runs it on the NASDAQ venue crate's committed ITCH prefix fixture (14,348 records), and compares each record's stream and bytes, in order, with what `FeedSession::poll` hands a Rust host over the same replay of the built-in venue. It does that twice, with a built-in NASDAQ config and with one whose `plugin` key names the NASDAQ test plugin ([[tests#Plugin loading]]), so the C library opens the plugin from its JSON. The harness first compares `polaris_abi_version()` with the header's `POLARIS_ABI_VERSION` and exits 1 when they differ. It polls 7 records at a time, so records carry over between polls, and it must end on `POLARIS_FEED_END` with close returning `POLARIS_OK`. Cargo 1.96 puts that cdylib beside the test binary in `deps/`. Cargo 1.100, the CI stable toolchain, gives every build unit its own `build/<package>/<hash>/out/`, and the test takes the newest cdylib among the package's units. Both tests run on Linux, macOS and Windows; on Windows the test puts the DLL's directory on `PATH`, elsewhere the harness is linked with an rpath to it.
 
 ### Entry points from Rust
 
 The library tests in `src/tests.rs` call the `extern "C"` functions directly, which also lets CI run them under Miri.
 
-`null_pointers_return_the_null_status` passes NULL for each pointer argument, on an open handle where one is needed, and expects `POLARIS_ERR_NULL`, a NULL handle after a failed open, and a no-op close of NULL. `open_returns_the_status_of_each_refusal` expects `POLARIS_ERR_CONFIG` for a non-UTF-8 config, invalid JSON and an unknown venue, and `POLARIS_ERR_SOURCE` for a replay file that does not exist. `a_caught_panic_poisons_the_handle` polls an open handle once, panics inside the handle guard that every poll goes through, and expects `POLARIS_ERR_PANIC` from the guard, from the next poll and from close. Without `catch_unwind` the panic fails the test, and without the poison flag the poll returns records.
+`null_pointers_return_the_null_status` passes NULL for each pointer argument, on an open handle where one is needed, and expects `POLARIS_ERR_NULL`, a NULL handle after a failed open, and a no-op close of NULL. `open_returns_the_status_of_each_refusal` expects `POLARIS_ERR_CONFIG` for a non-UTF-8 config, invalid JSON and an unknown venue, `POLARIS_ERR_PLUGIN` for an empty `plugin` path, and `POLARIS_ERR_SOURCE` for a replay file that does not exist. The empty path is refused before any library opens, so this case runs under Miri too. `a_caught_panic_poisons_the_handle` polls an open handle once, panics inside the handle guard that every poll goes through, and expects `POLARIS_ERR_PANIC` from the guard, from the next poll and from close. Without `catch_unwind` the panic fails the test, and without the poison flag the poll returns records.
 
 ## Unit tests on the NASDAQ fixture venue
 

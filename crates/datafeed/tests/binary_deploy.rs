@@ -18,14 +18,19 @@ use std::{
 #[cfg(unix)]
 use std::{process::Stdio, thread::sleep, time::Duration};
 
-use datafeed::app::{CliOverrides, load_config, run_config};
+use datafeed::{
+    app::{CliOverrides, load_config, run_config},
+    venue::VenueRegistry,
+};
 use md_replay::CaptureReplay;
+use polaris_plugin::POLARIS_PLUGIN_ABI_VERSION;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use support::capture_tree::wait_until;
 use support::{
     capture_tree::{assert_manifests_verify, output_tree},
     digest::{config, digest_lines, expected_digests, replay_digest},
+    plugins::plugin,
     reference_parity::binary_dump,
 };
 
@@ -73,6 +78,15 @@ impl Scratch {
     }
 }
 
+/// Makes the config at `path` run `venue` of the plugin at `library`.
+fn select_plugin(path: &Path, library: &Path, venue: &str) {
+    let json = fs::read(path).expect("read config");
+    let mut config: Value = serde_json::from_slice(&json).expect("config parses");
+    config["plugin"] = json!(library);
+    config["venue"] = json!(venue);
+    fs::write(path, config.to_string()).expect("write config");
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -87,7 +101,8 @@ fn binary(config: &Path) -> Command {
 
 /// Runs the config in process, the way a host embedding the library would.
 fn run_library(config: &Path) {
-    let config = load_config(config, &CliOverrides::default()).expect("config loads");
+    let config = load_config(config, &CliOverrides::default(), VenueRegistry::default())
+        .expect("config loads");
     run_config(config, Arc::new(AtomicBool::new(false))).expect("library run");
 }
 
@@ -135,6 +150,62 @@ fn binary_capture_tree_matches_the_library_path_and_the_seam_baseline() {
     );
 }
 
+// The plugin declares NASDAQ's tag, version, feed id and session under another
+// name, so its run must leave the tree that a built-in NASDAQ run leaves. Its
+// config holds a bare file name, which must open the file in the directory the
+// binary starts in. Linux would search only its library directories for one.
+// @lat: [[tests#Deployed binary#Binary runs a plugin venue]]
+#[test]
+fn binary_captures_a_plugin_venue_under_the_data_it_declares() {
+    let scratch = Scratch::new("plugin");
+    let dump = scratch.reference_dump();
+    let (bin_config, bin_out) = scratch.config("bin", &dump, json!({}), 1);
+    let library = plugin("datafeed_test_plugin_nasdaq");
+    let file = Path::new(library.file_name().expect("a library file name"));
+    fs::copy(&library, scratch.0.join(file)).expect("copy the plugin");
+    select_plugin(&bin_config, file, "test-nasdaq-plugin");
+    let (lib_config, lib_out) = scratch.config("lib", &dump, json!({}), 1);
+
+    let run = binary(&bin_config)
+        .current_dir(&scratch.0)
+        .output()
+        .expect("run datafeed");
+    assert!(
+        run.status.success(),
+        "datafeed exited {}: {}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    run_library(&lib_config);
+
+    assert_eq!(output_tree(&bin_out), output_tree(&lib_out));
+    assert_eq!(assert_manifests_verify(&bin_out), 1);
+}
+
+// An operator has only this line to tell which library to rebuild, and against
+// which version.
+// @lat: [[tests#Deployed binary#Binary names a refused plugin]]
+#[test]
+fn binary_names_a_refused_plugin_and_both_abi_versions() {
+    let scratch = Scratch::new("refused");
+    let (config, out) = scratch.config("refused", Path::new("x.bin"), json!({}), 1);
+    let library = plugin("datafeed_test_plugin_other_abi");
+    select_plugin(&config, &library, "nasdaq");
+
+    let run = binary(&config).output().expect("run datafeed");
+    assert!(!run.status.success(), "a refused plugin must fail the run");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stderr).trim_end(),
+        format!(
+            "datafeed: plugin {}: plugin ABI version {}, host plugin ABI version {}",
+            library.display(),
+            POLARIS_PLUGIN_ABI_VERSION + 1,
+            POLARIS_PLUGIN_ABI_VERSION
+        )
+    );
+    assert!(!out.exists(), "nothing is captured");
+}
+
 /// The prefix spans many 64-frame batches, which the reference fixture does
 /// not, so this checks the capture across batch boundaries. Needs
 /// `NASDAQ_ITCH_PREFIX`; see the `seam_parity` module doc.
@@ -169,7 +240,8 @@ fn assert_capture_matches_baseline(leaf: &Path, fixture: &str) {
     let source = CaptureReplay::from_reader(fs::File::open(leaf).expect("open leaf"))
         .expect("capture decodes");
     let config = config("nasdaq", 2, 0);
-    let (sink, _) = replay_digest(&config, &mut *(config.venue.make)(&config), source);
+    let mut adapter = (config.venue.make)(&config).expect("the adapter builds");
+    let (sink, _) = replay_digest(&config, &mut *adapter, source);
     assert_eq!(
         digest_lines(fixture, &sink),
         expected_digests(fixture),

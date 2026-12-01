@@ -11,7 +11,7 @@ use super::*;
 use crate::{
     sink::{CollectingSink, NullSink},
     tap::{MdCaptureTap, NoopTap},
-    venue::{NASDAQ, VenueDescriptor},
+    venue::{NASDAQ, VenueDescriptor, VenueRegistry},
 };
 
 fn nasdaq_adapter() -> NasdaqAdapter {
@@ -882,11 +882,11 @@ const HOUR: u64 = 3_600_000_000_000;
 const LIVE_SOURCE: &str = r#"{"kind":"live","endpoint":"127.0.0.1:1"}"#;
 
 fn nasdaq_config(session_midnight_ns: u64, source: &str) -> DatafeedConfig {
-    serde_json::from_str(&format!(
+    let json = format!(
         r#"{{"venue":"nasdaq","venue_id":1,"session_midnight_ns":{session_midnight_ns},
             "source":{source}}}"#
-    ))
-    .expect("config parses")
+    );
+    DatafeedConfig::from_json(&json, VenueRegistry::default()).expect("config parses")
 }
 
 fn nasdaq_anchor(date: u32) -> u64 {

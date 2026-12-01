@@ -20,7 +20,7 @@ use std::{
 use datafeed::{
     app::run_config,
     config::DatafeedConfig,
-    venue::{NASDAQ, VenueDescriptor},
+    venue::{NASDAQ, VenueDescriptor, VenueRegistry},
 };
 use serde_json::json;
 use support::{
@@ -57,14 +57,15 @@ fn stop_mid_run_finishes_the_tap_and_writes_the_manifest() {
 
     let out = std::env::temp_dir().join(format!("datafeed_live_shutdown_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
-    let mut config: DatafeedConfig = serde_json::from_value(json!({
+    let json = json!({
         "venue": "nasdaq",
         "venue_id": 2,
         "session_midnight_ns": 0,
         "source": {"kind": "live", "endpoint": endpoint},
         "taps": {"raw_dir": out},
-    }))
-    .expect("live config parses");
+    });
+    let mut config = DatafeedConfig::from_json(&json.to_string(), VenueRegistry::default())
+        .expect("live config parses");
     config.venue = &NASDAQ_SOUPBIN;
 
     let stop = Arc::new(AtomicBool::new(false));

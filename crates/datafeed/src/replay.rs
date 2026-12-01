@@ -344,11 +344,15 @@ mod tests {
             TapConfig, default_resolution_tokens,
         },
         source::SourceError,
-        venue::NASDAQ,
+        venue::{NASDAQ, VenueRegistry},
     };
 
     fn run(config_path: &Path) -> Result<(), FeedError> {
-        let config = load_config(config_path, &CliOverrides::default())?;
+        let config = load_config(
+            config_path,
+            &CliOverrides::default(),
+            VenueRegistry::default(),
+        )?;
         run_config(config, Arc::new(AtomicBool::new(false)))
     }
 
@@ -377,6 +381,7 @@ mod tests {
     fn replay_config(path: &Path, format: ReplayFormat, load: LoadMode) -> DatafeedConfig {
         DatafeedConfig {
             venue: &NASDAQ,
+            plugin: None,
             venue_id: 1,
             session_midnight_ns: 0,
             source: SourceConfig::Replay {

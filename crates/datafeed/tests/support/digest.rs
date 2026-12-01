@@ -9,6 +9,7 @@ use datafeed::{
     restart::RestartState,
     session::{self, SessionState, SessionStats},
     tap::NoopTap,
+    venue::VenueRegistry,
 };
 use md_events::rtype;
 use md_pipeline::{DynAdapter, EgressSequencer, IngestSource, OutputSink, RecordRef, SinkError};
@@ -108,12 +109,12 @@ pub fn expected_digests(fixture: &str) -> String {
 /// A replay config parsed the way the binary loads one, so the venue name
 /// resolves through the registry and every unset field takes its serde default.
 pub fn config(venue: &str, venue_id: u16, session_midnight_ns: u64) -> DatafeedConfig {
-    serde_json::from_str(&format!(
+    let json = format!(
         r#"{{"venue": "{venue}", "venue_id": {venue_id},
             "session_midnight_ns": {session_midnight_ns},
             "source": {{"kind": "replay", "path": "fixture"}}}}"#
-    ))
-    .expect("parity config")
+    );
+    DatafeedConfig::from_json(&json, VenueRegistry::default()).expect("parity config")
 }
 
 /// Replay `source` through `adapter` on the erased path the binary runs and

@@ -179,6 +179,7 @@ impl FeedSession {
     pub fn builder(venue: &'static VenueDescriptor, source: SourceConfig) -> FeedSessionBuilder {
         FeedSessionBuilder::from(DatafeedConfig {
             venue,
+            plugin: None,
             venue_id: 0,
             session_midnight_ns: 0,
             source,
@@ -305,8 +306,9 @@ impl FeedSessionBuilder {
     ///
     /// [`FeedError::Config`] for settings that contradict each other or an
     /// MDC1 capture header, [`FeedError::Source`] for a replay that does not
-    /// open, and [`FeedError::Runtime`] when a live source's tokio runtime
-    /// does not start.
+    /// open, [`FeedError::Runtime`] when a live source's tokio runtime does
+    /// not start, and [`FeedError::Plugin`] when a plugin does not build its
+    /// adapter.
     pub fn build(self) -> Result<FeedSession, FeedError> {
         Ok(FeedSession {
             session: self.build_with_sink(RecordQueue::default())?,
@@ -347,7 +349,7 @@ impl FeedSessionBuilder {
             }
         };
         let engine = Engine {
-            adapter: (config.venue.make)(&config),
+            adapter: (config.venue.make)(&config)?,
             state: SessionState::from_config(&config)?,
             restart: RestartState::default(),
             tap,

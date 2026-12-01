@@ -100,7 +100,8 @@ fn env_path(key: &str) -> PathBuf {
 /// A NASDAQ source replayed through the adapter the descriptor's `make` builds.
 fn nasdaq<Src: IngestSource>(fixture: &str, source: Src) {
     let config = config("nasdaq", NASDAQ_VENUE, 0);
-    replay_and_compare(fixture, &config, &mut *(config.venue.make)(&config), source);
+    let mut adapter = (config.venue.make)(&config).expect("the adapter builds");
+    replay_and_compare(fixture, &config, &mut *adapter, source);
 }
 
 #[test]

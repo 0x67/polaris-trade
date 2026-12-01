@@ -325,7 +325,7 @@ impl<S: OutputSink> LiveFeed<S> {
             return Ok(Progress::Ended);
         };
         if replay {
-            engine.adapter = (config.venue.make)(config);
+            engine.adapter = (config.venue.make)(config)?;
             engine.state = SessionState::from_config(config)?;
         }
         self.link = link;

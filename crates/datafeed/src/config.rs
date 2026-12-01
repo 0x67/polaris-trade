@@ -8,7 +8,10 @@ use client_soupbintcp::SoupBinClientConfig;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::venue::VenueDescriptor;
+use crate::{
+    ConfigError, FeedError, plugin,
+    venue::{VenueDescriptor, VenueRegistry},
+};
 
 /// On-disk replay container format. `Binary`/`BinaryGz` read
 /// `md_replay::BinaryFileReplay`; `Capture` reads `md_replay::CaptureReplay`
@@ -230,16 +233,24 @@ fn default_service_name() -> String {
 }
 
 /// Full session config: venue, session-anchoring fields the adapters need,
-/// source, and tap toggles.
+/// source, and tap toggles. `V` is a [`VenueDescriptor`] once the config is
+/// loaded, and the venue's name while its file is being decoded, so
+/// [`from_json`](Self::from_json) and [`crate::app::load_config`] are the ways
+/// to decode one.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DatafeedConfig {
-    /// The venue, written by name (`nasdaq`) and resolved
-    /// through [`crate::venue::VENUES`] when the config loads.
-    #[serde(
-        deserialize_with = "crate::venue::deserialize",
-        serialize_with = "crate::venue::serialize"
-    )]
-    pub venue: &'static VenueDescriptor,
+pub struct DatafeedConfig<V = &'static VenueDescriptor> {
+    /// The venue, written by name (`nasdaq`) and resolved through a
+    /// [`VenueRegistry`] when the config loads. With [`plugin`](Self::plugin)
+    /// set it must be the name that plugin declares.
+    pub venue: V,
+    /// Path of a venue adapter plugin, a shared library that exports
+    /// `polaris_adapter_entry`; a relative path resolves against the current
+    /// directory. Loading runs the library's code in this process, so name
+    /// only one you trust. It loads when the config does. A host that fills
+    /// this struct in code leaves it unset and sets `venue` to what
+    /// [`plugin::load`] returns.
+    #[serde(default)]
+    pub plugin: Option<PathBuf>,
     /// Venue registry id stamped on every record's `RecordHeader.venue`. On
     /// MDC1 replay `0` adopts the capture header's venue; a nonzero value that
     /// disagrees with the header is a startup error.
@@ -265,6 +276,59 @@ pub struct DatafeedConfig {
     /// Runtime observability. `None` (default) runs blind.
     #[serde(default)]
     pub observability: Option<ObservabilityConfig>,
+}
+
+/// A config as its file writes it: the venue is still a name, and its plugin
+/// is not loaded.
+pub(crate) type ConfigFile = DatafeedConfig<String>;
+
+impl ConfigFile {
+    /// Loads the plugin, if any, into `venues` and resolves the venue name
+    /// there. A plugin whose venue the config does not select is refused: the
+    /// session would otherwise decode the feed with another venue's adapter.
+    pub(crate) fn resolve(self, mut venues: VenueRegistry) -> Result<DatafeedConfig, FeedError> {
+        if let Some(path) = &self.plugin {
+            // SAFETY: the config's author names the library and vouches for it, as the field's
+            // doc asks.
+            let declared = unsafe { plugin::load(path) }?;
+            if declared.name != self.venue {
+                return Err(ConfigError::PluginVenueMismatch {
+                    path: path.clone(),
+                    declared: declared.name,
+                    venue: self.venue,
+                }
+                .into());
+            }
+            venues.register(declared)?;
+        }
+        Ok(DatafeedConfig {
+            venue: venues.find(&self.venue)?,
+            plugin: self.plugin,
+            venue_id: self.venue_id,
+            session_midnight_ns: self.session_midnight_ns,
+            source: self.source,
+            sink: self.sink,
+            taps: self.taps,
+            ohlcv_resolutions: self.ohlcv_resolutions,
+            observability: self.observability,
+        })
+    }
+}
+
+impl DatafeedConfig {
+    /// Decodes a JSON config, loads the plugin it names, and resolves its
+    /// venue among `venues` and the plugin's. A plugin's code runs in this
+    /// process, so decode only a config you trust.
+    ///
+    /// # Errors
+    ///
+    /// [`FeedError::Config`] for JSON that is no config, an unknown venue
+    /// name, or a plugin whose venue the config does not select or whose name
+    /// is taken; [`FeedError::Plugin`] for a plugin that does not load.
+    pub fn from_json(json: &str, venues: VenueRegistry) -> Result<Self, FeedError> {
+        let file: ConfigFile = serde_json::from_str(json).map_err(ConfigError::from)?;
+        file.resolve(venues)
+    }
 }
 
 /// The seven default OHLCV resolutions, as duration tokens. Day-scale widths are
@@ -340,10 +404,15 @@ mod tests {
     use super::*;
     use crate::venue::NASDAQ;
 
+    fn decode(json: &str) -> Result<DatafeedConfig, FeedError> {
+        DatafeedConfig::from_json(json, VenueRegistry::default())
+    }
+
     #[test]
     fn live_source_round_trips() {
         let cfg = DatafeedConfig {
             venue: &NASDAQ,
+            plugin: None,
             venue_id: 1,
             session_midnight_ns: 0,
             source: SourceConfig::Live {
@@ -356,7 +425,7 @@ mod tests {
             observability: None,
         };
         let json = serde_json::to_string(&cfg).expect("serialize live config");
-        let back: DatafeedConfig = serde_json::from_str(&json).expect("deserialize live config");
+        let back = decode(&json).expect("deserialize live config");
         assert_eq!(back.venue.name, NASDAQ.name);
         match back.source {
             SourceConfig::Live { endpoint, .. } => {
@@ -370,6 +439,7 @@ mod tests {
     fn replay_source_round_trips() {
         let cfg = DatafeedConfig {
             venue: &NASDAQ,
+            plugin: None,
             venue_id: 2,
             session_midnight_ns: 1_000,
             source: SourceConfig::Replay {
@@ -398,7 +468,7 @@ mod tests {
             observability: None,
         };
         let json = serde_json::to_string(&cfg).expect("serialize replay config");
-        let back: DatafeedConfig = serde_json::from_str(&json).expect("deserialize replay config");
+        let back = decode(&json).expect("deserialize replay config");
         assert_eq!(back.venue.name, NASDAQ.name);
         assert!(back.taps.raw_dir.is_some() && back.taps.normalized_dir.is_some());
         match back.source {
@@ -435,7 +505,7 @@ mod tests {
                 "path": "/tmp/sample.bin"
             }
         }"#;
-        let cfg: DatafeedConfig = serde_json::from_str(json).expect("deserialize legacy config");
+        let cfg = decode(json).expect("deserialize legacy config");
         match cfg.source {
             SourceConfig::Replay {
                 format,
@@ -464,7 +534,7 @@ mod tests {
                 "endpoint": "127.0.0.1:18001"
             }
         }"#;
-        let cfg: DatafeedConfig = serde_json::from_str(json).expect("deserialize legacy config");
+        let cfg = decode(json).expect("deserialize legacy config");
         assert_eq!(cfg.sink, SinkKind::Null);
     }
 
@@ -473,7 +543,7 @@ mod tests {
     #[test]
     fn venue_names_resolve_to_on_disk_identity() {
         let load = |venue: &str| {
-            serde_json::from_str::<DatafeedConfig>(&format!(
+            decode(&format!(
                 r#"{{"venue": "{venue}", "venue_id": 1, "session_midnight_ns": 0,
                     "source": {{"kind": "live", "endpoint": "127.0.0.1:18001"}}}}"#
             ))
@@ -482,8 +552,12 @@ mod tests {
         assert_eq!(load("nasdaq").unwrap(), ("nasdaq", "v5", 3));
         let err = load("nasdaq-v6").expect_err("unknown venue must not load");
         assert!(
-            err.to_string().contains("unknown venue \"nasdaq-v6\""),
-            "{err}"
+            matches!(
+                &err,
+                FeedError::Config(ConfigError::UnknownVenue { name, known })
+                    if name == "nasdaq-v6" && known == &["nasdaq"]
+            ),
+            "got: {err}"
         );
     }
 
@@ -518,7 +592,7 @@ mod tests {
             "session_midnight_ns": 0,
             "source": { "kind": "live", "endpoint": "127.0.0.1:18001" }
         }"#;
-        let cfg: DatafeedConfig = serde_json::from_str(json).expect("deserialize legacy config");
+        let cfg = decode(json).expect("deserialize legacy config");
         assert_eq!(cfg.ohlcv_resolutions.len(), 7);
     }
 

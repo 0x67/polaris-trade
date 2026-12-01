@@ -10,9 +10,9 @@ use md_pipeline::BundledTzdb;
 
 use crate::{
     ConfigError, FeedError, FeedSessionBuilder,
-    config::{DatafeedConfig, ResolutionParseError, SourceConfig, resolve_resolutions},
+    config::{ConfigFile, DatafeedConfig, ResolutionParseError, SourceConfig, resolve_resolutions},
     replay,
-    venue::VenueDescriptor,
+    venue::{VenueDescriptor, VenueRegistry},
     wiring,
 };
 
@@ -51,20 +51,25 @@ fn apply_overrides(
     Ok(())
 }
 
-/// Load one deployment config and apply CLI overrides.
+/// Load one deployment config and apply CLI overrides. Loads the plugin the
+/// config names, if any, and resolves the venue among `venues` and the
+/// plugin's. A plugin's code runs in this process, so load only a config you
+/// trust.
 ///
 /// # Errors
 ///
-/// Returns [`FeedError`] when the config cannot be read, parsed, or reconciled.
+/// [`FeedError::Config`] when the config cannot be read or parsed, or its
+/// venue does not resolve; [`FeedError::Plugin`] when its plugin does not load.
 pub fn load_config(
     config_path: &Path,
     overrides: &CliOverrides,
+    venues: VenueRegistry,
 ) -> Result<DatafeedConfig, FeedError> {
     let raw = fs::read_to_string(config_path).map_err(|source| ConfigError::Read {
         path: config_path.to_path_buf(),
         source,
     })?;
-    let mut config = parse_config(config_path, &raw)?;
+    let mut config = parse_config(config_path, &raw)?.resolve(venues)?;
     apply_overrides(&mut config, overrides)?;
     Ok(config)
 }
@@ -72,7 +77,7 @@ pub fn load_config(
 /// Decode a config body, picking the parser by file extension: `.json` is
 /// strict JSON, `.yaml`/`.yml` is YAML. Any other extension falls back to YAML,
 /// which is a JSON superset, so a bare or misnamed file still loads.
-fn parse_config(path: &Path, raw: &str) -> Result<DatafeedConfig, ConfigError> {
+fn parse_config(path: &Path, raw: &str) -> Result<ConfigFile, ConfigError> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -265,12 +270,13 @@ mod tests {
     use crate::{
         ConfigError, FeedError,
         config::{DatafeedConfig, SinkKind, SourceConfig, TapConfig, default_resolution_tokens},
-        venue::{NASDAQ, VenueDescriptor},
+        venue::{NASDAQ, VenueDescriptor, VenueRegistry},
     };
 
     fn live_config() -> DatafeedConfig {
         DatafeedConfig {
             venue: &NASDAQ,
+            plugin: None,
             venue_id: 0,
             session_midnight_ns: 0,
             source: SourceConfig::Live {
@@ -501,8 +507,8 @@ source:
         let from_yaml = parse_config(Path::new("config.yaml"), yaml).expect("yaml config parses");
         let from_json = parse_config(Path::new("config.json"), json).expect("json config parses");
 
-        assert_eq!(from_yaml.venue.name, NASDAQ.name);
-        assert_eq!(from_json.venue.name, NASDAQ.name);
+        assert_eq!(from_yaml.venue, NASDAQ.name);
+        assert_eq!(from_json.venue, NASDAQ.name);
         assert!(matches!(from_yaml.source, SourceConfig::Live { .. }));
         assert!(matches!(from_json.source, SourceConfig::Live { .. }));
         // Defaulted list is applied regardless of source format.
@@ -516,13 +522,14 @@ source:
         let json = r#"{"venue":"nasdaq","venue_id":2,"session_midnight_ns":0,
             "source":{"kind":"replay","path":"/tmp/x.bin"}}"#;
         let cfg = parse_config(Path::new("config"), json).expect("bare-name json loads via yaml");
-        assert_eq!(cfg.venue.name, NASDAQ.name);
+        assert_eq!(cfg.venue, NASDAQ.name);
     }
 
     #[test]
     fn nasdaq_live_config_rejected() {
         let config = DatafeedConfig {
             venue: &NASDAQ,
+            plugin: None,
             venue_id: 1,
             session_midnight_ns: 0,
             source: SourceConfig::Live {
@@ -560,9 +567,10 @@ source:
             Some(vec!["1s".to_string(), "5m".to_string()])
         );
 
-        let mut config: DatafeedConfig = serde_json::from_str(
+        let mut config = DatafeedConfig::from_json(
             r#"{"venue":"nasdaq","venue_id":2,"session_midnight_ns":0,
                 "source":{"kind":"live","endpoint":"127.0.0.1:1"}}"#,
+            VenueRegistry::default(),
         )
         .expect("config parses");
         assert_eq!(config.ohlcv_resolutions.len(), 7, "config default");

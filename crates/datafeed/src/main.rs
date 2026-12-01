@@ -15,6 +15,7 @@ use std::{
 use datafeed::{
     FeedError,
     app::{CliOverrides, load_config, run_config},
+    venue::VenueRegistry,
 };
 
 fn main() -> ExitCode {
@@ -49,7 +50,7 @@ fn main() -> ExitCode {
 }
 
 fn run(path: PathBuf, overrides: &CliOverrides, stop: Arc<AtomicBool>) -> Result<(), FeedError> {
-    let config = load_config(&path, overrides)?;
+    let config = load_config(&path, overrides, VenueRegistry::default())?;
     // Held to the end of the run: dropping it stops the exporter.
     let _telemetry = telemetry::install(config.observability.as_ref())?;
     run_config(config, stop)

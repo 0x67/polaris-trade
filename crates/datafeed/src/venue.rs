@@ -1,18 +1,26 @@
 //! Venue registry: the per-venue metadata the datafeed needs, as data keyed by
-//! the config name rather than a closed enum. Adding a venue adds a descriptor
-//! here and touches no other module.
+//! the config name rather than a closed enum. Adding a built-in venue adds a
+//! descriptor here and touches no other module; [`crate::plugin`] builds one
+//! for a venue loaded at run time.
+
+use std::fmt;
 
 use md_pipeline::{
     ClosureModel, DynAdapter, RollModel, SessionModel, StreamId, VenueAdapter, VenueId,
 };
 use proto_nasdaq::adapter::{self as nasdaq, NasdaqAdapter};
-use serde::{Deserialize, Deserializer, Serializer};
+use serde::{Serialize, Serializer};
 
-use crate::config::DatafeedConfig;
+use crate::{ConfigError, FeedError, config::DatafeedConfig};
+
+/// Builds a venue's adapter for one session from the deployment config.
+/// `&function` coerces to a reference to it, and a loaded plugin's closure
+/// holds the plugin. Only a plugin's fails today, with [`FeedError::Plugin`].
+pub type MakeAdapter =
+    dyn Fn(&DatafeedConfig) -> Result<Box<dyn DynAdapter>, FeedError> + Send + Sync;
 
 /// One venue the datafeed can run, found by its config `name`. Identity is the
 /// name: no `PartialEq`, since comparing the `make` pointer is unpredictable.
-#[derive(Debug)]
 pub struct VenueDescriptor {
     /// Config-facing name, the `venue:` value in a deployment config.
     pub name: &'static str,
@@ -39,8 +47,24 @@ pub struct VenueDescriptor {
     /// stream. NASDAQ TotalView publishes over MoldUDP64, which has no live
     /// source here.
     pub soupbin_live: bool,
-    /// Builds the venue's adapter for one session from the deployment config.
-    pub make: fn(&DatafeedConfig) -> Box<dyn DynAdapter>,
+    /// Builds the venue's adapter, once per session and again when a live
+    /// reconnect replays from sequence 1.
+    pub make: &'static MakeAdapter,
+}
+
+impl fmt::Debug for VenueDescriptor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VenueDescriptor")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A descriptor serializes as the name a config selects it by.
+impl Serialize for VenueDescriptor {
+    fn serialize<S: Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        ser.serialize_str(self.name)
+    }
 }
 
 /// NASDAQ TotalView-ITCH 5.0, single channel.
@@ -60,42 +84,91 @@ pub const NASDAQ: VenueDescriptor = VenueDescriptor {
     },
     streams: &[StreamId(0)],
     soupbin_live: false,
-    make: make_nasdaq,
+    make: &make_nasdaq,
 };
 
-fn make_nasdaq(config: &DatafeedConfig) -> Box<dyn DynAdapter> {
-    Box::new(NasdaqAdapter::new(nasdaq::Config {
+fn make_nasdaq(config: &DatafeedConfig) -> Result<Box<dyn DynAdapter>, FeedError> {
+    Ok(Box::new(NasdaqAdapter::new(nasdaq::Config {
         venue: VenueId(config.venue_id),
         session_midnight_ns: config.session_midnight_ns,
-    }))
+    })))
 }
 
 /// Every venue this binary ships, found by config name.
 pub const VENUES: &[VenueDescriptor] = &[NASDAQ];
 
-/// Deserialize a config venue name into its built-in descriptor, so an unknown
-/// venue fails config load at startup instead of at first dispatch.
-pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-    de: D,
-) -> Result<&'static VenueDescriptor, D::Error> {
-    let name = String::deserialize(de)?;
-    VENUES.iter().find(|v| v.name == name).ok_or_else(|| {
-        let known: Vec<&str> = VENUES.iter().map(|v| v.name).collect();
-        serde::de::Error::custom(format!("unknown venue {name:?}, expected one of {known:?}"))
-    })
+/// The venues a config can name: the built-in ones, any a host registers, and
+/// the one a config's plugin declares. No two share a name.
+#[derive(Clone, Debug)]
+pub struct VenueRegistry(Vec<&'static VenueDescriptor>);
+
+impl Default for VenueRegistry {
+    /// The built-in venues, [`VENUES`].
+    fn default() -> Self {
+        VenueRegistry(VENUES.iter().collect())
+    }
 }
 
-/// Serialize a descriptor back to its config name.
-pub(crate) fn serialize<S: Serializer>(
-    venue: &&'static VenueDescriptor,
-    ser: S,
-) -> Result<S::Ok, S::Error> {
-    ser.serialize_str(venue.name)
+impl VenueRegistry {
+    /// Adds `venue` under its name.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::DuplicateVenue`] when a registered venue has that name.
+    pub fn register(&mut self, venue: &'static VenueDescriptor) -> Result<(), ConfigError> {
+        if self.0.iter().any(|known| known.name == venue.name) {
+            return Err(ConfigError::DuplicateVenue { name: venue.name });
+        }
+        self.0.push(venue);
+        Ok(())
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Result<&'static VenueDescriptor, ConfigError> {
+        self.0
+            .iter()
+            .copied()
+            .find(|venue| venue.name == name)
+            .ok_or_else(|| ConfigError::UnknownVenue {
+                name: name.to_string(),
+                known: self.0.iter().map(|venue| venue.name).collect(),
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static NASDAQ_NEXT: VenueDescriptor = VenueDescriptor {
+        name: "test-nasdaq-next",
+        ..NASDAQ
+    };
+
+    fn config_json(venue: &str) -> String {
+        format!(
+            r#"{{"venue":"{venue}","venue_id":1,"session_midnight_ns":0,
+                "source":{{"kind":"live","endpoint":"127.0.0.1:1"}}}}"#
+        )
+    }
+
+    // A host that links its own venue selects it by name in a config, and
+    // cannot hide a venue that is already registered behind the same name.
+    #[test]
+    fn a_registered_venue_resolves_and_its_name_stays_unique() {
+        let mut venues = VenueRegistry::default();
+        venues.register(&NASDAQ_NEXT).expect("a new name registers");
+        for taken in [&NASDAQ_NEXT, &NASDAQ] {
+            let err = venues.register(taken).expect_err("a taken name is refused");
+            assert!(
+                matches!(err, ConfigError::DuplicateVenue { name } if name == taken.name),
+                "got: {err}"
+            );
+        }
+
+        let config = DatafeedConfig::from_json(&config_json("test-nasdaq-next"), venues)
+            .expect("the registered name resolves");
+        assert_eq!(config.venue.name, NASDAQ_NEXT.name);
+    }
 
     // The tap windows on the descriptor's session and dispatch reads its streams,
     // so both must match what the venue's adapter declares. An adapter's
@@ -104,18 +177,11 @@ mod tests {
     #[test]
     fn builtin_descriptors_agree_with_their_adapters() {
         for venue in VENUES {
-            let config: DatafeedConfig = serde_json::from_str(&format!(
-                r#"{{"venue":"{}","venue_id":1,"session_midnight_ns":0,
-                    "source":{{"kind":"live","endpoint":"127.0.0.1:1"}}}}"#,
-                venue.name
-            ))
-            .expect("config parses");
-            assert_eq!(
-                (venue.make)(&config).session(),
-                venue.session,
-                "{} session",
-                venue.name
-            );
+            let config =
+                DatafeedConfig::from_json(&config_json(venue.name), VenueRegistry::default())
+                    .expect("config parses");
+            let adapter = (venue.make)(&config).expect("a built-in adapter builds");
+            assert_eq!(adapter.session(), venue.session, "{} session", venue.name);
         }
         let sorted = |streams: &[StreamId]| {
             let mut sorted = streams.to_vec();
