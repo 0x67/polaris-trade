@@ -73,24 +73,23 @@ repository is not ignored.
 
 ### Venue plugins
 
-A plugin is a shared library that holds one venue adapter, built with the
+A plugin is a shared library with one venue adapter, built with the
 `polaris-plugin` crate. It adds a venue to a `datafeed` binary that was built
 without it, so a closed adapter can be delivered as a library. The
-`crates/plugin` README shows how to build one. A config names the library and
-the venue it declares:
+`crates/plugin` README shows how to build one. Set the library's path and the
+venue it declares:
 
 ```yaml
 plugin: /opt/datafeed/libmyvenue.so
 venue: myvenue
 ```
 
-A relative path resolves against the directory the binary starts in. A config
-runs one venue and takes at most one plugin. The library's code runs inside the
-process, and the library stays loaded until the process exits, so name only one
-you trust.
+A relative path resolves against the directory the binary starts in, and a
+config takes at most one plugin. The library's code runs inside the process, and
+nothing unloads it before the process exits, so use only one you trust.
 
-A plugin that cannot run stops the binary at startup, with an error that names
-the library's absolute path:
+A plugin that cannot run stops the binary at startup. The error shows the
+library's path, unless the only problem is that the venue's name is taken:
 
 - The file does not exist, is not a shared library for this platform, or needs
   a library that is missing.
@@ -104,13 +103,13 @@ the library's absolute path:
 - Its tag or version has a character other than a lowercase letter, a digit or
   a hyphen, its feed id is 0, or its first stream is not 0.
 
-A plugin that panics or hands out a bad record ends the session with an error,
-and the capture is finished first. A panic is caught only in a plugin built with
-`panic = "unwind"`; one built with `abort` ends the process.
+When a running plugin panics or hands out a bad record, the session ends with
+an error and the capture is still finished. Only a plugin built with
+`panic = "unwind"` can catch a panic; one built with `abort` ends the process.
 
 The binaries in the Linux musl archives are linked statically, and musl does
-not support loading a library from a static program. They are not expected to
-load plugins. Use a gnu archive for that.
+not support loading a library from a static program. Those binaries are not
+expected to load plugins, so use a gnu archive with one.
 
 A host that embeds the library can load a plugin through the same `plugin` key,
 or call `plugin::load` and pass the result to `FeedSession::builder`. The C ABI

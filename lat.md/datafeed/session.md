@@ -36,9 +36,9 @@ The vtable, the venue's strings and every adapter's code are inside the library.
 
 ### Refusals
 
-A plugin that cannot run is refused when the config loads, with a typed error that names the library's absolute path. There is no negotiation between versions and no reduced mode.
+A plugin that cannot run is refused when the config loads, with a typed error. There is no negotiation between versions and no reduced mode.
 
-[[crates/datafeed/src/plugin.rs#PluginLoadError]] reaches a caller as `FeedError::Plugin`:
+[[crates/datafeed/src/plugin.rs#PluginLoadError]] reaches a caller as `FeedError::Plugin`. Each variant but `Path` has the library's absolute path:
 
 - `Path`: the path is empty, or it is relative and the current directory cannot be read.
 - `Open`: the file does not exist or is not a shared library for this platform, or a library it needs is missing. The message has the system's own text.
@@ -50,7 +50,7 @@ A plugin that cannot run is refused when the config loads, with a typed error th
 
 A library declares one venue, and a config names one venue and at most one plugin. The config's `venue` must be the name its plugin declares.
 
-`resolve` in [[crates/datafeed/src/config.rs]] loads the plugin, compares its venue with the config's, registers the descriptor and looks the name up. Another name is a `ConfigError::PluginVenueMismatch`, so a config cannot load a plugin and run a built-in adapter on its feed. A plugin whose name a built-in or host venue already has is a `ConfigError::DuplicateVenue`, so neither can hide the other. A host that builds a session in code calls `plugin::load` itself, passes the descriptor to `FeedSession::builder`, and leaves `DatafeedConfig::plugin` unset, because that key is read only while a config is decoded.
+`resolve` in [[crates/datafeed/src/config.rs]] loads the plugin, compares its venue with the config's, registers the descriptor and looks the name up. Another name is a `ConfigError::PluginVenueMismatch` with the path as the config has it, so a config cannot load a plugin and run a built-in adapter on its feed. A plugin whose name a built-in or host venue already has is a `ConfigError::DuplicateVenue`, so neither can hide the other. A host that builds a session in code calls `plugin::load` itself, passes the descriptor to `FeedSession::builder`, and leaves `DatafeedConfig::plugin` unset, because that key is read only while a config is decoded.
 
 ### Plugin adapters
 
