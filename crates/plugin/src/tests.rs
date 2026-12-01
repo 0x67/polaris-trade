@@ -292,6 +292,27 @@ fn a_drain_hands_out_the_frames_fed_since_the_last_one() {
     assert_eq!(raw_destroy(handle), POLARIS_PLUGIN_OK);
 }
 
+// Forty events outgrow the event buffer several times, which moves it. Only a
+// drain may point records into it.
+#[test]
+fn a_drain_after_the_buffer_grew_hands_out_every_record() {
+    let (_, handle) = raw_create(c"3");
+    let frames: Vec<(u16, usize)> = (1..=40).map(|len| (u16::from(len % 2 == 0), len)).collect();
+    for &(stream, len) in &frames {
+        assert_eq!(
+            raw_feed(handle, stream, &vec![b'x'; len]),
+            POLARIS_PLUGIN_OK
+        );
+    }
+
+    let expected = frames
+        .iter()
+        .map(|&(stream, len)| (stream, len as u64))
+        .collect();
+    assert_eq!(raw_drain(handle), (POLARIS_PLUGIN_OK, expected));
+    assert_eq!(raw_destroy(handle), POLARIS_PLUGIN_OK);
+}
+
 // Events, counters and the anchor match the same adapter run natively.
 #[test]
 fn the_host_adapter_runs_the_plugin_adapter() {
