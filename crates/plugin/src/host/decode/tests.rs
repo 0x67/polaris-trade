@@ -5,8 +5,9 @@ use md_events::{
     LevelAction, Mbo, OptionType, Side, StatType, Stats, Status, Trade, TradeBreak, TradingState,
     rtype,
 };
+use md_pipeline::MarketEvent;
 
-use super::event;
+use super::push_event;
 
 /// An enum field: its offset, then a variant's value and a value of no
 /// variant, in native byte order.
@@ -118,6 +119,18 @@ fn image(rtype: u8, size: usize, enums: &[EnumField]) -> Vec<u8> {
         bytes[*at..*at + valid.len()].copy_from_slice(valid);
     }
     bytes
+}
+
+/// The event `push_event` appends for `bytes`, or `None` when it refuses them.
+fn event(bytes: &[u8]) -> Option<MarketEvent> {
+    let mut out = Vec::new();
+    let pushed = push_event(bytes, &mut out);
+    assert_eq!(
+        out.len(),
+        usize::from(pushed),
+        "one event for a record, none for a refused one"
+    );
+    out.pop()
 }
 
 // @lat: [[plugin#Tests#Record rebuild]]
