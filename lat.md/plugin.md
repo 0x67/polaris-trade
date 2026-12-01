@@ -2,7 +2,7 @@
 
 `polaris-plugin` under `crates/plugin/` is a versioned C ABI for venue adapters, so a closed adapter can be delivered as a shared library that an open host loads at run time.
 
-A plugin crate turns its [[pipeline#Venue adapter seam]] adapter into a vtable with one macro. On the host side the crate checks the vtable and drives one adapter of it as a `DynAdapter`, which the session runner runs like any built-in venue. This crate has no loader: the datafeed's loader opens the shared library, finds the entry symbol and hands the pointer it returns to [[crates/plugin/src/host.rs#Plugin#new]].
+A plugin crate turns its [[pipeline#Venue adapter seam]] adapter into a vtable with one macro. On the host side the crate checks the vtable and drives one adapter of it as a `DynAdapter`, which the session runner runs like any built-in venue. This crate has no loader: the datafeed's loader ([[session#Plugin loading]]) opens the shared library, finds the entry symbol and hands the pointer it returns to [[crates/plugin/src/host.rs#Plugin#new]].
 
 ## Placement
 
@@ -120,6 +120,13 @@ The NASDAQ adapter exported through `export_adapter!` and run through `PluginAda
 
 ## Bench
 
-`benches/plugin_path.rs` times NASDAQ through the export and the host wrapper against the native boxed adapter, in ns per record, over 33 rounds that alternate which pass goes first.
+`benches/plugin_path.rs` times NASDAQ in ns per record three ways: the native boxed adapter, the export in the bench binary, and the export in a loaded library. The 33 rounds alternate which pass goes first.
 
-Each pass feeds one frame and drains it into a reused vector, as the session runner does. It runs the order-book reference fixture repeated 1,000 times and the ITCH prefix fixture apart, and prints each pass's median and the median paired difference. The plugin path adds an indirect call per feed and per drain, the plugin's copy of each event into its handle, and the host's checks and rebuild. No timing is recorded yet: the bench was built and not run, because the development host was on battery.
+Each pass feeds one frame and drains it into a reused vector, as the session runner does. All three go through one function that is never inlined, so no pass resolves its dynamic calls at compile time. The order-book reference fixture, repeated 1,000 times, and the ITCH prefix fixture run apart. The output is each pass's median and the median paired difference of both plugin passes from the native one. The loaded pass opens the `plugin_bench_nasdaq` example, which `cargo bench` does not build. The README has the command that builds it, with the `ffi` profile that a plugin ships with. Both plugin passes add an indirect call per feed and per drain, the plugin's copy of each event into its handle, and the host's checks and rebuild.
+
+Three runs on `m4pro-macos` on AC power (2026-12-01), built with the `ffi` profile:
+
+- Order-book reference, 39,000 records per pass: native 30.35 to 30.56 ns, loaded 51.66 to 52.04 (paired difference +21.26 to +21.59), in process 52.52 to 54.82 (+21.53 to +24.56).
+- ITCH prefix, 14,348 records per pass: native 135.58 to 136.67 ns, loaded 159.58 to 160.22 (+23.55 to +24.36), in process 161.95 to 163.24 (+25.57 to +26.28).
+
+The loaded library was no slower than the in-process export in any run. The bench does not split the added cost between the calls, the plugin's copy and the host's checks.

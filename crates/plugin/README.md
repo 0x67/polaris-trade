@@ -85,6 +85,11 @@ plugin hands out is checked (rtype, length, enum fields) before it becomes a
 `MarketEvent`; a bad one, a panic, or any failed call sets the adapter's
 `AdapterFault`, and the datafeed session runner ends the session on it.
 
+The `datafeed` binary and library do this for a config's `plugin` key
+(`crates/datafeed` README, "Venue plugins"). Their loader also checks the
+venue's data: the tag and version are lowercase letters, digits and hyphens,
+the feed id is not 0, and the first stream is 0.
+
 ## C header
 
 The C view of the ABI is part of `crates/datafeed-ffi/include/polaris_abi.h`,
@@ -96,14 +101,18 @@ exports `const polaris_adapter_vtable *polaris_adapter_entry(void)`.
 
 ```bash
 cargo nextest run -p polaris-plugin
-cargo bench -p polaris-plugin --bench plugin_path
+cargo build --profile ffi -p polaris-plugin --example plugin_bench_nasdaq
+cargo bench --profile ffi -p polaris-plugin --bench plugin_path
 ```
 
 The library tests run the export and the host wrapper over a test plugin of
 the test binary, and CI also runs them under Miri.
 `tests/nasdaq_plugin.rs` runs NASDAQ through both against the native adapter
-over the committed fixtures. The bench prints ns per record for the plugin path
-and the native boxed adapter.
+over the committed fixtures. The bench prints ns per record for the native boxed
+adapter and for two plugin paths, one with the export in the bench binary and
+one with the export in the `plugin_bench_nasdaq` library. `cargo bench` does not
+build that library, so the command before it does, with the profile a plugin
+ships with.
 
 ## License
 
