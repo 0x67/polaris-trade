@@ -162,12 +162,11 @@ const fn zone_name(session: &SessionModel) -> &'static str {
 /// One adapter and the buffers its drains hand out.
 struct Handle<A> {
     adapter: A,
-    /// Events emitted since the last drain. `feed` drains the adapter at once,
-    /// so each event keeps the stream of the frame that emitted it.
+    /// Events emitted since the last drain.
     events: Vec<MarketEvent>,
-    /// Stream and end index into `events` of each frame fed since the last drain.
-    spans: Vec<(StreamId, usize)>,
-    /// What the last drain handed out, pointing into `events`.
+    /// One record per event in `events`. `feed` drains the adapter at once, so
+    /// each has the stream of the frame that emitted it. `bytes` is NULL until
+    /// a drain points it into `events`, which a feed can move.
     records: Vec<PolarisRecord>,
     /// The last call was a drain, so `records` is out with the host and the
     /// next feed or drain clears it before touching `events`.
@@ -183,37 +182,35 @@ impl<A: VenueAdapter> Handle<A> {
         Handle {
             adapter: A::new(config),
             events: Vec::new(),
-            spans: Vec::new(),
             records: Vec::new(),
             handed: false,
             poisoned: false,
         }
     }
 
-    fn feed(&mut self, stream: StreamId, payload: &[u8], ts_recv: u64, venue_seq: u64) {
-        self.clear_handed();
-        self.adapter.feed(stream, payload, ts_recv, venue_seq);
-        self.events.extend(self.adapter.drain());
-        self.spans.push((stream, self.events.len()));
-    }
-
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a record's length fits u32, asserted above"
     )]
+    fn feed(&mut self, stream: StreamId, payload: &[u8], ts_recv: u64, venue_seq: u64) {
+        self.clear_handed();
+        self.adapter.feed(stream, payload, ts_recv, venue_seq);
+
+        let start = self.events.len();
+        self.events.extend(self.adapter.drain());
+        for event in &self.events[start..] {
+            self.records.push(PolarisRecord {
+                stream: stream.0,
+                len: event.as_bytes().len() as u32,
+                bytes: ptr::null(),
+            });
+        }
+    }
+
     fn drain(&mut self) -> &[PolarisRecord] {
         self.clear_handed();
-        let mut start = 0;
-        for &(stream, end) in &self.spans {
-            for event in &self.events[start..end] {
-                let bytes = event.as_bytes();
-                self.records.push(PolarisRecord {
-                    stream: stream.0,
-                    len: bytes.len() as u32,
-                    bytes: bytes.as_ptr(),
-                });
-            }
-            start = end;
+        for (record, event) in self.records.iter_mut().zip(&self.events) {
+            record.bytes = event.as_bytes().as_ptr();
         }
         self.handed = true;
         &self.records
@@ -222,7 +219,6 @@ impl<A: VenueAdapter> Handle<A> {
     fn clear_handed(&mut self) {
         if mem::take(&mut self.handed) {
             self.events.clear();
-            self.spans.clear();
             self.records.clear();
         }
     }

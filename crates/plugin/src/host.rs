@@ -335,12 +335,9 @@ impl DynAdapter for PluginAdapter {
         };
         for record in records {
             // SAFETY: as for the array above, each record's bytes.
-            match unsafe { rebuild(record) } {
-                Ok(event) => out.push(event),
-                Err(fault) => {
-                    self.fail(fault);
-                    return;
-                }
+            if let Err(fault) = unsafe { rebuild(record, out) } {
+                self.fail(fault);
+                return;
             }
         }
     }
@@ -503,12 +500,13 @@ unsafe fn record_array<'a>(ptr: *const PolarisRecord, len: usize) -> Option<&'a 
     Some(unsafe { slice::from_raw_parts(ptr, len) })
 }
 
-/// The event `record` holds, or the fault that names why it is not one.
+/// Appends the event `record` holds to `out`, or returns the fault that says
+/// why it holds none.
 ///
 /// # Safety
 ///
 /// `record.bytes` is NULL or valid for `record.len` reads for the call.
-unsafe fn rebuild(record: &PolarisRecord) -> Result<MarketEvent, AdapterFault> {
+unsafe fn rebuild(record: &PolarisRecord, out: &mut Vec<MarketEvent>) -> Result<(), AdapterFault> {
     let len = record.len as usize;
     let bytes = if record.bytes.is_null() {
         &[][..]
@@ -516,8 +514,12 @@ unsafe fn rebuild(record: &PolarisRecord) -> Result<MarketEvent, AdapterFault> {
         // SAFETY: non-null, and valid for `len` reads as the caller vouches.
         unsafe { slice::from_raw_parts(record.bytes, len) }
     };
-    decode::event(bytes).ok_or(AdapterFault::MalformedRecord {
-        rtype: bytes.get(1).copied(),
-        len,
-    })
+    if decode::push_event(bytes, out) {
+        Ok(())
+    } else {
+        Err(AdapterFault::MalformedRecord {
+            rtype: bytes.get(1).copied(),
+            len,
+        })
+    }
 }

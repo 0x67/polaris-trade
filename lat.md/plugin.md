@@ -36,7 +36,7 @@ The host takes them once, before any adapter exists, as the tap and replay need 
 
 Strings and arrays a plugin hands out sit in its static storage while its library is loaded. The host does not unload a plugin library, so it reads them as `'static`.
 
-`drain` hands out a pointer to an array of `polaris_record` and a count. The array and the record bytes belong to the handle and stay valid until the next `feed`, `drain` or `destroy` on it, which the header states. The export keeps three vectors per handle and reuses them: the events each `feed` drains from the adapter at once, the frame spans that give each event the stream of its frame, and the record array. No record costs an allocation once they have grown. The host copies each record out before its next call.
+`drain` hands out a pointer to an array of `polaris_record` and a count. The array and the record bytes belong to the handle and stay valid until the next `feed`, `drain` or `destroy` on it, which the header states. The export keeps two vectors per handle and reuses them: the events, which each `feed` drains from the adapter at once, and one record per event. `feed` writes a record's length and the stream of its frame. `drain` sets the pointers into the events, because a feed can move them. No record costs an allocation once the vectors have grown. The host copies each record out before its next call.
 
 ## Export
 
@@ -50,7 +50,7 @@ Strings and arrays a plugin hands out sit in its static storage while its librar
 
 `Plugin::new` also refuses a misaligned vtable and one with a NULL entry, then copies the nine entries into non-optional function pointers, so no later call checks for a missing entry.
 
-Every drained record goes through [[crates/plugin/src/host/decode.rs#event]] before it becomes a `MarketEvent`: the rtype must name a variant, the length must equal that record's size and its header's `length` words, and every enum field must hold one of its variants. A list of each enum's variants in an exhaustive match stops the build when md-events adds one. A record that fails, or a NULL or misaligned array, faults the adapter, so a bad record from a plugin is an error and never undefined behavior. The wrapper is `!Send`, as a handle stays on the thread that created it. [[crates/plugin/src/host.rs#Plugin]] is `Sync`, so safe host code can call `create` on several threads at once. The header says that `polaris_adapter_entry`, `venue` and `create` may be called from any thread and that calls which do not share a handle may overlap, so a plugin guards any other state they share.
+Every drained record goes through [[crates/plugin/src/host/decode.rs#push_event]] before it becomes a `MarketEvent`: the rtype must name a variant, the length must equal that record's size and its header's `length` words, and every enum field must hold one of its variants. A list of each enum's variants in an exhaustive match stops the build when md-events adds one. A record that fails, or a NULL or misaligned array, faults the adapter, so a bad record from a plugin is an error and never undefined behavior. The wrapper is `!Send`, as a handle stays on the thread that created it. [[crates/plugin/src/host.rs#Plugin]] is `Sync`, so safe host code can call `create` on several threads at once. The header says that `polaris_adapter_entry`, `venue` and `create` may be called from any thread and that calls which do not share a handle may overlap, so a plugin guards any other state they share.
 
 ### Faults into the session
 
@@ -92,7 +92,7 @@ Every enum field of every record type, set to a value of no variant, makes the r
 
 A drain hands out the records of every frame fed since the last drain, each with its frame's stream, and a second drain hands out none.
 
-[[crates/plugin/src/tests.rs#a_drain_hands_out_the_frames_fed_since_the_last_one]] feeds streams 0, 1 and an undeclared 2, then drains, drains again, feeds once more and drains. The venue and session conversion cases sit beside it: `the_venue_and_session_cross_as_declared` and `every_session_model_crosses_unchanged`, which also refuses an unknown roll or closure code and a zone other than the declared one.
+[[crates/plugin/src/tests.rs#a_drain_hands_out_the_frames_fed_since_the_last_one]] feeds streams 0, 1 and an undeclared 2, then drains, drains again, feeds once more and drains. `a_drain_after_the_buffer_grew_hands_out_every_record` feeds 40 frames on alternating streams before one drain, which moves the event buffer several times, so a record pointed into it during a feed would dangle. Miri reports that as undefined behavior. The venue and session conversion cases sit beside it: `the_venue_and_session_cross_as_declared` and `every_session_model_crosses_unchanged`, which also refuses an unknown roll or closure code and a zone other than the declared one.
 
 ### Panic poisons the handle
 
@@ -124,9 +124,9 @@ The NASDAQ adapter exported through `export_adapter!` and run through `PluginAda
 
 Each pass feeds one frame and drains it into a reused vector, as the session runner does. All three go through one function that is never inlined, so no pass resolves its dynamic calls at compile time. The order-book reference fixture, repeated 1,000 times, and the ITCH prefix fixture run apart. The output is each pass's median and the median paired difference of both plugin passes from the native one. The loaded pass opens the `plugin_bench_nasdaq` example, which `cargo bench` does not build. The README has the command that builds it, with the `ffi` profile that a plugin ships with. Both plugin passes add an indirect call per feed and per drain, the plugin's copy of each event into its handle, and the host's checks and rebuild.
 
-Three runs on `m4pro-macos` on AC power (2026-12-01), built with the `ffi` profile:
+Seven runs on `m4pro-macos` on AC power (2026-12-01), built with the `ffi` profile:
 
-- Order-book reference, 39,000 records per pass: native 30.35 to 30.56 ns, loaded 51.66 to 52.04 (paired difference +21.26 to +21.59), in process 52.52 to 54.82 (+21.53 to +24.56).
-- ITCH prefix, 14,348 records per pass: native 135.58 to 136.67 ns, loaded 159.58 to 160.22 (+23.55 to +24.36), in process 161.95 to 163.24 (+25.57 to +26.28).
+- Order-book reference, 39,000 records per pass: native 30.67 to 31.26 ns, loaded 37.72 to 38.71 (paired difference +6.76 to +7.19), in process 39.31 to 39.96 (+8.50 to +9.04).
+- ITCH prefix, 14,348 records per pass: native 137.48 to 138.79 ns, loaded 146.13 to 148.63 (+8.57 to +10.88), in process 147.93 to 149.97 (+10.41 to +11.22).
 
-The loaded library was no slower than the in-process export in any run. The bench does not split the added cost between the calls, the plugin's copy and the host's checks.
+The loaded library was no slower than the in-process export in any order-book run, and slower in two of the seven ITCH prefix runs. The bench does not split the added cost between the calls, the plugin's copy and the host's checks and rebuild.
