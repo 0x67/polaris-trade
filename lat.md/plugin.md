@@ -50,7 +50,7 @@ Strings and arrays a plugin hands out sit in its static storage while its librar
 
 `Plugin::new` also refuses a misaligned vtable and one with a NULL entry, then copies the nine entries into non-optional function pointers, so no later call checks for a missing entry.
 
-Every drained record goes through [[crates/plugin/src/host/decode.rs#event]] before it becomes a `MarketEvent`: the rtype must name a variant, the length must equal that record's size and its header's `length` words, and every enum field must hold one of its variants. A list of each enum's variants in an exhaustive match stops the build when md-events adds one. A record that fails, or a NULL or misaligned array, faults the adapter, so a bad record from a plugin is an error and never undefined behavior. The wrapper is `!Send`, as a handle stays on the thread that created it.
+Every drained record goes through [[crates/plugin/src/host/decode.rs#event]] before it becomes a `MarketEvent`: the rtype must name a variant, the length must equal that record's size and its header's `length` words, and every enum field must hold one of its variants. A list of each enum's variants in an exhaustive match stops the build when md-events adds one. A record that fails, or a NULL or misaligned array, faults the adapter, so a bad record from a plugin is an error and never undefined behavior. The wrapper is `!Send`, as a handle stays on the thread that created it. [[crates/plugin/src/host.rs#Plugin]] is `Sync`, so safe host code can call `create` on several threads at once. The header says that `polaris_adapter_entry`, `venue` and `create` may be called from any thread and that calls which do not share a handle may overlap, so a plugin guards any other state they share.
 
 ### Faults into the session
 

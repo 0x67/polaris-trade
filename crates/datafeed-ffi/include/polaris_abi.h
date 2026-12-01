@@ -155,7 +155,9 @@
 /*
  One adapter inside a plugin, opaque to the host. `create` makes it and
  `destroy` frees it. Calls on one handle must not overlap, and a handle
- stays on the thread that created it.
+ stays on the thread that created it. `polaris_adapter_entry`, `venue` and
+ `create` may be called from any thread. Calls that do not share a handle
+ may overlap, so a plugin guards any other state they share.
  */
 typedef struct polaris_adapter polaris_adapter;
 
@@ -317,7 +319,8 @@ typedef struct {
    plus any key the plugin documents. Writes the handle to `*out` and
    returns `POLARIS_PLUGIN_OK`, or writes NULL there and returns a
    negative status, `POLARIS_PLUGIN_ERR_CONFIG` when the plugin refuses
-   the config.
+   the config. The host may call it from any thread, and the calls may
+   overlap each other and calls on any handle.
    */
   int32_t (*create)(const char *config_json, polaris_adapter **out);
   /*

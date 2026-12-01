@@ -79,7 +79,10 @@ fn system_text(err: &libloading::Error) -> String {
 ///
 /// Loading runs the library's initializers, which must be sound to run here.
 /// A `polaris_adapter_entry` it exports must be a [`PolarisAdapterEntry`]
-/// whose vtable keeps the contract `polaris_abi.h` documents.
+/// whose vtable keeps the contract `polaris_abi.h` documents. That includes
+/// its thread rules: the descriptor is `Sync`, so safe code can call `create`
+/// from any thread, and its calls may overlap each other and calls on any
+/// handle.
 ///
 /// # Errors
 ///
