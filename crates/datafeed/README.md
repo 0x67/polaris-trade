@@ -100,8 +100,10 @@ library's path, unless the only problem is that the venue's name is taken:
   binary.
 - It declares a venue other than the config's `venue`, or one whose name is
   already taken.
-- Its tag or version has a character other than a lowercase letter, a digit or
-  a hyphen, its feed id is 0, or its first stream is not 0.
+- Its tag or version is empty or has a character other than a lowercase letter,
+  a digit or a hyphen, its feed id is 0, or its first stream is not 0.
+- Its session does not resolve, for example because its time zone is not in the
+  zone database built into the binary.
 
 When a running plugin panics or hands out a bad record, the session ends with
 an error and the capture is still finished. Only a plugin built with

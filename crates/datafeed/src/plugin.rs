@@ -13,13 +13,17 @@ use std::{
 };
 
 use libloading::Library;
-use md_pipeline::DynAdapter;
+use md_pipeline::{BundledTzdb, DynAdapter};
 use polaris_plugin::{Plugin, PluginError, PluginVenue, PolarisAdapterEntry};
 
 use crate::{FeedError, config::DatafeedConfig, session::SOURCE_STREAM, venue::VenueDescriptor};
 
 /// The one symbol a plugin exports.
 const ENTRY: &str = "polaris_adapter_entry";
+
+/// The date a declared session must resolve on. Any valid date shows whether
+/// its zone is known.
+const SESSION_CHECK_DATE: u32 = 20260102;
 
 /// Why a plugin did not load, or did not build its adapter. Every variant but
 /// [`Path`](Self::Path) holds the absolute path.
@@ -186,12 +190,19 @@ fn check_venue(venue: &PluginVenue) -> Result<(), &'static str> {
     if venue.streams.first() != Some(&SOURCE_STREAM) {
         return Err("a first stream other than 0, the one whose trades feed the bars");
     }
+    if venue
+        .session
+        .resolve_anchor(SESSION_CHECK_DATE, &BundledTzdb::new())
+        .is_none()
+    {
+        return Err("a session that does not resolve, such as one in an unknown time zone");
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use md_pipeline::StreamId;
+    use md_pipeline::{RollModel, SessionModel, StreamId};
 
     use super::*;
     use crate::venue::NASDAQ;
@@ -208,7 +219,8 @@ mod tests {
 
     // A tag or version outside the rule would write captures outside their
     // root or under names replay cannot read back, feed id 0 turns the replay
-    // feed check off, and trades that lead on another stream reach no bar.
+    // feed check off, trades that lead on another stream reach no bar, and a
+    // capture replays from anchor 0 when its session does not resolve.
     #[test]
     fn a_declared_venue_the_session_cannot_run_is_refused() {
         assert_eq!(check_venue(&USABLE), Ok(()));
@@ -233,6 +245,19 @@ mod tests {
                     ..USABLE
                 },
                 "a first stream",
+            ),
+            (
+                PluginVenue {
+                    session: SessionModel {
+                        roll: RollModel::DailyZoned {
+                            tz: "America/New_Yrok",
+                            local_ns: 0,
+                        },
+                        ..NASDAQ.session
+                    },
+                    ..USABLE
+                },
+                "a session",
             ),
         ];
         for (venue, what) in refused {

@@ -88,7 +88,8 @@ plugin hands out is checked (rtype, length, enum fields) before it becomes a
 The `datafeed` binary and library do this for a config's `plugin` key
 (`crates/datafeed` README, "Venue plugins"). Their loader also checks the
 venue's data: the tag and version are lowercase letters, digits and hyphens,
-the feed id is not 0, and the first stream is 0.
+the feed id is not 0, the first stream is 0, and the session resolves, so its
+zone must be in the zone database built into the host.
 
 ## C header
 
