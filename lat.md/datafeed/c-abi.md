@@ -8,17 +8,17 @@ The library is named `polaris_feed`, and `include/polaris_abi.h` is its header. 
 
 `polaris_feed_open`, `polaris_feed_poll` and `polaris_feed_close` wrap one `FeedSession` behind an opaque handle. Each returns an `int32_t` status: 0 on success, 1 for the end of the source, negative on error.
 
-[[crates/datafeed-ffi/src/lib.rs#polaris_feed_open]] takes a NUL-terminated UTF-8 JSON document shaped like the datafeed config file, decodes it into a `DatafeedConfig` and builds the session through `FeedSessionBuilder::from`. A JSON string mirrors the plugin ABI's `create(config_json)` and does not need a file on disk; the file's `sink` and `observability` keys are ignored, as the builder ignores them. On failure it writes NULL to the out pointer.
+[[crates/datafeed-ffi/src/lib.rs#polaris_feed_open]] takes a NUL-terminated UTF-8 JSON document shaped like the datafeed config file, decodes it with `DatafeedConfig::from_json` over the built-in venues and builds the session through `FeedSessionBuilder::from`. A `plugin` key loads that venue adapter library into the host process, where it stays ([[session#Plugin loading]]). A JSON string mirrors the plugin ABI's `create(config_json)` and does not need a file on disk; the file's `sink` and `observability` keys are ignored, as the builder ignores them. On failure it writes NULL to the out pointer.
 
 [[crates/datafeed-ffi/src/lib.rs#polaris_feed_poll]] clears the handle's `Vec<OwnedRecord>`, calls `FeedSession::poll` with the caller's `cap` as `max`, and writes one [[crates/plugin/src/abi.rs#PolarisRecord]] (`polaris_record`: `stream`, `len`, `bytes`) per record into the caller's array, then the count into `*written`. `POLARIS_OK` with a count of 0 means nothing is ready yet. Once the source has ended and every record is out, it returns `POLARIS_FEED_END` (1), the C form of `FeedError::Closed`, on every later call. A fault that ends the source returns its negative status once, after the records routed before it.
 
 [[crates/datafeed-ffi/src/lib.rs#polaris_feed_close]] finishes the capture tap as `FeedSession::close` does, frees the handle either way, and returns `POLARIS_OK` or `POLARIS_ERR_TAP`. NULL is a no-op that returns `POLARIS_OK`.
 
-A NULL config, out pointer, handle, record array or count pointer returns `POLARIS_ERR_NULL`, except that close takes a NULL handle as a no-op. Each `FeedError` variant maps to its own status (config, source, session, tap, runtime), with `POLARIS_ERR_OTHER` for a variant this ABI version has no status for. There is no error message accessor: the status identifies the failing stage, which is what a host branches on, as `FeedError`'s own docs ask of Rust hosts.
+A NULL config, out pointer, handle, record array or count pointer returns `POLARIS_ERR_NULL`, except that close takes a NULL handle as a no-op. Each `FeedError` variant maps to its own status (config, plugin, source, session, tap, runtime), with `POLARIS_ERR_OTHER` for a variant this ABI version has no status for. There is no error message accessor: the status identifies the failing stage, which is what a host branches on, as `FeedError`'s own docs ask of Rust hosts.
 
 The handle is not thread-safe and stays on the thread that opened it, because `FeedSession` is not `Send`.
 
-`POLARIS_ABI_VERSION` is 2. It reaches the host as a `#define` at compile time, and [[crates/datafeed-ffi/src/lib.rs#polaris_abi_version]] returns the value the loaded library was built with. The header asks a host to call it first and stop on a mismatch, so a host that loads a `libpolaris_feed` from another ABI revision fails before it passes a record array sized for its own `polaris_record`.
+`POLARIS_ABI_VERSION` is 3. It reaches the host as a `#define` at compile time, and [[crates/datafeed-ffi/src/lib.rs#polaris_abi_version]] returns the value the loaded library was built with. The header asks a host to call it first and stop on a mismatch, so a host that loads a `libpolaris_feed` from another ABI revision fails before it passes a record array sized for its own `polaris_record`.
 
 ## Record lifetime
 

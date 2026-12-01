@@ -10,8 +10,8 @@
 
 #include "polaris_abi.h"
 
-#if POLARIS_ABI_VERSION != 2
-#error "harness.c is written for ABI version 2"
+#if POLARIS_ABI_VERSION != 3
+#error "harness.c is written for ABI version 3"
 #endif
 
 /* smaller than one frame batch, so records carry over between polls */

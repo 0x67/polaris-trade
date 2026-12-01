@@ -55,7 +55,8 @@ rc = polaris_feed_close(feed);
 
 `config_json` is a JSON document shaped like the `datafeed` config file
 (`crates/datafeed/config.example.yaml`); its `sink` and `observability` keys
-are ignored. `polaris_abi_version` returns the ABI version the loaded library
+are ignored. A `plugin` key loads that venue adapter library into the host
+process, where it stays. `polaris_abi_version` returns the ABI version the loaded library
 was built with; a host stops when it differs from the header's
 `POLARIS_ABI_VERSION`, since records and statuses may then differ. Each
 record's `bytes` points into a buffer the handle reuses, and it is valid until
@@ -75,7 +76,9 @@ cargo nextest run -p polaris-datafeed-ffi
 - `tests/c_host.rs` compiles `tests/c/header_only.c`, which includes only the
   header and calls a plugin through its vtable, under strict C, then builds
   `tests/c/harness.c` against the cdylib and checks that it reads the records
-  `FeedSession::poll` hands a Rust host over the NASDAQ prefix fixture.
+  `FeedSession::poll` hands a Rust host over the NASDAQ prefix fixture, with
+  the built-in venue and with the NASDAQ test plugin. The plugin is this
+  package's `[[example]]`, which a run of one test target does not build.
 - The library tests call the entry points from Rust: NULL arguments, the
   status of each refused config, and a caught panic that poisons a handle.
   CI also runs them under Miri.

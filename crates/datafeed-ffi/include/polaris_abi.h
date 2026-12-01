@@ -11,7 +11,7 @@
  layout or the meaning of a status changes. `polaris_abi_version` returns
  the version the loaded library was built with.
  */
-#define POLARIS_ABI_VERSION 2
+#define POLARIS_ABI_VERSION 3
 
 /*
  Success.
@@ -32,8 +32,9 @@
 #define POLARIS_ERR_NULL -1
 
 /*
- The config is not UTF-8, does not decode as a config, or contradicts
- itself or the header of the capture it replays.
+ The config is not UTF-8, does not decode as a config, names an unknown
+ venue, or contradicts itself, the plugin it names or the header of the
+ capture it replays.
  */
 #define POLARIS_ERR_CONFIG -2
 
@@ -73,6 +74,13 @@
  A failure this ABI version has no status for.
  */
 #define POLARIS_ERR_OTHER -8
+
+/*
+ The venue adapter plugin the config names did not load, is of another
+ plugin ABI version, or did not create its adapter. A plugin that fails
+ later ends the session with `POLARIS_ERR_SESSION`.
+ */
+#define POLARIS_ERR_PLUGIN -9
 
 /*
  Version of the plugin ABI, separate from the embedding API's
@@ -433,9 +441,10 @@ uint32_t polaris_abi_version(void);
 /*
  Opens a session from `config_json`: NUL-terminated UTF-8 JSON shaped like
  the datafeed config file, whose `sink` and `observability` keys are
- ignored. A replay opens its file here, a live source dials on the first
- poll. Writes the handle to `*out` and returns `POLARIS_OK`, or writes NULL
- there and returns a negative status.
+ ignored. A `plugin` key loads that library into this process for good, so
+ name only one you trust. A replay opens its file here, a live source
+ dials on the first poll. Writes the handle to `*out` and returns
+ `POLARIS_OK`, or writes NULL there and returns a negative status.
 
  # Safety
 

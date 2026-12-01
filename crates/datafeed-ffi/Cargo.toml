@@ -22,7 +22,6 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 polaris-datafeed = { path = "../datafeed", default-features = false }
 # `polaris_record` and its header struct, which the plugin ABI shares
 polaris-plugin = { path = "../plugin" }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 # Exact pin: the header drift gate compares byte for byte, and another
@@ -31,6 +30,18 @@ serde_json = { workspace = true }
 cbindgen = { version = "=0.29.4", default-features = false }
 # finds the platform C compiler for the C host tests
 cc = { workspace = true }
+serde_json = { workspace = true }
+# the NASDAQ test plugin below
+md-pipeline = { workspace = true }
+proto-nasdaq = { workspace = true, features = ["adapter"] }
+
+# The plugin library that tests/c_host.rs opens through the C ABI: the NASDAQ
+# one of polaris-datafeed's tests, built here under its own name so this
+# package's tests do not need that package built.
+[[example]]
+name = "datafeed_ffi_test_plugin_nasdaq"
+path = "../datafeed/tests/plugins/nasdaq.rs"
+crate-type = ["cdylib"]
 
 [lints]
 workspace = true
