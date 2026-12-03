@@ -2,6 +2,18 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.5.0](https://github.com/0x67/polaris-trade/compare/v0.4.0...v0.5.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **replay:** bound capture replay memory and fail on a cut capture ([#17](https://github.com/0x67/polaris-trade/issues/17))
+
+### Bug fixes
+
+* **datafeed:** refuse a capture date that names no real day ([#18](https://github.com/0x67/polaris-trade/issues/18)) ([1f07e75](https://github.com/0x67/polaris-trade/commit/1f07e7503e879685b6de73951ba5429f5620ad7f))
+* **replay:** bound capture replay memory and fail on a cut capture ([#17](https://github.com/0x67/polaris-trade/issues/17)) ([4af7faa](https://github.com/0x67/polaris-trade/commit/4af7faaced146890337011e390954fa883f4d916))
+
 ## [0.4.0](https://github.com/0x67/polaris-trade/compare/v0.3.0...v0.4.0) (2026-12-01)
 
 
