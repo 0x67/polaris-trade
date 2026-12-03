@@ -68,7 +68,12 @@ pub fn captured_rows(path: &Path) -> u64 {
         out.clear();
         match source.recv_batch(&mut out, 256) {
             Ok(n) => rows += n as u64,
-            Err(IngestError::Closed) => return rows,
+            Err(IngestError::Closed) => {
+                if let Some(err) = source.error() {
+                    panic!("{} does not decode to its end: {err}", path.display());
+                }
+                return rows;
+            }
             Err(err) => panic!("{}: {err}", path.display()),
         }
     }
