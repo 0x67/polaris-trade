@@ -18,6 +18,12 @@ pub struct RawRow {
 /// Row header size on the wire: `stream:u16 + ts_recv:u64 + len:u32`.
 const ROW_HEAD_LEN: usize = 2 + 8 + 4;
 
+/// Largest row payload a container holds. [`RawWriter::write_row`] refuses a
+/// longer payload, so [`RawReader::read_row`] can fail a corrupt length field
+/// instead of allocating up to 4 GiB. Matches the websocket source's default
+/// message limit (see source_websocket::WebSocketConfig).
+pub const MAX_ROW_PAYLOAD: usize = 64 << 20;
+
 /// Writes raw-stream capture rows as a zstd-compressed, DBN-framed container.
 /// Call [`RawWriter::write_row`] per frame, then [`RawWriter::finish`] to
 /// flush the zstd stream and hand back the underlying writer.
@@ -35,12 +41,21 @@ impl<W: Write> RawWriter<W> {
     }
 
     /// Append one row: `stream:u16 LE, ts_recv:u64 LE, len:u32 LE, payload`.
+    ///
+    /// # Errors
+    /// A payload longer than [`MAX_ROW_PAYLOAD`], or a write or zstd error.
     pub fn write_row(
         &mut self,
         stream: u16,
         ts_recv: u64,
         payload: &[u8],
     ) -> Result<(), CaptureError> {
+        if payload.len() > MAX_ROW_PAYLOAD {
+            return Err(CaptureError::RowTooLong {
+                len: payload.len(),
+                max: MAX_ROW_PAYLOAD,
+            });
+        }
         self.enc.write_all(&stream.to_le_bytes())?;
         self.enc.write_all(&ts_recv.to_le_bytes())?;
         self.enc.write_all(&(payload.len() as u32).to_le_bytes())?;
@@ -71,6 +86,10 @@ impl<R: Read> RawReader<R> {
     }
 
     /// Read the next row, or `Ok(None)` at clean end of stream.
+    ///
+    /// # Errors
+    /// A row cut short, a payload length above [`MAX_ROW_PAYLOAD`], or a zstd
+    /// stream error.
     pub fn read_row(&mut self) -> Result<Option<RawRow>, CaptureError> {
         let mut head = [0u8; ROW_HEAD_LEN];
         if !read_exact_or_eof(&mut self.dec, &mut head)? {
@@ -79,6 +98,12 @@ impl<R: Read> RawReader<R> {
         let stream = u16::from_le_bytes(head[0..2].try_into().expect("2-byte slice"));
         let ts_recv = u64::from_le_bytes(head[2..10].try_into().expect("8-byte slice"));
         let len = u32::from_le_bytes(head[10..14].try_into().expect("4-byte slice")) as usize;
+        if len > MAX_ROW_PAYLOAD {
+            return Err(CaptureError::RowTooLong {
+                len,
+                max: MAX_ROW_PAYLOAD,
+            });
+        }
         let mut payload = vec![0u8; len];
         self.dec.read_exact(&mut payload)?;
         Ok(Some(RawRow {
@@ -147,5 +172,54 @@ mod tests {
 
         let (mut reader, _) = RawReader::new(Cursor::new(bytes)).expect("open reader");
         assert!(reader.read_row().expect("read eof").is_none());
+    }
+
+    // A corrupt length field must fail the read, not allocate the claimed size.
+    #[test]
+    fn raw_reader_rejects_oversized_row_length() {
+        let meta = CaptureMeta {
+            venue: 1,
+            date: 20260712,
+            schema: 1,
+            feed: 1,
+        };
+        let mut bytes = Vec::new();
+        write_header(&mut bytes, meta).expect("header");
+        let mut body = Vec::new();
+        body.extend_from_slice(&0u16.to_le_bytes());
+        body.extend_from_slice(&0u64.to_le_bytes());
+        body.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(&zstd::encode_all(Cursor::new(body), 0).expect("zstd encode"));
+
+        let (mut reader, _) = RawReader::new(Cursor::new(bytes)).expect("open reader");
+        assert!(matches!(
+            reader.read_row(),
+            Err(CaptureError::RowTooLong { .. })
+        ));
+    }
+
+    // A refused row writes nothing, so the rows around it still read back.
+    #[test]
+    fn raw_writer_refuses_a_row_over_the_cap_without_writing_it() {
+        let meta = CaptureMeta {
+            venue: 1,
+            date: 20260712,
+            schema: 1,
+            feed: 1,
+        };
+        let mut writer = RawWriter::new(Vec::new(), meta).expect("open writer");
+        writer.write_row(1, 10, b"before").expect("row before");
+        assert!(matches!(
+            writer.write_row(1, 20, &vec![0u8; MAX_ROW_PAYLOAD + 1]),
+            Err(CaptureError::RowTooLong { .. })
+        ));
+        writer.write_row(1, 30, b"after").expect("row after");
+        let bytes = writer.finish().expect("finish");
+
+        let (mut reader, _) = RawReader::new(Cursor::new(bytes)).expect("open reader");
+        let payloads: Vec<Vec<u8>> = std::iter::from_fn(|| reader.read_row().expect("read row"))
+            .map(|row| row.payload)
+            .collect();
+        assert_eq!(payloads, [b"before".to_vec(), b"after".to_vec()]);
     }
 }

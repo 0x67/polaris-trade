@@ -44,7 +44,8 @@ pub struct CaptureMeta {
 
 /// Capture read/write failure. `Io` wraps the underlying writer/reader error
 /// (including zstd stream errors and truncated rows); `BadMagic` and
-/// `UnsupportedKind` report container corruption or a retired body kind.
+/// `UnsupportedKind` report container corruption or a retired body kind;
+/// `RowTooLong` reports a row payload over [`raw::MAX_ROW_PAYLOAD`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CaptureError {
@@ -54,6 +55,8 @@ pub enum CaptureError {
     BadMagic { found: [u8; 4] },
     #[error("unsupported capture kind: {kind}")]
     UnsupportedKind { kind: u8 },
+    #[error("capture row payload length {len} exceeds the {max} byte cap")]
+    RowTooLong { len: usize, max: usize },
 }
 
 /// Write the 16-byte uncompressed container header: magic, venue, date,
