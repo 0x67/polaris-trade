@@ -12,6 +12,7 @@ use crate::{
     ConfigError, FeedError, FeedSessionBuilder,
     config::{ConfigFile, DatafeedConfig, ResolutionParseError, SourceConfig, resolve_resolutions},
     replay,
+    session_window::civil_date,
     venue::{VenueDescriptor, VenueRegistry},
     wiring,
 };
@@ -155,8 +156,10 @@ pub(crate) fn reconcile_replay_capture(config: &mut DatafeedConfig) -> Result<()
 /// Reconcile config against a capture container's own header on MDC1 replay: an
 /// unset (`0`) `capture_date` or `venue_id` adopts the header value, and a set
 /// value that disagrees is a startup error, so a stale config never silently
-/// mislabels output. A nonzero header `feed` that disagrees with the configured
-/// venue's own feed is rejected too: this is what separates two feeds that
+/// mislabels output. A nonzero header date that names no real day is refused,
+/// since it would name the output dirs and derive the session anchor. A
+/// nonzero header `feed` that disagrees with the configured venue's own feed
+/// is rejected too: this is what separates two feeds that
 /// share a venue_id. A legacy `0` feed carries no such claim and is left
 /// to the caller's path-name fallback. An unset (`0`) `session_midnight_ns`
 /// becomes the trade date's anchor under [`VenueDescriptor::session`]; an
@@ -168,6 +171,9 @@ fn reconcile_capture_meta(
     date: u32,
     feed: u8,
 ) -> Result<(), ConfigError> {
+    if date != 0 && civil_date(date).is_none() {
+        return Err(ConfigError::CaptureDateInvalid { date });
+    }
     let capture_date = &mut config.taps.capture_date;
     if *capture_date == 0 {
         *capture_date = date;
@@ -291,8 +297,8 @@ mod tests {
     }
 
     // MDC1 reconcile: an unset (0) capture_date/venue_id adopts the header
-    // value; a set value that disagrees fails at startup; a matching value
-    // passes untouched.
+    // value; a set value that disagrees, or a header date that names no real
+    // day, fails at startup; a matching value passes untouched.
     #[test]
     fn reconcile_capture_meta_fills_and_validates() {
         use md_capture::FEED_UNSPECIFIED as UNSPECIFIED;
@@ -328,6 +334,14 @@ mod tests {
                 Err(ConfigError::VenueIdMismatch { header: 7, .. })
             ),
             "disagreeing venue rejected"
+        );
+
+        assert!(
+            matches!(
+                reconcile_capture_meta(&mut live_config(), 7, 20261301, UNSPECIFIED),
+                Err(ConfigError::CaptureDateInvalid { date: 20261301 })
+            ),
+            "header date with no real day rejected"
         );
     }
 
@@ -446,11 +460,6 @@ mod tests {
             reconciled_nasdaq_midnight(20260615),
             utc_midnight_ns(2026, 6, 15) + 4 * TEST_HOUR_NS,
             "June is EDT (UTC-4)"
-        );
-        assert_eq!(
-            reconciled_nasdaq_midnight(20261301),
-            0,
-            "malformed month stays manual, no panic"
         );
     }
 

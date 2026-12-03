@@ -86,6 +86,8 @@ pub enum ConfigError {
     Pacing(#[from] PacingScheduleError),
     #[error("config taps.capture_date {config} disagrees with capture header {header}")]
     CaptureDateMismatch { config: u32, header: u32 },
+    #[error("capture date {date} names no real YYYYMMDD day")]
+    CaptureDateInvalid { date: u32 },
     #[error("config venue_id {config} disagrees with capture header {header}")]
     VenueIdMismatch { config: u16, header: u16 },
     #[error(
