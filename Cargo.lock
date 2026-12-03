@@ -1736,6 +1736,7 @@ dependencies = [
  "metrics",
  "observability",
  "observability-core",
+ "plotters",
  "polaris-client-soupbintcp",
  "polaris-events",
  "polaris-format-mdc",

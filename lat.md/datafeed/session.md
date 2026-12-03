@@ -233,6 +233,12 @@ On the baseline host a 16-byte access to a stack slot is slow when a 16 KiB page
 
 A comparison of two builds starts both with the same small environment, checks that the reports show the same `stack_low14`, and keeps that value where every frame from `main` down lies inside one page, about 5,300 to 14,400 on the baseline host. The bench does not compute a class. A `stages.book_derive.p50_ns` of 41 goes with a level derive stage and 42 or more with a raised one, and the stage figures alone cannot rule out a position, since part of the affected code is outside the timed stages.
 
+#### Charts
+
+[[crates/datafeed/examples/plot_nasdaq_pipeline.rs#main]] draws the committed baseline as the two SVG charts in `crates/datafeed/docs/bench/`, which the workspace README shows.
+
+The stage latency chart has a p50 bar and a p99 bar per stage, and the percentile chart draws one line per stage through p50, p90, p99 and p999. The example deserializes only the report fields it draws, so `BENCH_METRICS` can point it at a fresh run, and `BENCH_PLOT_DIR` moves the output. One report always renders the same bytes, so the charts are committed, and a baseline refresh redraws them and updates the figures in the README's `## Benchmarks` section in the same change.
+
 ## Sinks
 
 Stamped records leave the process through an `md_pipeline::OutputSink`; the session is generic over it so the choice never boxes on the hot path.
