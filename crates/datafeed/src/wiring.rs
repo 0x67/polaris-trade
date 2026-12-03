@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     ConfigError,
     config::{DatafeedConfig, SinkKind, SourceConfig, parse_resolution},
+    session_window::civil_date,
     sink::{AnySink, CollectingSink, NullSink},
     tap::{AnyTap, MdCaptureTap, NoopTap},
     venue::VenueDescriptor,
@@ -33,6 +34,10 @@ pub(crate) fn build_tap(config: &DatafeedConfig) -> Result<AnyTap, ConfigError> 
         }
         (SourceConfig::Live { .. } | SourceConfig::LiveDual { .. }, date @ 1..) => {
             return Err(ConfigError::LiveTapDateSet { date });
+        }
+        // a day that does not exist would name the date dir and fail the first roll
+        (SourceConfig::Replay { .. }, date) if civil_date(date).is_none() => {
+            return Err(ConfigError::CaptureDateInvalid { date });
         }
         _ => {}
     }
@@ -245,7 +250,8 @@ mod tests {
     }
 
     // Live refuses a set date, which goes stale across a restart; replay refuses
-    // an unresolved (0) one instead of writing a 0000-00-00 tree.
+    // an unresolved (0) one instead of writing a 0000-00-00 tree, and a day
+    // that does not exist instead of writing a 2026-02-30 tree.
     #[test]
     fn build_tap_capture_date_follows_source() {
         let raw = Some(PathBuf::from("/out/raw"));
@@ -267,6 +273,11 @@ mod tests {
         assert!(matches!(
             build_tap(&replay).err(),
             Some(ConfigError::ReplayTapDateUnset)
+        ));
+        replay.taps.capture_date = 20260230;
+        assert!(matches!(
+            build_tap(&replay).err(),
+            Some(ConfigError::CaptureDateInvalid { date: 20260230 })
         ));
     }
 

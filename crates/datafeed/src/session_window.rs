@@ -3,40 +3,37 @@
 //! `[start, end)` anchors, and the civil-date helpers step a `YYYYMMDD` label
 //! by whole days.
 
+use jiff::{Span, civil::Date};
 use md_pipeline::{BundledTzdb, SessionModel};
 
-/// Days since the epoch for a `YYYYMMDD` civil date (Hinnant days-from-civil).
-pub(crate) fn days_from_civil(yyyymmdd: u32) -> i64 {
-    let y = (yyyymmdd / 10_000) as i64;
-    let m = ((yyyymmdd / 100) % 100) as i64;
-    let d = (yyyymmdd % 100) as i64;
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = (if y >= 0 { y } else { y - 399 }) / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+/// Civil date of a `YYYYMMDD` label, or `None` when it names no real day.
+pub(crate) fn civil_date(yyyymmdd: u32) -> Option<Date> {
+    let year = i16::try_from(yyyymmdd / 10_000).ok()?;
+    let month = i8::try_from((yyyymmdd / 100) % 100).ok()?;
+    let day = i8::try_from(yyyymmdd % 100).ok()?;
+    Date::new(year, month, day).ok()
 }
 
-/// `YYYYMMDD` civil date for days since the epoch (Hinnant civil-from-days).
-fn civil_from_days(z: i64) -> u32 {
-    let z = z + 719_468;
-    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as u32) * 10_000 + (m as u32) * 100 + (d as u32)
+/// Whole days from `from` to `to`, both `YYYYMMDD` labels. `None` when
+/// either label names no real day.
+pub(crate) fn day_delta(from: u32, to: u32) -> Option<i64> {
+    let span = civil_date(from)?.until(civil_date(to)?).ok()?;
+    Some(i64::from(span.get_days()))
 }
 
 /// `YYYYMMDD` trade date `delta` days after `yyyymmdd`. Advances the date-dir
-/// name across a session roll by the observed session-label advance.
-pub(crate) fn add_days(yyyymmdd: u32, delta: i64) -> u32 {
-    civil_from_days(days_from_civil(yyyymmdd) + delta)
+/// name across a session roll by the observed session-label advance. `None`
+/// when the label or the result is not a real day in years 0 to 9999.
+pub(crate) fn add_days(yyyymmdd: u32, delta: i64) -> Option<u32> {
+    let date = civil_date(yyyymmdd)?
+        .checked_add(Span::new().try_days(delta).ok()?)
+        .ok()?;
+    let year = u32::try_from(date.year()).ok()?;
+    Some(
+        year * 10_000
+            + u32::from(date.month().unsigned_abs()) * 100
+            + u32::from(date.day().unsigned_abs()),
+    )
 }
 
 /// One trade-date session: its `yyyymmdd` label and `[start, end)`
@@ -68,6 +65,31 @@ pub(crate) fn resolve_session(
     Some(OpenSession {
         label,
         start,
-        end: model.resolve_anchor(add_days(label, 1), tzdb)?,
+        end: model.resolve_anchor(add_days(label, 1)?, tzdb)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 1970-01-01 to 2024-03-10 by hand: 54 years of 365 days plus 13 leap
+    // days (1972 to 2020) reach 2024-01-01 at 19723; January (31) and a
+    // leap February (29) reach 2024-03-01 at 19783; 9 more days give 19792.
+    const EPOCH_TO_2024_03_10: i64 = 19_792;
+
+    #[test]
+    fn day_arithmetic_matches_a_hand_counted_epoch_offset() {
+        assert_eq!(day_delta(19700101, 20240310), Some(EPOCH_TO_2024_03_10));
+        assert_eq!(add_days(19700101, EPOCH_TO_2024_03_10), Some(20240310));
+    }
+
+    #[test]
+    fn dates_that_do_not_exist_have_no_day_arithmetic() {
+        for label in [20230230, 20231301, 0, 20230010] {
+            assert_eq!(add_days(label, 1), None, "{label}");
+            assert_eq!(day_delta(label, 20240310), None, "{label}");
+        }
+        assert_eq!(add_days(99991231, 1), None);
+    }
 }

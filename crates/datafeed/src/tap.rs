@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    session_window::{OpenSession, add_days, days_from_civil, resolve_session},
+    session_window::{OpenSession, add_days, day_delta, resolve_session},
     venue::VenueDescriptor,
     wiring::{capture_dir, capture_filename, window_label},
 };
@@ -205,10 +205,8 @@ impl MdCaptureTap {
     /// start is a `DayRegression`, checked before any zone lookup so a clock
     /// regression is never reported as a session that does not resolve.
     fn enter_session(&mut self, ts_recv: u64) -> Result<u64, CaptureTapError> {
-        let unresolved = CaptureTapError::SessionUnresolved {
-            venue: self.venue.name,
-            ts_recv,
-        };
+        let venue = self.venue.name;
+        let unresolved = || CaptureTapError::SessionUnresolved { venue, ts_recv };
         if let Some(open) = &self.session
             && ts_recv < open.start
         {
@@ -216,22 +214,19 @@ impl MdCaptureTap {
                 .venue
                 .session
                 .session_label(ts_recv, &self.tzdb)
-                .map(|label| {
-                    add_days(
-                        self.meta.date,
-                        days_from_civil(label) - days_from_civil(open.label),
-                    )
-                })
-                .ok_or(unresolved)?;
+                .and_then(|label| add_days(self.meta.date, day_delta(open.label, label)?))
+                .ok_or_else(unresolved)?;
             return Err(CaptureTapError::DayRegression {
                 open: self.meta.date,
                 saw,
             });
         }
-        let next = resolve_session(&self.venue.session, &self.tzdb, ts_recv).ok_or(unresolved)?;
+        let next =
+            resolve_session(&self.venue.session, &self.tzdb, ts_recv).ok_or_else(unresolved)?;
         if let Some(open) = &self.session {
-            let delta = days_from_civil(next.label) - days_from_civil(open.label);
-            let date = add_days(self.meta.date, delta);
+            let date = day_delta(open.label, next.label)
+                .and_then(|delta| add_days(self.meta.date, delta))
+                .ok_or_else(unresolved)?;
             self.finish_open_writers()?;
             // The close above wrote the completed day's last manifest.
             self.manifest.clear();

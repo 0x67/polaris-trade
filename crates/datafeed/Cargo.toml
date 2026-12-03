@@ -134,6 +134,8 @@ tokio = { workspace = true, features = [
   "time",
   "io-util",
 ] }
+# Civil-date arithmetic for session labels.
+jiff = { workspace = true }
 # Logging facade, always present. The library emits `tracing` events; the
 # binary installs exactly one subscriber, so tracing-subscriber sits behind
 # `bin`.
@@ -146,7 +148,6 @@ orderbook-engine = { workspace = true, features = ["testing"] }
 flate2 = { workspace = true }
 # Session-anchor test expectations, computed through jiff's UTC zone so they do
 # not restate the resolver under test.
-jiff = { workspace = true }
 sha2 = { workspace = true }
 # parity harness zstd input variant (bin.zst replays faster than gz)
 zstd = { workspace = true }
