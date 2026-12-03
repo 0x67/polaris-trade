@@ -43,7 +43,7 @@ enum ReplaySource {
     // The only container that tags rows with a stream; binary and pcap
     // frames are all stream 0, which every venue declares.
     Capture(
-        DeclaredStreams<Paced<md_replay::CaptureReplay>>,
+        DeclaredStreams<Paced<md_replay::CaptureReplay<fs::File>>>,
         StepBuffers<md_replay::CaptureFrame>,
     ),
     Pcap(
@@ -133,6 +133,7 @@ impl<S: OutputSink> ReplayFeed<S> {
                     }
                     .into());
                 }
+                fail_on_retained_capture_error(source.inner.source())?;
             }
             ReplaySource::Pcap(source, buffers) => {
                 if !run_batch(source, buffers, &mut self.seq, engine, stop)? {
@@ -179,6 +180,24 @@ fn fail_on_retained_io_error(source: &md_replay::BinaryFileReplay) -> Result<(),
     match source.io_error() {
         Some(error) => Err(SourceError::RetainedIo {
             kind: error.kind(),
+            message: error.to_string(),
+        }),
+        None => Ok(()),
+    }
+}
+
+// A capture cut mid-frame or mid-row, or a corrupt row length, ends the replay
+// early; the rows before it were replayed, but the session must not end clean.
+fn fail_on_retained_capture_error(
+    source: &md_replay::CaptureReplay<fs::File>,
+) -> Result<(), SourceError> {
+    match source.error() {
+        Some(md_replay::CaptureError::Io(error)) => Err(SourceError::RetainedIo {
+            kind: error.kind(),
+            message: error.to_string(),
+        }),
+        Some(error) => Err(SourceError::RetainedIo {
+            kind: std::io::ErrorKind::InvalidData,
             message: error.to_string(),
         }),
         None => Ok(()),
@@ -557,6 +576,42 @@ mod tests {
         let _ = fs::remove_file(replay_path);
         let _ = fs::remove_file(config_path);
         let _ = fs::remove_dir_all(raw_dir);
+    }
+
+    // A capture cut inside its zstd frame, as a crashed writer leaves it, must
+    // fail the replay instead of ending clean after the rows it could decode.
+    #[test]
+    fn capture_cut_mid_frame_fails_replay() {
+        let meta = md_capture::CaptureMeta {
+            venue: 1,
+            date: 20260521,
+            schema: 1,
+            feed: proto_nasdaq::FEED_NASDAQ,
+        };
+        let mut writer =
+            md_capture::RawWriter::new(Vec::new(), meta).expect("open raw capture writer");
+        writer
+            .write_row(0, 1, &system_event_msg())
+            .expect("write stream 0");
+        let mut bytes = writer.finish().expect("finish capture writer");
+        bytes.truncate(bytes.len() - 4);
+
+        let replay_path = std::env::temp_dir().join("datafeed_capture_cut_mid_frame.mdc1");
+        fs::write(&replay_path, bytes).expect("write cut capture fixture");
+        let config_path = std::env::temp_dir().join("datafeed_capture_cut_mid_frame.json");
+        write_json(
+            &config_path,
+            &replay_config(&replay_path, ReplayFormat::Capture, LoadMode::Stream),
+        );
+
+        let error = run(&config_path).expect_err("a cut capture must fail the run");
+        assert!(
+            matches!(error, FeedError::Source(SourceError::RetainedIo { .. })),
+            "got: {error}"
+        );
+
+        let _ = fs::remove_file(replay_path);
+        let _ = fs::remove_file(config_path);
     }
 
     #[test]

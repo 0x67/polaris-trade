@@ -17,3 +17,5 @@ The byte is opaque to the container, which carries it without knowing what an id
 [[crates/formats/mdc/src/raw.rs#RawWriter]] and [[crates/formats/mdc/src/raw.rs#RawReader]] frame venue bytes tapped before the adapter: each row carries the stream id, receive timestamp, and payload length ahead of the payload bytes.
 
 Raw capture is the replay source of truth, an adapter re-run over these rows regenerates the normalized stream byte-for-byte, so raw files never need re-tapping once written.
+
+A row payload is capped at [[crates/formats/mdc/src/raw.rs#MAX_ROW_PAYLOAD]] (64 MiB, the websocket source's default message limit). The writer refuses a longer payload with `CaptureError::RowTooLong` before writing any byte of it, and the reader fails a longer length field the same way before it allocates the payload.

@@ -1,6 +1,6 @@
 //! Raw capture container replay. Reads the shared container format md-capture's
 //! raw writer produces: 16-byte uncompressed header, then a zstd body of
-//! `(stream, ts_recv, len, payload)` rows.
+//! `(stream, ts_recv, len, payload)` rows, through `md_capture::RawReader`.
 
 use std::io::Read;
 
@@ -34,13 +34,14 @@ impl IngestFrame for CaptureFrame {
     }
 }
 
-/// Replays a raw capture container as an [`IngestSource`]. Decompresses the
-/// whole zstd body up front, then walks rows on each `recv_batch` call.
-#[derive(Debug)]
-pub struct CaptureReplay {
-    body: Vec<u8>,
-    cursor: usize,
+/// Replays a raw capture container as an [`IngestSource`]. Streams the zstd
+/// body through [`md_capture::RawReader`], one row per frame. A row cut short
+/// or a body that fails to decode ends the replay; the cause stays on
+/// [`CaptureReplay::error`].
+pub struct CaptureReplay<R: Read> {
+    reader: md_capture::RawReader<R>,
     closed: bool,
+    error: Option<CaptureError>,
     /// Rows yielded so far, indexed by stream id; seeds the synthetic
     /// per-stream `venue_seq`.
     emitted: Vec<u64>,
@@ -52,16 +53,15 @@ pub struct CaptureReplay {
     pub schema: u16,
 }
 
-impl CaptureReplay {
-    /// Parse the 16-byte header and decompress the zstd body from `reader`.
-    pub fn from_reader<R: Read>(mut reader: R) -> Result<Self, CaptureError> {
-        let meta = md_capture::read_header(&mut reader)?;
-        let body = zstd::decode_all(reader)?;
+impl<R: Read> CaptureReplay<R> {
+    /// Parse the 16-byte header and open the zstd body of `reader`.
+    pub fn from_reader(reader: R) -> Result<Self, CaptureError> {
+        let (reader, meta) = md_capture::RawReader::new(reader)?;
 
         Ok(CaptureReplay {
-            body,
-            cursor: 0,
+            reader,
             closed: false,
+            error: None,
             emitted: Vec::new(),
             venue: meta.venue,
             date: meta.date,
@@ -69,39 +69,39 @@ impl CaptureReplay {
         })
     }
 
-    // row = stream:u16 LE + ts_recv:u64 LE + len:u32 LE + payload. Bounds
-    // check instead of panic so a truncated tail reads as end of container.
+    /// Why the replay stopped before the end of the container, if it did.
+    pub fn error(&self) -> Option<&CaptureError> {
+        self.error.as_ref()
+    }
+
     fn next_row(&mut self) -> Option<CaptureFrame> {
-        const ROW_HEADER: usize = 2 + 8 + 4;
-        if self.cursor + ROW_HEADER > self.body.len() {
+        // a failed read leaves the decoder mid-row; reading on would misframe
+        if self.error.is_some() {
             return None;
         }
-        let b = &self.body[self.cursor..];
-        let stream = u16::from_le_bytes([b[0], b[1]]);
-        let ts_recv = u64::from_le_bytes([b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9]]);
-        let len = u32::from_le_bytes([b[10], b[11], b[12], b[13]]) as usize;
-        let payload_start = self.cursor + ROW_HEADER;
-        if payload_start + len > self.body.len() {
-            return None;
-        }
-        let payload = self.body[payload_start..payload_start + len].to_vec();
-        self.cursor = payload_start + len;
-        let slot = usize::from(stream);
+        let row = match self.reader.read_row() {
+            Ok(Some(row)) => row,
+            Ok(None) => return None,
+            Err(err) => {
+                self.error = Some(err);
+                return None;
+            }
+        };
+        let slot = usize::from(row.stream);
         if slot >= self.emitted.len() {
             self.emitted.resize(slot + 1, 0);
         }
         self.emitted[slot] += 1;
-        let venue_seq = self.emitted[slot];
         Some(CaptureFrame {
-            payload,
-            ts_recv,
-            stream: StreamId(stream),
-            venue_seq,
+            payload: row.payload,
+            ts_recv: row.ts_recv,
+            stream: StreamId(row.stream),
+            venue_seq: self.emitted[slot],
         })
     }
 }
 
-impl IngestSource for CaptureReplay {
+impl<R: Read> IngestSource for CaptureReplay<R> {
     type Frame = CaptureFrame;
 
     fn recv_batch(&mut self, out: &mut Vec<Self::Frame>, max: usize) -> Result<usize, IngestError> {
@@ -146,7 +146,7 @@ mod tests {
     }
 
     // Encode a raw capture container (header + zstd body) from scenario frames.
-    fn build(spec: ScenarioSpec) -> CaptureReplay {
+    fn build(spec: ScenarioSpec) -> CaptureReplay<Cursor<Vec<u8>>> {
         let mut body = Vec::new();
         for f in &spec.frames {
             body.extend_from_slice(&f.stream.0.to_le_bytes());
@@ -154,8 +154,11 @@ mod tests {
             body.extend_from_slice(&(f.payload.len() as u32).to_le_bytes());
             body.extend_from_slice(&f.payload);
         }
-        let compressed = zstd::encode_all(Cursor::new(body), 0).expect("zstd encode");
+        CaptureReplay::from_reader(Cursor::new(container(body))).expect("build capture container")
+    }
 
+    // Header plus the zstd-compressed `body`, whatever rows it holds.
+    fn container(body: Vec<u8>) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(b"MDC1");
         bytes.extend_from_slice(&1u16.to_le_bytes()); // venue
@@ -163,9 +166,8 @@ mod tests {
         bytes.extend_from_slice(&1u16.to_le_bytes()); // schema
         bytes.push(0); // kind = raw
         bytes.extend_from_slice(&[0, 0, 0]); // pad
-        bytes.extend_from_slice(&compressed);
-
-        CaptureReplay::from_reader(Cursor::new(bytes)).expect("build capture container")
+        bytes.extend_from_slice(&zstd::encode_all(Cursor::new(body), 0).expect("zstd encode"));
+        bytes
     }
 
     #[test]
@@ -278,7 +280,29 @@ mod tests {
         let bytes = vec![0u8; 16];
         match CaptureReplay::from_reader(Cursor::new(bytes)) {
             Err(CaptureError::BadMagic { .. }) => {}
-            other => panic!("expected BadMagic, got {other:?}"),
+            Err(other) => panic!("expected BadMagic, got {other:?}"),
+            Ok(_) => panic!("expected BadMagic, got a replay"),
         }
+    }
+
+    // A body cut mid-row still replays every whole row before the cut; the cut
+    // stays on `error()` for the caller to fail on.
+    #[test]
+    fn truncated_tail_replays_whole_rows_then_closes() {
+        let mut body = Vec::new();
+        for i in 0..3u8 {
+            body.extend_from_slice(&0u16.to_le_bytes());
+            body.extend_from_slice(&u64::from(i).to_le_bytes());
+            body.extend_from_slice(&4u32.to_le_bytes());
+            body.extend_from_slice(&[i; 4]);
+        }
+        body.truncate(body.len() - 3);
+        let mut s = CaptureReplay::from_reader(Cursor::new(container(body))).expect("open capture");
+
+        let mut out = Vec::new();
+        assert_eq!(s.recv_batch(&mut out, 8), Ok(2));
+        assert_eq!(s.recv_batch(&mut out, 8), Ok(0));
+        assert_eq!(s.recv_batch(&mut out, 8), Err(IngestError::Closed));
+        assert!(s.error().is_some());
     }
 }
