@@ -276,6 +276,16 @@ manifest's `baseline_host` passes with a line saying the timing comparison was
 skipped. A run from the baseline host fails when a stage p50 or p99, the decode
 mean or the throughput is outside the manifest's `tolerance`.
 
+`examples/plot_nasdaq_pipeline.rs` draws the baseline as
+`docs/bench/nasdaq_stage_latency.svg` and `docs/bench/nasdaq_percentiles.svg`,
+the two charts in the workspace README. `BENCH_METRICS` points it at another
+report, such as a fresh run, and `BENCH_PLOT_DIR` writes the charts to another
+directory:
+
+```bash
+cargo run -p polaris-datafeed --example plot_nasdaq_pipeline
+```
+
 To refresh the baseline:
 
 1. Close other heavy work on the baseline host, and run no other cargo job
@@ -291,6 +301,8 @@ To refresh the baseline:
    the manifest to the values in the report. For a new host, set
    `baseline_host` and choose the tolerances again from at least three runs.
 5. Run the test command above.
+6. Redraw the charts with the plot command above, and update the figures in
+   the workspace README's `## Benchmarks` section.
 
 `benches/feed_session.rs` times the two feed session handoffs. It replays the
 vendored order-book reference fixture, repeated 1,000 times, through

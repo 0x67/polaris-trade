@@ -146,13 +146,17 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], option
 md-pipeline = { workspace = true, features = ["testing"] }
 orderbook-engine = { workspace = true, features = ["testing"] }
 flate2 = { workspace = true }
-# Session-anchor test expectations, computed through jiff's UTC zone so they do
-# not restate the resolver under test.
 sha2 = { workspace = true }
 # parity harness zstd input variant (bin.zst replays faster than gz)
 zstd = { workspace = true }
 # per-stage percentiles in benches/nasdaq_pipeline
 hdrhistogram = "7.6.0"
+# the bench charts in examples/plot_nasdaq_pipeline.rs. The SVG backend alone
+# pulls in no native font or image library.
+plotters = { version = "0.3.7", default-features = false, features = [
+  "svg_backend",
+  "line_series",
+] }
 # reads the SIGINT and SIGTERM dispositions in tests/host_process.rs and sends
 # SIGINT in tests/binary_deploy.rs
 libc = { workspace = true }
