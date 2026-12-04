@@ -101,6 +101,8 @@ Instrument identity is minted, never venue-assigned: one (venue, symbol, board) 
 
 Alias intervals record mapping changes only: adapters upsert on every symbol-bearing message (every NASDAQ add order), so a re-sighting of the live mapping is a no-op. One interval per remap keeps upsert O(1) on the hot path; interval-per-sighting made a full-day replay quadratic (the alias vec re-sorted per message).
 
+The registry's three maps are `FxHashMap`s. Their keys come from the venue feed, so they don't need a defence against chosen colliding keys, and the std SipHash default cost more per lookup on a path every symbol-bearing message takes.
+
 A venue without numeric ids sends native id 0, which records no alias. `resolve` looks up native ids only and returns `None` for 0, so such a venue calls `resolve_symbol` to find the instrument by (venue, symbol).
 
 The registry rebuilds from its own emitted [[crates/events/src/generated/records.rs#Definition]] stream, so no persisted mapping is needed across restart or replay. Participant identity keys on the alpha broker code, aliases venue numeric ids, and carries per-venue attribution flags so consumers never assume uniform coverage.
