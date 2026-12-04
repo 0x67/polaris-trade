@@ -19,10 +19,11 @@ name = "proto_nasdaq"
 proto-common = { workspace = true }
 md-events = { workspace = true, optional = true }
 orderbook-engine = { workspace = true, optional = true }
+rustc-hash = { workspace = true, optional = true }
 md-pipeline = { workspace = true, optional = true }
 
 [features]
-adapter = ["dep:md-events", "dep:orderbook-engine", "dep:md-pipeline"]
+adapter = ["dep:md-events", "dep:orderbook-engine", "dep:md-pipeline", "dep:rustc-hash"]
 
 [dev-dependencies]
 criterion = { workspace = true }
