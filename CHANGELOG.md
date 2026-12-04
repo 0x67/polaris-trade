@@ -2,6 +2,22 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.5.1](https://github.com/0x67/polaris-trade/compare/v0.5.0...v0.5.1) (2026-12-04)
+
+
+### Performance
+
+* **nasdaq:** hash the adapter order table with fxhash ([#23](https://github.com/0x67/polaris-trade/issues/23)) ([18ac402](https://github.com/0x67/polaris-trade/commit/18ac40286397f5006949ad0ed53c199a341ba41e))
+* **orderbook:** clear an instrument through its own level chains ([#26](https://github.com/0x67/polaris-trade/issues/26)) ([b1c18e0](https://github.com/0x67/polaris-trade/commit/b1c18e0758e813e06ec8177137c2404cc0834a22))
+* **orderbook:** keep the touch at the tail of both soa level book sides ([#25](https://github.com/0x67/polaris-trade/issues/25)) ([3bf9dd5](https://github.com/0x67/polaris-trade/commit/3bf9dd50faf864e8e20b6f39c60d747902da65d3))
+* **pipeline:** hash the instrument registry maps with fxhash ([#24](https://github.com/0x67/polaris-trade/issues/24)) ([a37e0e0](https://github.com/0x67/polaris-trade/commit/a37e0e046f69d0fa4251ec7d8c969d575dccfae5))
+
+
+### Documentation
+
+* **datafeed:** chart the nasdaq pipeline bench baseline ([#20](https://github.com/0x67/polaris-trade/issues/20)) ([f71e611](https://github.com/0x67/polaris-trade/commit/f71e6112d41b46833aea325afdd7e9b7526d2f0f))
+* **workspace:** compare decode and book speed with other itch projects ([#22](https://github.com/0x67/polaris-trade/issues/22)) ([1b78ac0](https://github.com/0x67/polaris-trade/commit/1b78ac007869060984a9038498d019808be31cef))
+
 ## [0.5.0](https://github.com/0x67/polaris-trade/compare/v0.4.0...v0.5.0) (2026-12-03)
 
 
