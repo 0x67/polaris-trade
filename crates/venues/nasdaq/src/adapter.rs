@@ -4,7 +4,7 @@
 //! call. Decoupled from any sink, so the whole 23-kind mapping is unit-testable
 //! without a pipeline running.
 
-use std::{collections::HashMap, mem::size_of};
+use std::mem::size_of;
 
 use md_events::{
     Action, AssetClass, BreakRefKind, Control, ControlKind, Imbalance, Mbo, Price, RecordFlags,
@@ -15,6 +15,7 @@ use md_pipeline::{
     MarketEvent, RollModel, SessionModel, StreamId, VenueAdapter, VenueId,
 };
 use orderbook_engine::StatusMachine;
+use rustc_hash::FxHashMap;
 
 use crate::itch_v5::{
     self, AddOrderMpidAttributionView, AddOrderNoMpidView, BrokenTradeView, CrossTradeView,
@@ -85,7 +86,9 @@ pub struct NasdaqAdapter {
     session_midnight_ns: u64,
     registry: InstrumentRegistry,
     status: StatusMachine,
-    orders: HashMap<u64, OrderState>,
+    // order refs come from the venue feed, so the table needs no hash-flooding
+    // defence and FxHash beats the std SipHash default here
+    orders: FxHashMap<u64, OrderState>,
     out: Vec<MarketEvent>,
     stats: AdapterStats,
     /// Wire venue sequence of the message currently being decoded, stamped
@@ -112,7 +115,7 @@ impl VenueAdapter for NasdaqAdapter {
             session_midnight_ns: config.session_midnight_ns,
             registry: InstrumentRegistry::new(),
             status: StatusMachine::new(),
-            orders: HashMap::new(),
+            orders: FxHashMap::default(),
             out: Vec::new(),
             stats: AdapterStats::default(),
             cur_venue_seq: 0,

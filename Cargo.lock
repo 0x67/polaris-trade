@@ -1970,6 +1970,7 @@ dependencies = [
  "polaris-pipeline",
  "polaris-replay",
  "polaris-venue-common",
+ "rustc-hash",
 ]
 
 [[package]]
