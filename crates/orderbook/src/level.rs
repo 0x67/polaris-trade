@@ -10,6 +10,11 @@ use md_events::Side;
 /// best-of-book and depth without walking every order, including the resting
 /// order count per level so mbp-10 depth is read straight off the book.
 pub trait LevelBook: Default {
+    /// An empty book for one side. A container that orders its levels by side
+    /// overrides this; the default ignores the side.
+    fn for_side(_side: Side) -> Self {
+        Self::default()
+    }
     /// One order joins `price` with `qty`: aggregate qty rises, order count +1
     /// (new level if absent).
     fn add(&mut self, price: i64, qty: u64);
@@ -49,132 +54,163 @@ pub trait LevelBook: Default {
     }
 }
 
-/// Struct-of-arrays variant: prices, quantities, resting-order counts, and each
-/// level's FIFO chain endpoints in parallel vectors kept sorted ascending by
-/// price. Best-of-book is an end lookup; the same binary search that finds the
-/// aggregate also yields the chain endpoints.
+/// Struct-of-arrays variant: sort keys, quantities, resting-order counts, and
+/// each level's FIFO chain endpoints in parallel vectors kept sorted ascending
+/// by key. The key is the price on a bid book and the bitwise-inverted price on
+/// an ask book, so the touch sits at the tail for both sides and an insert or
+/// removal near it moves few elements.
 #[derive(Clone, Debug, Default)]
 pub struct SoaLevelBook {
-    prices: Vec<i64>,
+    ask: bool,
+    keys: Vec<i64>,
     qtys: Vec<u64>,
     counts: Vec<u32>,
-    heads: Vec<Option<usize>>,
-    tails: Vec<Option<usize>>,
+    // chain ends as slot + 1, 0 for none: a third of the bytes an insert moves
+    heads: Vec<u32>,
+    tails: Vec<u32>,
+}
+
+#[inline]
+fn pack(slot: Option<usize>) -> u32 {
+    slot.map_or(0, |s| {
+        u32::try_from(s + 1).expect("order slot pool exceeds u32 range")
+    })
+}
+
+#[inline]
+fn unpack(end: u32) -> Option<usize> {
+    end.checked_sub(1).map(|s| s as usize)
+}
+
+impl SoaLevelBook {
+    #[inline]
+    fn key(&self, price: i64) -> i64 {
+        if self.ask { !price } else { price }
+    }
+
+    // index of row k counted from the `side` touch
+    #[inline]
+    fn row(&self, side: Side, k: usize) -> usize {
+        if (side == Side::Bid) != self.ask {
+            self.keys.len() - 1 - k
+        } else {
+            k
+        }
+    }
+
+    #[inline]
+    fn find(&self, price: i64) -> Result<usize, usize> {
+        self.keys.binary_search(&self.key(price))
+    }
+
+    #[inline]
+    fn insert_level(&mut self, i: usize, price: i64, qty: u64) {
+        self.keys.insert(i, self.key(price));
+        self.qtys.insert(i, qty);
+        self.counts.insert(i, 1);
+        self.heads.insert(i, 0);
+        self.tails.insert(i, 0);
+    }
+
+    #[inline]
+    fn remove_level(&mut self, i: usize) {
+        self.keys.remove(i);
+        self.qtys.remove(i);
+        self.counts.remove(i);
+        self.heads.remove(i);
+        self.tails.remove(i);
+    }
 }
 
 impl LevelBook for SoaLevelBook {
     #[inline]
+    fn for_side(side: Side) -> Self {
+        SoaLevelBook {
+            ask: side == Side::Ask,
+            ..Self::default()
+        }
+    }
+
+    #[inline]
     fn add(&mut self, price: i64, qty: u64) {
-        match self.prices.binary_search(&price) {
+        match self.find(price) {
             Ok(i) => {
                 self.qtys[i] += qty;
                 self.counts[i] += 1;
             }
-            Err(i) => {
-                self.prices.insert(i, price);
-                self.qtys.insert(i, qty);
-                self.counts.insert(i, 1);
-                self.heads.insert(i, None);
-                self.tails.insert(i, None);
-            }
+            Err(i) => self.insert_level(i, price, qty),
         }
     }
 
     #[inline]
     fn set(&mut self, price: i64, qty: u64) {
-        match self.prices.binary_search(&price) {
-            Ok(i) if qty == 0 => {
-                self.prices.remove(i);
-                self.qtys.remove(i);
-                self.counts.remove(i);
-                self.heads.remove(i);
-                self.tails.remove(i);
-            }
+        match self.find(price) {
+            Ok(i) if qty == 0 => self.remove_level(i),
             Ok(i) => self.qtys[i] = qty,
             Err(_) if qty == 0 => {}
-            Err(i) => {
-                self.prices.insert(i, price);
-                self.qtys.insert(i, qty);
-                self.counts.insert(i, 1);
-                self.heads.insert(i, None);
-                self.tails.insert(i, None);
-            }
+            Err(i) => self.insert_level(i, price, qty),
         }
     }
 
     #[inline]
     fn reduce(&mut self, price: i64, qty: u64, remove_order: bool) {
-        if let Ok(i) = self.prices.binary_search(&price) {
+        if let Ok(i) = self.find(price) {
             self.qtys[i] = self.qtys[i].saturating_sub(qty);
             if remove_order {
                 self.counts[i] = self.counts[i].saturating_sub(1);
             }
             if self.qtys[i] == 0 {
-                self.prices.remove(i);
-                self.qtys.remove(i);
-                self.counts.remove(i);
-                self.heads.remove(i);
-                self.tails.remove(i);
+                self.remove_level(i);
             }
         }
     }
 
     #[inline]
     fn best(&self, side: Side) -> Option<(i64, u64)> {
-        if self.prices.is_empty() {
+        if self.keys.is_empty() {
             return None;
         }
-        let i = match side {
-            Side::Bid => self.prices.len() - 1,
-            _ => 0,
-        };
-        Some((self.prices[i], self.qtys[i]))
+        let i = self.row(side, 0);
+        Some((self.key(self.keys[i]), self.qtys[i]))
     }
 
     #[inline]
     fn quantity_at(&self, price: i64) -> Option<u64> {
-        self.prices.binary_search(&price).ok().map(|i| self.qtys[i])
+        self.find(price).ok().map(|i| self.qtys[i])
     }
 
     #[inline]
     fn count_at(&self, price: i64) -> Option<u32> {
-        self.prices
-            .binary_search(&price)
-            .ok()
-            .map(|i| self.counts[i])
+        self.find(price).ok().map(|i| self.counts[i])
     }
 
     #[inline]
     fn queue_ends(&self, price: i64) -> Option<(Option<usize>, Option<usize>)> {
-        self.prices
-            .binary_search(&price)
+        self.find(price)
             .ok()
-            .map(|i| (self.heads[i], self.tails[i]))
+            .map(|i| (unpack(self.heads[i]), unpack(self.tails[i])))
     }
 
     #[inline]
     fn set_queue_ends(&mut self, price: i64, head: Option<usize>, tail: Option<usize>) {
-        if let Ok(i) = self.prices.binary_search(&price) {
-            self.heads[i] = head;
-            self.tails[i] = tail;
+        if let Ok(i) = self.find(price) {
+            self.heads[i] = pack(head);
+            self.tails[i] = pack(tail);
         }
     }
 
     #[inline]
     fn top_n(&self, side: Side, out: &mut [(i64, u64, u32)]) -> usize {
-        let n = out.len().min(self.prices.len());
+        let n = out.len().min(self.keys.len());
         for (k, slot) in out.iter_mut().take(n).enumerate() {
-            let i = match side {
-                Side::Bid => self.prices.len() - 1 - k,
-                _ => k,
-            };
-            *slot = (self.prices[i], self.qtys[i], self.counts[i]);
+            let i = self.row(side, k);
+            *slot = (self.key(self.keys[i]), self.qtys[i], self.counts[i]);
         }
         n
     }
 
     fn clear(&mut self) {
-        self.prices.clear();
+        self.keys.clear();
         self.qtys.clear();
         self.counts.clear();
         self.heads.clear();
@@ -182,7 +218,7 @@ impl LevelBook for SoaLevelBook {
     }
 
     fn len(&self) -> usize {
-        self.prices.len()
+        self.keys.len()
     }
 }
 
@@ -283,8 +319,7 @@ impl LevelBook for BTreeLevelBook {
 mod tests {
     use super::*;
 
-    fn exercise<L: LevelBook>() {
-        let mut b = L::default();
+    fn exercise<L: LevelBook>(mut b: L) {
         b.add(100, 5);
         b.add(101, 3);
         b.add(100, 2); // second order aggregates at the same price
@@ -312,19 +347,22 @@ mod tests {
     }
 
     // Both container variants answer best-of-book, aggregation, and per-level
-    // order count identically; only their performance differs (bench picks).
+    // order count identically, however they were built for a side; only their
+    // performance differs (bench picks).
     #[test]
     fn variants_agree() {
-        exercise::<SoaLevelBook>();
-        exercise::<BTreeLevelBook>();
+        for side in [Side::Bid, Side::Ask] {
+            exercise(SoaLevelBook::for_side(side));
+            exercise(BTreeLevelBook::for_side(side));
+        }
+        exercise(SoaLevelBook::default());
     }
 
     // top_n reads the depth ladder highest-bid / lowest-ask first with the
     // resting order count per level, the shape mbp-10 depth is built from.
     #[test]
     fn top_n_orders_by_side_with_counts() {
-        fn check<L: LevelBook>() {
-            let mut b = L::default();
+        fn check<L: LevelBook>(mut b: L) {
             b.add(100, 5); // one order
             b.add(100, 2); // second order at 100
             b.add(101, 3);
@@ -342,7 +380,9 @@ mod tests {
             assert_eq!(asks[0], (99, 7, 1), "lowest ask first");
             assert_eq!(asks[1], (100, 7, 2));
         }
-        check::<SoaLevelBook>();
-        check::<BTreeLevelBook>();
+        for side in [Side::Bid, Side::Ask] {
+            check(SoaLevelBook::for_side(side));
+            check(BTreeLevelBook::for_side(side));
+        }
     }
 }
