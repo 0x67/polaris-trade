@@ -3,9 +3,8 @@
 //! reset, reuse after expiry, generation renumbering); none of that leaks to
 //! consumers.
 
-use std::collections::HashMap;
-
 use md_events::Definition;
+use rustc_hash::FxHashMap;
 
 use super::definition::DefinitionEvent;
 
@@ -39,9 +38,9 @@ struct AliasInterval {
 /// venue-native ids to them point-in-time. Rebuildable purely from its own
 /// definition stream.
 pub struct InstrumentRegistry {
-    minted: HashMap<InstrumentKey, InstrumentId>,
-    aliases: HashMap<(VenueId, u64), Vec<AliasInterval>>,
-    symbols: HashMap<(VenueId, [u8; 20]), InstrumentId>,
+    minted: FxHashMap<InstrumentKey, InstrumentId>,
+    aliases: FxHashMap<(VenueId, u64), Vec<AliasInterval>>,
+    symbols: FxHashMap<(VenueId, [u8; 20]), InstrumentId>,
     next: u32,
 }
 
@@ -55,9 +54,9 @@ impl InstrumentRegistry {
     /// Empty registry; minting starts at id 1 (0 reads as unset).
     pub fn new() -> Self {
         InstrumentRegistry {
-            minted: HashMap::new(),
-            aliases: HashMap::new(),
-            symbols: HashMap::new(),
+            minted: FxHashMap::default(),
+            aliases: FxHashMap::default(),
+            symbols: FxHashMap::default(),
             next: 1,
         }
     }

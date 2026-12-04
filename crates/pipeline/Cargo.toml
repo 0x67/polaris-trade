@@ -27,6 +27,7 @@ testing = []
 [dependencies]
 jiff = { workspace = true, optional = true }
 md-events = { workspace = true }
+rustc-hash = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }

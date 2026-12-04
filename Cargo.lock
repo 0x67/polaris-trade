@@ -1824,6 +1824,7 @@ version = "0.5.0"
 dependencies = [
  "jiff",
  "polaris-events",
+ "rustc-hash",
  "serde",
  "serde_json",
  "thiserror",
