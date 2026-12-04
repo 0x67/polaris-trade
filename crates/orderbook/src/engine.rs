@@ -114,6 +114,8 @@ pub struct BookEngine<P: VenuePolicy, L: LevelBook = SoaLevelBook, S: BuildHashe
     // `free_slots`; every read goes through `key_to_slot` or a live chain, so
     // occupancy needs no Option tag (32-byte entries, two per cache line).
     slots: Vec<Order>,
+    // order id per slot, read only when a clear follows an instrument's chains
+    slot_ids: Vec<u64>,
     free_slots: Vec<usize>,
     levels: HashMap<(u32, Side), L, S>,
     states: HashMap<u32, TradingState, S>,
@@ -142,6 +144,7 @@ where
             policy,
             key_to_slot: HashMap::with_hasher(hasher.clone()),
             slots: Vec::new(),
+            slot_ids: Vec::new(),
             free_slots: Vec::new(),
             levels: HashMap::with_hasher(hasher.clone()),
             states: HashMap::with_hasher(hasher.clone()),
@@ -220,13 +223,16 @@ where
             Action::Add => {
                 self.remove_existing(key);
                 let seq = self.next_seq();
-                let slot = self.allocate(Order {
-                    price: ev.price,
-                    qty: ev.qty,
-                    seq,
-                    prev: None,
-                    next: None,
-                });
+                let slot = self.allocate(
+                    Order {
+                        price: ev.price,
+                        qty: ev.qty,
+                        seq,
+                        prev: None,
+                        next: None,
+                    },
+                    ev.order_id,
+                );
                 self.key_to_slot.insert(key, slot);
                 // Aggregate first so the level (and its endpoint slots) exists
                 // before the chain append reads/writes head/tail on it.
@@ -326,19 +332,38 @@ where
     }
 
     // Drops the resting orders and levels of one side, or of both when `side`
-    // is `Side::None`.
+    // is `Side::None`. Every resting order is linked into its level's chain, so
+    // following the instrument's own chains finds them all; the cost tracks
+    // that book's size, not the whole market's.
     fn retire(&mut self, instrument: u32, side: Side) -> BookOutcome {
-        let hit = |i: u32, s: Side| i == instrument && (side == Side::None || s == side);
-        let retired: Vec<(OrderKey, usize)> = self
-            .key_to_slot
-            .iter()
-            .filter_map(|(&key, &slot)| hit(key.0, key.1).then_some((key, slot)))
-            .collect();
-        for (key, slot) in retired {
-            self.key_to_slot.remove(&key);
-            self.release(slot);
+        let sides = match side {
+            Side::None => [Side::Bid, Side::Ask].as_slice(),
+            Side::Bid => [Side::Bid].as_slice(),
+            Side::Ask => [Side::Ask].as_slice(),
+        };
+        for &s in sides {
+            let Some(book) = self.levels.remove(&(instrument, s)) else {
+                continue;
+            };
+            let mut rows = vec![(0, 0, 0); book.len()];
+            let filled = book.top_n(s, &mut rows);
+            for &(price, _, _) in &rows[..filled] {
+                let mut next = book.queue_ends(price).and_then(|(head, _)| head);
+                while let Some(slot) = next {
+                    next = slot_of(self.slots[slot].next);
+                    self.key_to_slot
+                        .remove(&(instrument, s, self.slot_ids[slot]));
+                    self.release(slot);
+                }
+            }
         }
-        self.levels.retain(|&(i, s), _| !hit(i, s));
+        debug_assert!(
+            !self
+                .key_to_slot
+                .keys()
+                .any(|&(i, s, _)| i == instrument && sides.contains(&s)),
+            "a retired order was missing from its level chain"
+        );
         BookOutcome {
             result: ApplyResult::Applied,
             tape: false,
@@ -436,15 +461,17 @@ where
         self.seq
     }
 
-    fn allocate(&mut self, order: Order) -> usize {
+    fn allocate(&mut self, order: Order, order_id: u64) -> usize {
         match self.free_slots.pop() {
             Some(slot) => {
                 self.slots[slot] = order;
+                self.slot_ids[slot] = order_id;
                 slot
             }
             None => {
                 let slot = self.slots.len();
                 self.slots.push(order);
+                self.slot_ids.push(order_id);
                 slot
             }
         }
@@ -878,6 +905,41 @@ mod tests {
         assert_eq!(cleared.result, ApplyResult::Applied);
         assert_eq!(e.best(1, Side::Bid), None, "book cleared");
         assert_eq!(e.order_count(), 0);
+    }
+
+    // A reset drops every resting order of its instrument, across both sides,
+    // several levels and queue positions, and leaves other instruments alone.
+    // A cleared order id can rest again straight away.
+    #[test]
+    fn reset_drops_only_its_instrument() {
+        let mut e: BookEngine<SpyPolicy> = BookEngine::new(SpyPolicy::default());
+        for inst in [1, 2] {
+            for (oid, side, price) in [
+                (1, Side::Bid, 100),
+                (2, Side::Bid, 100),
+                (3, Side::Bid, 99),
+                (4, Side::Ask, 101),
+                (5, Side::Ask, 101),
+                (6, Side::Ask, 102),
+            ] {
+                e.apply_mbo(&mbo(inst, oid, side, Action::Add, price, 5));
+            }
+        }
+
+        e.apply_mbo(&mbo(1, 0, Side::None, Action::Reset, 0, 0));
+
+        assert_eq!(e.order_count(), 6, "instrument 2 keeps its six orders");
+        assert_eq!(e.best(1, Side::Bid), None);
+        assert_eq!(e.best(1, Side::Ask), None);
+        assert_eq!(e.best(2, Side::Bid), Some((100, 10)));
+        assert_eq!(e.best(2, Side::Ask), Some((101, 10)));
+        assert_eq!(e.queue_position(2, Side::Ask, 5), Some(1));
+
+        let out = e.apply_mbo(&mbo(1, 2, Side::Bid, Action::Add, 98, 3));
+        assert_eq!(out.result, ApplyResult::Applied);
+        assert_eq!(e.queue_position(1, Side::Bid, 2), Some(0));
+        assert_eq!(e.best(1, Side::Bid), Some((98, 3)));
+        assert_eq!(e.order_count(), 7);
     }
 
     // Events at prices beyond any published limit are still accepted; the engine
