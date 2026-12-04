@@ -428,7 +428,9 @@ where
     }
 
     fn level_mut(&mut self, instrument: u32, side: Side) -> &mut L {
-        self.levels.entry((instrument, side)).or_default()
+        self.levels
+            .entry((instrument, side))
+            .or_insert_with(|| L::for_side(side))
     }
 
     fn next_seq(&mut self) -> u64 {

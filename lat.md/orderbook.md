@@ -25,6 +25,8 @@ Each level carries its resting order count alongside aggregate quantity, so mbp-
 
 Each level also carries its FIFO chain endpoints (head/tail slots), read and written by price through `queue_ends` / `set_queue_ends`, so the engine finds a level's time-priority chain with the same lookup that finds its aggregate. The container owns only the two endpoints; the engine still owns the per-order `slots` links. Endpoints vanish with the level when `reduce`/`set` drops it at qty 0, so no stale endpoint outlives its aggregate.
 
+The SoA container sorts its rows by a key, which is the price on a bid book and the bitwise-inverted price on an ask book. `BookEngine` builds each side's container through `LevelBook::for_side`. The touch is then the last row on both sides, and adding or dropping a level near it moves few rows; sorted by plain price, an ask book kept its touch at row 0 and shifted every level of the side on each insert or removal there. Chain ends are `u32` slot plus one, a third of the size of an `Option<usize>`, which shortens each move further. A container built with `default()` keys by price and still answers both sides correctly, with the longer moves.
+
 Adapter coverage is tracked separately from book handling by the pipeline `CoverageMatrix`, so "decoded" is never conflated with "handled".
 
 ## Hasher and storage benchmark
