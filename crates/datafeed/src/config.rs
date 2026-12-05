@@ -273,6 +273,12 @@ pub struct DatafeedConfig<V = &'static VenueDescriptor> {
     /// sub-day intervals; `--ohlcv-resolutions` overrides at startup.
     #[serde(default = "default_resolution_tokens")]
     pub ohlcv_resolutions: Vec<String>,
+    /// Resting orders to reserve room for when the session starts, so the
+    /// book's order tables do not grow and rehash mid-session. A venue adapter
+    /// that keeps its own order table can size it from this too. `0` (the
+    /// default) reserves nothing and the tables grow as orders arrive.
+    #[serde(default)]
+    pub order_capacity: usize,
     /// Runtime observability. `None` (default) runs blind.
     #[serde(default)]
     pub observability: Option<ObservabilityConfig>,
@@ -310,6 +316,7 @@ impl ConfigFile {
             sink: self.sink,
             taps: self.taps,
             ohlcv_resolutions: self.ohlcv_resolutions,
+            order_capacity: self.order_capacity,
             observability: self.observability,
         })
     }
@@ -422,6 +429,7 @@ mod tests {
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            order_capacity: 0,
             observability: None,
         };
         let json = serde_json::to_string(&cfg).expect("serialize live config");
@@ -465,6 +473,7 @@ mod tests {
                 ..TapConfig::default()
             },
             ohlcv_resolutions: default_resolution_tokens(),
+            order_capacity: 0,
             observability: None,
         };
         let json = serde_json::to_string(&cfg).expect("serialize replay config");

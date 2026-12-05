@@ -718,6 +718,7 @@ mod tests {
                 partition: "1d".to_string(),
             },
             ohlcv_resolutions: crate::config::default_resolution_tokens(),
+            order_capacity: 0,
             observability: None,
         };
         let mut tap = crate::wiring::build_tap(&config).expect("md tap builds");

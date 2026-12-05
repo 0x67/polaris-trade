@@ -153,6 +153,14 @@ where
         }
     }
 
+    /// Reserve room for `orders` more resting orders, so the order tables do
+    /// not grow and rehash while the book stays under that size.
+    pub fn reserve_orders(&mut self, orders: usize) {
+        self.key_to_slot.reserve(orders);
+        self.slots.reserve(orders);
+        self.slot_ids.reserve(orders);
+    }
+
     /// Borrow the policy.
     pub fn policy(&self) -> &P {
         &self.policy

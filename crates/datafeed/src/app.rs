@@ -292,6 +292,7 @@ mod tests {
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            order_capacity: 0,
             observability: None,
         }
     }
@@ -548,6 +549,7 @@ source:
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            order_capacity: 0,
             observability: None,
         };
 

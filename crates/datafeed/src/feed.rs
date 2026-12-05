@@ -186,6 +186,7 @@ impl FeedSession {
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            order_capacity: 0,
             observability: None,
         })
     }
@@ -287,6 +288,13 @@ impl FeedSessionBuilder {
     /// OHLCV bar widths as duration tokens (`"1s"`, `"5m"`, `"1h"`).
     pub fn ohlcv_resolutions(mut self, tokens: Vec<String>) -> Self {
         self.config.ohlcv_resolutions = tokens;
+        self
+    }
+
+    /// Resting orders the book reserves room for at start, so its order
+    /// tables do not rehash mid-session. The default, `0`, reserves nothing.
+    pub fn order_capacity(mut self, orders: usize) -> Self {
+        self.config.order_capacity = orders;
         self
     }
 
