@@ -2,6 +2,22 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.6.0](https://github.com/0x67/polaris-trade/compare/v0.5.1...v0.6.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **datafeed:** reserve the book's order tables from the config ([#29](https://github.com/0x67/polaris-trade/issues/29))
+
+### Features
+
+* **datafeed:** reserve the book's order tables from the config ([#29](https://github.com/0x67/polaris-trade/issues/29)) ([8c54c56](https://github.com/0x67/polaris-trade/commit/8c54c56cb382e88d9c561c760334eb74b88a2520))
+
+
+### Documentation
+
+* **workspace:** time the itch comparison over two full days on v0.5.1 ([#27](https://github.com/0x67/polaris-trade/issues/27)) ([208de51](https://github.com/0x67/polaris-trade/commit/208de513de85f0d3ae2bec398c8b5ca7ac7733bc))
+
 ## [0.5.1](https://github.com/0x67/polaris-trade/compare/v0.5.0...v0.5.1) (2026-12-04)
 
 
