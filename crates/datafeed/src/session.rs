@@ -175,7 +175,8 @@ impl SessionState {
     }
 
     /// Build session state from a config, resolving its OHLCV resolution
-    /// tokens. Fails before any records are processed if a token is malformed.
+    /// tokens and reserving the book for its `order_capacity`. Fails before
+    /// any records are processed if a token is malformed.
     ///
     /// A live source with `session_midnight_ns == 0` also rolls the adapter
     /// anchor: [`run`] installs each trade date's anchor before the first frame
@@ -184,6 +185,7 @@ impl SessionState {
     /// rolls, since its `ts_recv` can be synthetic.
     pub fn from_config(config: &DatafeedConfig) -> Result<Self, ResolutionParseError> {
         let mut state = Self::new(resolve_resolutions(&config.ohlcv_resolutions)?);
+        state.engines.book.reserve_orders(config.order_capacity);
         let replay = matches!(config.source, SourceConfig::Replay { .. });
         if !replay && config.session_midnight_ns == 0 {
             state.anchor_roll = Some(AnchorRoll::new(config.venue));

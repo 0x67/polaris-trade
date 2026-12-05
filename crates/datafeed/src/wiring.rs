@@ -201,6 +201,7 @@ mod tests {
             sink: SinkKind::Null,
             taps,
             ohlcv_resolutions: default_resolution_tokens(),
+            order_capacity: 0,
             observability: None,
         }
     }
