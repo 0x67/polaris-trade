@@ -2,6 +2,13 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.6.1](https://github.com/0x67/polaris-trade/compare/v0.6.0...v0.6.1) (2026-12-05)
+
+
+### Documentation
+
+* **workspace:** rerun the itch comparison on v0.6.0 with spread and memory ([#30](https://github.com/0x67/polaris-trade/issues/30)) ([f0a7542](https://github.com/0x67/polaris-trade/commit/f0a7542eceadac8e30ac156c124eb07887ef532c))
+
 ## [0.6.0](https://github.com/0x67/polaris-trade/compare/v0.5.1...v0.6.0) (2026-12-05)
 
 
