@@ -85,6 +85,8 @@ mod imp {
 
 pub use imp::{record_records, stage_timer};
 
+// The gate is process-wide and these tests set it both ways, so they rely on
+// nextest running each test in its own process.
 #[cfg(all(test, feature = "observability"))]
 mod tests {
     use std::{thread, time::Duration};

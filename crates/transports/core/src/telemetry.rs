@@ -82,6 +82,8 @@ pub fn record_drops(backend: &'static str, reason: DropReason, delta: u64) {
         .increment(delta);
 }
 
+// The gate is process-wide and these tests set it both ways, so they rely on
+// nextest running each test in its own process.
 #[cfg(test)]
 mod tests {
     use metrics_util::debugging::DebuggingRecorder;
