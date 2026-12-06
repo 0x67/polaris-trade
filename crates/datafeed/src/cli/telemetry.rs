@@ -1,7 +1,7 @@
 //! Logging and metrics installs for the binary: the one `tracing` subscriber
 //! and, when the config asks for it, the metrics recorder and exporter.
 
-#[cfg(feature = "observability")]
+#[cfg(feature = "exporter")]
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 
@@ -9,14 +9,14 @@ use crate::{FeedError, config::ObservabilityConfig};
 
 /// The exporter guard and the runtime its background tasks run on. Dropping
 /// it stops the exporter first, then the runtime.
-#[cfg(feature = "observability")]
+#[cfg(feature = "exporter")]
 pub struct Telemetry {
     _guard: observability::ObsGuard,
     _runtime: Runtime,
 }
 
 /// Without the feature no exporter exists, so no value is ever built.
-#[cfg(not(feature = "observability"))]
+#[cfg(not(feature = "exporter"))]
 pub type Telemetry = std::convert::Infallible;
 
 /// Install the process logging and metrics for one run. With an
@@ -44,19 +44,27 @@ fn install_fallback_logging() {
 
 /// A config asking for observability without the feature is a hard error, so
 /// a deployment never silently runs blind against its own request.
-#[cfg(not(feature = "observability"))]
+#[cfg(not(feature = "exporter"))]
 fn install_exporter(_cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
     Err(crate::ConfigError::ObservabilityUnavailable.into())
 }
 
-/// Install the metrics recorder/exporter, then turn on the runtime gate in
+/// Histogram bounds in seconds for every histogram the binary exports. The
+/// pipeline stage timers are its only histograms; the NASDAQ bench baseline puts
+/// their p50 at 1 to 42 ns and their p999 at 42 to 917 ns.
+#[cfg(feature = "exporter")]
+const HISTOGRAM_BOUNDS_SECONDS: [f64; 10] = [
+    2.5e-8, 5e-8, 1e-7, 2.5e-7, 5e-7, 1e-6, 2.5e-6, 1e-5, 1e-4, 1e-3,
+];
+
+/// Install the metrics recorder and exporter, then turn on the runtime gate in
 /// `transport_core::telemetry` that the stage timers, the SoupBinTCP client and
-/// the transports read.
-#[cfg(feature = "observability")]
+/// the transports read. A recorder that fails to install fails the run.
+#[cfg(feature = "exporter")]
 fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
     use observability::{
-        LogFormat, LogSink, LogSinkKind, LoggingConfig, MetricsConfig, MetricsExporter, ObsConfig,
-        OtlpConfig, OtlpProtocol, PipelineConfig,
+        MetricsConfig, MetricsExporter, ObsConfig, OtlpConfig, OtlpMetricsConfig, OtlpProtocol,
+        PipelineConfig, PrometheusConfig, PrometheusHistograms,
     };
 
     use crate::config::MetricsExporterConfig;
@@ -68,9 +76,14 @@ fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
     let _enter = runtime.enter();
 
     let (otlp, exporter) = match &cfg.exporter {
-        MetricsExporterConfig::Prometheus { bind } => {
-            (None, MetricsExporter::Prometheus { bind: *bind })
-        }
+        MetricsExporterConfig::Prometheus { bind } => (
+            None,
+            MetricsExporter::Prometheus(PrometheusConfig {
+                bind: *bind,
+                histograms: PrometheusHistograms::Buckets(HISTOGRAM_BOUNDS_SECONDS.to_vec()),
+                ..PrometheusConfig::default()
+            }),
+        ),
         MetricsExporterConfig::Otlp { endpoint, grpc } => (
             Some(OtlpConfig {
                 endpoint: endpoint.clone(),
@@ -79,31 +92,25 @@ fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
                 } else {
                     OtlpProtocol::HttpProtobuf
                 },
-                headers: Vec::new(),
-                resource: Vec::new(),
-                timeout: std::time::Duration::from_secs(10),
+                ..OtlpConfig::default()
             }),
-            MetricsExporter::Otlp,
+            MetricsExporter::Otlp(OtlpMetricsConfig {
+                histogram_bounds: HISTOGRAM_BOUNDS_SECONDS.to_vec(),
+            }),
         ),
     };
 
+    // the default pipeline logs JSON lines on stdout at `info`
     let guard = observability::init(ObsConfig {
         pipeline: PipelineConfig {
             service_name: cfg.service_name.clone(),
-            level: "info".into(),
             otlp,
-            // Service-mode logs: machine-scrapeable Json on stdout, matching
-            // the OTLP attribute shape. Per-sink format knob deferred.
-            logging: Some(LoggingConfig {
-                sinks: vec![LogSink {
-                    kind: LogSinkKind::Stdout,
-                    format: LogFormat::Json,
-                    level: None,
-                }],
-            }),
-            tracing: None,
+            ..PipelineConfig::default()
         },
-        metrics: Some(MetricsConfig { exporter }),
+        metrics: Some(MetricsConfig {
+            exporter,
+            required: true,
+        }),
     })?;
 
     transport_core::telemetry::set_metrics_enabled(true);
@@ -112,4 +119,29 @@ fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
         _guard: guard,
         _runtime: runtime,
     })
+}
+
+#[cfg(all(test, not(feature = "exporter")))]
+mod tests {
+    use super::*;
+    use crate::{ConfigError, config::MetricsExporterConfig};
+
+    #[test]
+    fn observability_config_without_exporter_is_refused() {
+        let cfg = ObservabilityConfig {
+            service_name: "datafeed".into(),
+            exporter: MetricsExporterConfig::Prometheus {
+                bind: "127.0.0.1:0".parse().unwrap(),
+            },
+        };
+
+        let err = install(Some(&cfg)).expect_err("a build without `exporter` refuses the config");
+        assert!(
+            matches!(
+                err,
+                FeedError::Config(ConfigError::ObservabilityUnavailable)
+            ),
+            "{err:?}"
+        );
+    }
 }

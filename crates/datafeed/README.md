@@ -29,17 +29,23 @@ datafeed <config.yaml|config.json> [--ohlcv-resolutions=1s,5m,1h]
 datafeed --version
 ```
 
-Add `--features observability` to compile in the per-stage timers and the
-metrics exporters. A config with an `observability` block fails at startup in a
-build without the feature.
+| Feature | Default | Enables |
+| --- | --- | --- |
+| `bin` | on | the `datafeed` binary, its signal handlers and its `tracing` subscriber |
+| `observability` | off | the per-stage timers, the throughput counter and the client and transport metrics, through the `metrics` crate only |
+| `exporter` | off | `bin`, `observability` and the Prometheus or OTLP exporter the binary installs from the config's `observability` block |
+
+The release installers build the binary with `exporter`. A source build needs
+`--features exporter` to export metrics; without it, a config with an
+`observability` block fails at startup.
 
 ## Embedding the library
 
-The `bin` feature is on by default. It holds everything that touches process
-state: the SIGINT and SIGTERM handlers, the `tracing` subscriber and the
-metrics recorder and exporter. Only the binary uses it. A host that embeds the
-library builds with `default-features = false`, installs its own signals,
-subscriber and recorder, and passes its own stop flag to
+The `bin` feature is on by default. It holds the SIGINT and SIGTERM handlers
+and the `tracing` subscriber install; the metrics recorder and exporter sit
+behind `exporter`, which turns `bin` on. Only the binary uses either. A host
+that embeds the library builds with `default-features = false`, installs its
+own signals, subscriber and recorder, and passes its own stop flag to
 `FeedSessionBuilder::stop` or `app::run_config`.
 
 ```bash
@@ -54,6 +60,33 @@ A host written in C, or in a language that calls C, links the C ABI in
 `crates/datafeed-ffi` instead: `polaris_feed_open`, `polaris_feed_poll` and
 `polaris_feed_close` over the same feed session, with the generated header
 `include/polaris_abi.h`. Its README has the build and the calling rules.
+
+### Metrics with your own recorder
+
+Build with `default-features = false, features = ["observability"]`. That
+compiles in the stage timers and the client and transport metrics, which emit
+through the `metrics` crate and link no exporter. Install your recorder, then
+turn the metrics on:
+
+```rust,ignore
+metrics::set_global_recorder(my_recorder)?;
+transport_core::telemetry::set_metrics_enabled(true);
+```
+
+Until that call, every timer and counter returns after one atomic load.
+
+| Metric | Kind | Unit | Labels |
+| --- | --- | --- | --- |
+| `pipeline.feed.latency`, `pipeline.book.apply.latency`, `pipeline.book.derive.latency`, `pipeline.egress.latency` | histogram | seconds | none |
+| `pipeline.records` | counter | records | none |
+| `client.sessions` | counter | events | `protocol`, `event` (`login`, `logout`, `eos`) |
+| `client.heartbeats` | counter | heartbeats sent | `protocol` |
+| `client.gaps` | counter | gaps | `protocol` |
+| `transport.recv.packets`, `transport.recv.bytes` | counter | packets, bytes | `backend` |
+| `transport.recv.drops` | counter | frames | `backend`, `reason` |
+
+The `exporter` feature is the only path that links the `observability` crate;
+it exists for the `datafeed` binary.
 
 ## Configuration
 
@@ -152,7 +185,7 @@ root anywhere else in the repository is not ignored.
 
 ```bash
 cargo nextest run -p polaris-datafeed
-cargo nextest run -p polaris-datafeed --features observability
+cargo nextest run -p polaris-datafeed --features exporter
 ```
 
 The plugin tests load the shared libraries that the package's `[[example]]`
