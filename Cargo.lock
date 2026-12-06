@@ -1889,7 +1889,6 @@ dependencies = [
  "criterion",
  "metrics",
  "metrics-util",
- "observability-core",
  "thiserror",
 ]
 

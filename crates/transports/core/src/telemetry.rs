@@ -1,7 +1,28 @@
-//! Receive-side metrics seam shared by every backend.
+//! Receive-side metrics seam shared by every backend, and the metrics gate
+//! every polaris crate reads.
 //!
 //! Metric names and runtime gate live here once, so backends never drift. Each
-//! call is no-op while [`observability_core::metrics_enabled`] is false.
+//! call is no-op while [`metrics_enabled`] is false. The gate starts off: a
+//! binary or host that installs a `metrics` recorder calls
+//! [`set_metrics_enabled`] with `true` after the install.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// Relaxed: the flag orders no other memory. The `metrics` crate publishes its
+// recorder on its own; a thread that sees the flag first only drops a sample.
+static METRICS_ON: AtomicBool = AtomicBool::new(false);
+
+/// Turn every polaris metric on or off for the whole process.
+pub fn set_metrics_enabled(on: bool) {
+    METRICS_ON.store(on, Ordering::Relaxed);
+}
+
+/// Whether polaris metrics are on: one relaxed load, read on the receive path.
+#[inline]
+#[must_use]
+pub fn metrics_enabled() -> bool {
+    METRICS_ON.load(Ordering::Relaxed)
+}
 
 /// Metric names emitted on receive path. Prometheus maps `.` to `_` at scrape.
 pub mod metric {
@@ -43,7 +64,7 @@ impl DropReason {
 /// Empty burst returns before gate read, so idle spin pays one compare.
 #[inline]
 pub fn record_recv_burst(backend: &'static str, packets: u64, bytes: u64) {
-    if packets == 0 || !observability_core::metrics_enabled() {
+    if packets == 0 || !metrics_enabled() {
         return;
     }
     metrics::counter!(metric::RECV_PACKETS, "backend" => backend).increment(packets);
@@ -54,7 +75,7 @@ pub fn record_recv_burst(backend: &'static str, packets: u64, bytes: u64) {
 /// counter since its last read. Zero returns before gate read.
 #[inline]
 pub fn record_drops(backend: &'static str, reason: DropReason, delta: u64) {
-    if delta == 0 || !observability_core::metrics_enabled() {
+    if delta == 0 || !metrics_enabled() {
         return;
     }
     metrics::counter!(metric::RECV_DROPS, "backend" => backend, "reason" => reason.label())
@@ -68,9 +89,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gate_off_records_nothing() {
+        set_metrics_enabled(false);
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+
+        metrics::with_local_recorder(&recorder, || {
+            record_recv_burst("mock", 3, 192);
+            record_drops("mock", DropReason::NoBuffer, 2);
+        });
+        let series = snapshotter.snapshot().into_vec();
+        assert!(series.is_empty(), "gate off must register no series");
+    }
+
+    #[test]
     fn zero_counts_record_nothing_nonzero_counts_record() {
-        observability_core::set_metrics_enabled(true);
-        observability_core::refresh_thread_gate();
+        set_metrics_enabled(true);
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
 

@@ -9,7 +9,7 @@
 //!
 //! | Feature | Enables |
 //! | --- | --- |
-//! | `observability` | `telemetry` receive metrics and re-exported `observability_core` gate |
+//! | `observability` | `telemetry` receive metrics and the metrics gate |
 //! | `testing` | `testing::conformance` suite and `bypass::MockDriver` for backend tests; unstable |
 
 pub mod bypass;
@@ -25,9 +25,6 @@ mod transport;
 
 pub use config::MulticastInterface;
 pub use error::TransportError;
-/// Metrics gate. Backends and their tests reach it here so all share one pinned version.
-#[cfg(feature = "observability")]
-pub use observability_core;
 pub use pool::PoolStats;
 pub use transport::{
     AsyncReady, DatagramRecv, DatagramSend, FrameBatch, L2Recv, Multicast, StreamRecv, StreamSend,
