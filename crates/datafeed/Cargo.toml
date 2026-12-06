@@ -70,7 +70,7 @@ harness = false
 default = ["bin"]
 # Everything that touches process-global state: the SIGINT and SIGTERM
 # handlers, the `tracing` subscriber and the metrics recorder install. Only the
-# binary tree references it. A host embedding the library turns it off and
+# `cli` module and the binary reference it. A host embedding the library turns it off and
 # keeps its own signals, subscriber and recorder.
 bin = ["dep:signal-hook", "dep:tracing-subscriber"]
 # Compile-time gate for the whole observability seam. Off by default: a normal

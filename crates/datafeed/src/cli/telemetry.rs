@@ -1,10 +1,11 @@
 //! Logging and metrics installs for the binary: the one `tracing` subscriber
 //! and, when the config asks for it, the metrics recorder and exporter.
 
-use datafeed::{FeedError, config::ObservabilityConfig};
 #[cfg(feature = "observability")]
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
+
+use crate::{FeedError, config::ObservabilityConfig};
 
 /// The exporter guard and the runtime its background tasks run on. Dropping
 /// it stops the exporter first, then the runtime.
@@ -45,7 +46,7 @@ fn install_fallback_logging() {
 /// a deployment never silently runs blind against its own request.
 #[cfg(not(feature = "observability"))]
 fn install_exporter(_cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
-    Err(datafeed::ConfigError::ObservabilityUnavailable.into())
+    Err(crate::ConfigError::ObservabilityUnavailable.into())
 }
 
 /// Install the metrics recorder/exporter, then arm the runtime gate.
@@ -59,11 +60,12 @@ fn install_exporter(_cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> 
 /// two copies, and arming one leaves the other's timers dark.
 #[cfg(feature = "observability")]
 fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
-    use datafeed::config::MetricsExporterConfig;
     use observability::{
         LogFormat, LogSink, LogSinkKind, LoggingConfig, MetricsConfig, MetricsExporter, ObsConfig,
         OtlpConfig, OtlpProtocol, PipelineConfig,
     };
+
+    use crate::config::MetricsExporterConfig;
 
     // Exporter background tasks (prometheus listener / otlp pusher) spawn on
     // this runtime; enter it during init so they attach here and keep serving
