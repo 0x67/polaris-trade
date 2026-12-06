@@ -146,11 +146,15 @@ ohlcv_resolutions: [1s, 1m, 5m, 10m, 15m, 30m, 1h]
 # order_capacity: 2000000
 
 # Runtime observability. Omit (default) to run blind at zero cost. Requires a
-# build with --features observability; present here but built without it fails at
-# startup rather than running blind.
+# build with --features exporter; present here but built without it fails at
+# startup rather than running blind, and so does a recorder that fails to
+# install (a bind address in use, an endpoint that is not http or https).
 # observability:
 #   service_name: datafeed
 #   # Prometheus pull endpoint; scrape http://127.0.0.1:9464/metrics
 #   exporter: { kind: prometheus, bind: 127.0.0.1:9464 }
-#   # OTLP push to a collector (grpc false = http/protobuf):
+#   # OTLP push to a collector. Over http/protobuf (grpc false) the endpoint is
+#   # the collector's base URL and /v1/metrics is appended to it:
+#   # exporter: { kind: otlp, endpoint: http://127.0.0.1:4318 }
+#   # over gRPC it is the collector address:
 #   # exporter: { kind: otlp, endpoint: http://127.0.0.1:4317, grpc: true }
