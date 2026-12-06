@@ -2,6 +2,29 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.7.0](https://github.com/0x67/polaris-trade/compare/v0.6.0...v0.7.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **datafeed:** export metrics through observability v0.6.0 behind an exporter feature ([#34](https://github.com/0x67/polaris-trade/issues/34))
+* **transport-core:** own the metrics gate and drop observability-core ([#33](https://github.com/0x67/polaris-trade/issues/33))
+
+### Features
+
+* **datafeed:** export metrics through observability v0.6.0 behind an exporter feature ([#34](https://github.com/0x67/polaris-trade/issues/34)) ([1a596bc](https://github.com/0x67/polaris-trade/commit/1a596bc43f5a3363f5a17b3715a71362e6ce72fc))
+* **transport-core:** own the metrics gate and drop observability-core ([#33](https://github.com/0x67/polaris-trade/issues/33)) ([7970011](https://github.com/0x67/polaris-trade/commit/79700111a85016f2ab2a439321cabbe2fd0784cb))
+
+
+### Refactor
+
+* **datafeed:** move the binary entry point into the library ([#32](https://github.com/0x67/polaris-trade/issues/32)) ([54f8692](https://github.com/0x67/polaris-trade/commit/54f86929965080d33c01e3ea3dc5be0db057c60d))
+
+
+### Documentation
+
+* **workspace:** rerun the itch comparison on v0.6.0 with spread and memory ([#30](https://github.com/0x67/polaris-trade/issues/30)) ([f0a7542](https://github.com/0x67/polaris-trade/commit/f0a7542eceadac8e30ac156c124eb07887ef532c))
+
 ## [0.6.0](https://github.com/0x67/polaris-trade/compare/v0.5.1...v0.6.0) (2026-12-05)
 
 
