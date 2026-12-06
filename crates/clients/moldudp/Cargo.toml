@@ -8,7 +8,6 @@ authors.workspace = true
 repository.workspace = true
 license.workspace = true
 readme = "README.md"
-# optional git dep on observability-core blocks crates.io until it is published
 publish = false
 
 [lib]
@@ -26,12 +25,11 @@ thiserror = { workspace = true }
 smallvec = { workspace = true }
 bitvec = { workspace = true }
 tracing = { workspace = true }
-observability-core = { workspace = true, optional = true }
 metrics = { workspace = true, optional = true }
 
 [features]
 default = []
-observability = ["dep:observability-core", "dep:metrics", "transport-core/observability"]
+observability = ["dep:metrics", "transport-core/observability"]
 
 [dev-dependencies]
 transport-core = { workspace = true, features = ["testing"] }

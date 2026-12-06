@@ -218,3 +218,57 @@ async fn table_over_tokio_async() {
         server.join(case.name);
     }
 }
+
+// counters seen from the sync driver's thread; the mock server runs on its own
+// thread, outside the local recorder
+#[cfg(feature = "observability")]
+#[test]
+fn session_counters_follow_the_protocol_table() {
+    use metrics_util::debugging::DebuggingRecorder;
+    use transport_core::telemetry::set_metrics_enabled;
+
+    // `name [labels] Counter(n)` for every series case `name` records, sorted
+    fn counters(name: &str, gate: bool) -> Vec<String> {
+        let mut case = common::cases()
+            .into_iter()
+            .find(|c| c.name == name)
+            .expect("case in protocol table");
+        set_metrics_enabled(gate);
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let server = Server::spawn(std::mem::take(&mut case.server));
+        metrics::with_local_recorder(&recorder, || run_sync(&case, server.addr));
+        server.join(case.name);
+
+        let mut series: Vec<String> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .map(|(key, _, _, value)| {
+                let labels: Vec<_> = key.key().labels().map(|l| (l.key(), l.value())).collect();
+                format!("{} {labels:?} {value:?}", key.key().name())
+            })
+            .collect();
+        series.sort_unstable();
+        series
+    }
+
+    let session = |event: &str| {
+        format!(r#"client.sessions [("protocol", "soupbintcp"), ("event", "{event}")] Counter(1)"#)
+    };
+    let heartbeat = r#"client.heartbeats [("protocol", "soupbintcp")] Counter(1)"#.to_owned();
+
+    assert_eq!(
+        counters("idle heartbeat both ways", true),
+        [heartbeat, session("login")]
+    );
+    assert_eq!(
+        counters("logout", true),
+        [session("login"), session("logout")]
+    );
+    assert_eq!(
+        counters("end of session", true),
+        [session("eos"), session("login")]
+    );
+    assert!(counters("idle heartbeat both ways", false).is_empty());
+}

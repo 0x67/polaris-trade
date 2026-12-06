@@ -79,7 +79,7 @@ Receive lands transport bytes straight into the decode buffer's spare capacity t
 
 - `compressed` (off by default): Nasdaq compressed variant, via `flate2`. Server to client only; client writes stay plain.
 - `tokio` (off by default): `recv_managed`.
-- `observability` (off by default): message, session and heartbeat counters through `observability-core`.
+- `observability` (off by default): `client.sessions` and `client.heartbeats` counters through the `metrics` crate, recorded while `transport_core::telemetry::metrics_enabled` is on.
 
 ## Protocol specification
 

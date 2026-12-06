@@ -11,7 +11,7 @@
 //!
 //! | Feature | Enables |
 //! | --- | --- |
-//! | `observability` | message and gap counters through `observability-core` |
+//! | `observability` | `client.gaps` counter through `metrics`, behind `transport_core::telemetry::metrics_enabled` |
 
 pub mod ab;
 pub mod config;

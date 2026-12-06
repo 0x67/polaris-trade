@@ -8,7 +8,6 @@ authors.workspace = true
 repository.workspace = true
 license.workspace = true
 readme = "README.md"
-# optional git dep on observability-core blocks crates.io until it is published
 publish = false
 
 [lib]
@@ -26,20 +25,20 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 flate2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["time", "macros"] }
-observability-core = { workspace = true, optional = true }
 metrics = { workspace = true, optional = true }
 
 [features]
 default = []
 compressed = ["dep:flate2"]
 tokio = ["dep:tokio"]
-observability = ["dep:observability-core", "dep:metrics", "transport-core/observability"]
+observability = ["dep:metrics", "transport-core/observability"]
 
 [dev-dependencies]
 transport-core = { workspace = true, features = ["testing"] }
 transport-socket = { workspace = true, features = ["tokio", "mio"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "io-util"] }
 allocation-counter = { workspace = true }
+metrics-util = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 
