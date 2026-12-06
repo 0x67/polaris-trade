@@ -60,6 +60,33 @@ A host written in C, or in a language that calls C, links the C ABI in
 `polaris_feed_close` over the same feed session, with the generated header
 `include/polaris_abi.h`. Its README has the build and the calling rules.
 
+### Metrics with your own recorder
+
+Build with `default-features = false, features = ["observability"]`. That
+compiles in the stage timers and the client and transport metrics, which emit
+through the `metrics` crate and link no exporter. Install your recorder, then
+turn the metrics on:
+
+```rust,ignore
+metrics::set_global_recorder(my_recorder)?;
+transport_core::telemetry::set_metrics_enabled(true);
+```
+
+Until that call, every timer and counter returns after one atomic load.
+
+| Metric | Kind | Unit | Labels |
+| --- | --- | --- | --- |
+| `pipeline.feed.latency`, `pipeline.book.apply.latency`, `pipeline.book.derive.latency`, `pipeline.egress.latency` | histogram | seconds | none |
+| `pipeline.records` | counter | records | none |
+| `client.sessions` | counter | events | `protocol`, `event` (`login`, `logout`, `eos`) |
+| `client.heartbeats` | counter | heartbeats sent | `protocol` |
+| `client.gaps` | counter | gaps | `protocol` |
+| `transport.recv.packets`, `transport.recv.bytes` | counter | packets, bytes | `backend` |
+| `transport.recv.drops` | counter | frames | `backend`, `reason` |
+
+The `exporter` feature is the only path that links the `observability` crate;
+it exists for the `datafeed` binary.
+
 ## Configuration
 
 `config.example.yaml` documents the venue, live/replay, container, loading,
