@@ -52,8 +52,7 @@ proto-common = { package = "polaris-venue-common", path = "crates/venues/common"
 proto-codegen = { package = "polaris-codegen", path = "crates/codegen" }
 proto-nasdaq = { package = "polaris-venue-nasdaq", path = "crates/venues/nasdaq" }
 
-# publish = false upstream: any crate enabling this cannot be published to crates.io until it is
-observability-core = { git = "https://github.com/0x67/observability", tag = "observability-v0.2.2" }
+# git dependency: a crate that enables it cannot be published to crates.io
 observability = { git = "https://github.com/0x67/observability", tag = "observability-v0.2.2" }
 metrics = "0.24"
 thiserror = "2.0.18"
