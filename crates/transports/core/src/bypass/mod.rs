@@ -184,7 +184,7 @@ impl<D: Driver> BypassTransport<D> {
 impl<D: Driver> BypassTransport<D> {
     // gate off: no frame walked, no counter read, no call counted
     fn report(&mut self, pushed: &[D::Frame]) {
-        if !observability_core::metrics_enabled() {
+        if !crate::telemetry::metrics_enabled() {
             return;
         }
         if !pushed.is_empty() {

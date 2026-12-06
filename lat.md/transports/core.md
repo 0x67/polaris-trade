@@ -52,6 +52,8 @@ Pooled drivers ([[io-uring]], [[afxdp]]) recycle freed slots at the start of eac
 
 Behind the `observability` feature, [[crates/transports/core/src/telemetry.rs#record_recv_burst]] counts packets and bytes, skipping empty bursts before reading the gate, so an idle spin pays one compare.
 
+The gate is [[crates/transports/core/src/telemetry.rs#metrics_enabled]], one relaxed load of a process-wide `AtomicBool` that starts off. Every polaris crate that emits metrics reads it. A binary or host that installs a `metrics` recorder calls [[crates/transports/core/src/telemetry.rs#set_metrics_enabled]] with `true` after the install.
+
 [[crates/transports/core/src/telemetry.rs#record_drops]] reports increases of a backend's drop counters under reason labels (`no_buffer`, `nic_missed`, `truncated`, `decap_filtered`), read at a bounded interval, never per packet. Metric names live here once, so backends never drift.
 
 ## Conformance suite
@@ -66,7 +68,7 @@ One generic suite behind feature `testing`, documented unstable, proves each bac
 
 Pure logic and memory: builds and runs on every OS with no system library and no privilege. Both features are off by default.
 
-`observability` pulls `observability-core` (a git dependency, not yet on crates.io, so crates enabling it cannot be published) and `metrics`; every backend and client forwards it as its own `observability` feature. `testing` exposes the conformance suite and `MockDriver` for dev-dependencies and carries no stability promise.
+`observability` pulls only `metrics`; every backend and client forwards it as its own `observability` feature. `testing` exposes the conformance suite and `MockDriver` for dev-dependencies and carries no stability promise.
 
 ## Decisions
 
@@ -104,6 +106,6 @@ Unit and integration tests need no privilege and run on every OS; Miri covers th
 - `tests/bypass.rs`: `l4_shell_passes_datagram_conformance` and `l2_shell_under_decap_passes_datagram_conformance` run the suite over the mock; `decap_delivers_burst_larger_than_out_across_calls`, `decap_polls_again_when_whole_burst_is_filtered`, `driver_error_after_frames_waits_one_call_and_returns_once`, `exhausted_is_pool_exhausted_only_when_nothing_pushed`, and (with `observability`) `no_buffer_delta_reported_every_stats_every_calls`.
 - `tests/miri_pool.rs` (also under Miri): every slab handed out then reused, frames at non-zero offsets reading their own bytes, cross-thread drop returning a slot, frames dropped on one thread while another drains each returning exactly once, oversized pools rejected.
 - `tests/zero_alloc.rs`: steady-state bursts allocate nothing on the L4 shell and on the L2 shell under `UdpDecap`.
-- In-crate: `parse_udp` over plain, VLAN, IPv4 options, padding, fragments, wrong port or address, non-UDP, non-IPv4 and truncated frames; zero-count telemetry records nothing; config validation.
+- In-crate: `parse_udp` over plain, VLAN, IPv4 options, padding, fragments, wrong port or address, non-UDP, non-IPv4 and truncated frames; zero-count telemetry records nothing; `gate_off_records_nothing` checks that both telemetry calls skip the recorder while the gate is off; config validation.
 
 Benches: `benches/pool.rs` (acquire and drop, frame, drop and drain), `benches/bypass.rs` (drain burst and idle spin over the mock) and `benches/decap.rs`.

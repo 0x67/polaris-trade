@@ -111,12 +111,10 @@ fn main() {
         "the passes replayed different inputs"
     );
 
-    // `observability_core` holds the gate the session's stage timers read (see
-    // src/obs.rs); the refresh makes this thread see the flip.
+    // the session's stage timers read the transport-core gate (see src/obs.rs)
     let recorder = StageRecorder::new();
     metrics::set_global_recorder(recorder.clone()).expect("no recorder is installed before this");
-    observability_core::set_metrics_enabled(true);
-    observability_core::refresh_thread_gate();
+    transport_core::telemetry::set_metrics_enabled(true);
 
     eprintln!("instrumented latency pass");
     let (instrumented, _, adapter_low14) = passes::session_pass(&capture, cap);

@@ -79,9 +79,9 @@ bin = ["dep:signal-hook", "dep:tracing-subscriber"]
 # runtime metrics gate still defaults off (one atomic load per timer) until a
 # config turns it on. See src/obs.rs.
 observability = [
-  "dep:observability-core",
   "dep:observability",
   "dep:metrics",
+  "transport-core/observability",
   "client-soupbintcp/observability",
 ]
 
@@ -106,13 +106,8 @@ client-soupbintcp = { workspace = true }
 transport-core = { workspace = true }
 transport-socket = { workspace = true, features = ["tokio"] }
 
-# observability (feature-gated). The gate is in `observability_core`. This
-# crate and the client take it from the root `observability-core` entry;
-# `observability` (metrics recorder + exporter) brings its own copy from the
-# tag on the root `observability` entry. While both root entries carry one url
-# and tag, the gate resolves to ONE cargo instance: flipping it here also arms
-# the client's recv metrics.
-observability-core = { workspace = true, optional = true }
+# observability (feature-gated). The runtime gate is
+# `transport_core::telemetry`, shared with the transports and clients.
 observability = { workspace = true, optional = true }
 metrics = { workspace = true, optional = true }
 
@@ -151,6 +146,8 @@ sha2 = { workspace = true }
 zstd = { workspace = true }
 # per-stage percentiles in benches/nasdaq_pipeline
 hdrhistogram = "7.6.0"
+# stage timer and throughput counter tests in src/obs.rs
+metrics-util = { workspace = true }
 # the bench charts in examples/plot_nasdaq_pipeline.rs. The SVG backend alone
 # pulls in no native font or image library.
 plotters = { version = "0.3.7", default-features = false, features = [

@@ -40,7 +40,7 @@ pub(crate) enum Streamed {
 
 #[cfg(feature = "observability")]
 fn record_session(event: &'static str) {
-    if observability_core::metrics_enabled() {
+    if transport_core::telemetry::metrics_enabled() {
         metrics::counter!("client.sessions", "protocol" => PROTOCOL, "event" => event).increment(1);
     }
 }
@@ -152,7 +152,7 @@ impl Session {
         self.queue(PacketType::ClientHeartbeat, &[])?;
         // counter only: per-heartbeat log would flood
         #[cfg(feature = "observability")]
-        if observability_core::metrics_enabled() {
+        if transport_core::telemetry::metrics_enabled() {
             metrics::counter!("client.heartbeats", "protocol" => PROTOCOL).increment(1);
         }
         Ok(())
@@ -337,7 +337,6 @@ impl Session {
                     let sequence = self.next_expected_sequence;
                     self.next_expected_sequence += 1;
                     self.last_frame = bytes;
-                    record_message();
                     return Ok(Some(Streamed::Data(sequence)));
                 }
                 PacketType::ServerHeartbeat => {
@@ -376,19 +375,6 @@ fn land<T: StreamRecv>(
     // initialised exactly first `n` bytes of spare slice, `n <= len`.
     unsafe { buf.advance_mut(n) };
     Ok(n)
-}
-
-/// Record one sequenced message yielded, from single yield site shared by
-/// every receive method, so one gated count never double counts.
-#[inline]
-fn record_message() {
-    #[cfg(feature = "observability")]
-    if observability_core::metrics_enabled() {
-        observability_core::count_msg();
-        if observability_core::should_sample(observability_core::SAMPLE_1_IN_8192) {
-            observability_core::merge_local();
-        }
-    }
 }
 
 /// Sync API for transports with partial write: busy-poll on pinned core, or

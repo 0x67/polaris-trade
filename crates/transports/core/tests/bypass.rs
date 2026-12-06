@@ -247,7 +247,7 @@ fn exhausted_is_pool_exhausted_only_when_nothing_pushed() {
 #[cfg(feature = "observability")]
 mod drop_telemetry {
     use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
-    use transport_core::{bypass::STATS_EVERY, observability_core};
+    use transport_core::{bypass::STATS_EVERY, telemetry::set_metrics_enabled};
 
     use super::*;
 
@@ -279,8 +279,7 @@ mod drop_telemetry {
 
     #[test]
     fn no_buffer_delta_reported_every_stats_every_calls() {
-        observability_core::set_metrics_enabled(true);
-        observability_core::refresh_thread_gate();
+        set_metrics_enabled(true);
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         let mut t = BypassTransport::new(mock::<L4>(NonZeroU32::new(2).unwrap()));

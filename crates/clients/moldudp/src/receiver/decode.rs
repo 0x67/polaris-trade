@@ -5,7 +5,7 @@ use std::{cmp::Ordering, mem, sync::Arc, time::Instant};
 
 use transport_core::DatagramRecv;
 
-use super::{Backing, Inner, MoldUdpOutcome, ReadyItem, record_gap, record_message};
+use super::{Backing, Inner, MoldUdpOutcome, ReadyItem, record_gap};
 use crate::{
     ab::ArbiterVerdict,
     error::MoldUdpError,
@@ -60,7 +60,6 @@ impl<T: DatagramRecv> Inner<T> {
             ReadyItem::Event(ev) => return Ok(MoldUdpOutcome::Event(*ev)),
             ReadyItem::Gap => return Err(MoldUdpError::GapDetected),
         };
-        record_message();
         Ok(MoldUdpOutcome::Frame(outcome))
     }
 
@@ -88,7 +87,6 @@ impl<T: DatagramRecv> Inner<T> {
             ReadyItem::Event(ev) => return Ok(MoldUdpOutcome::Event(ev)),
             ReadyItem::Gap => return Err(MoldUdpError::GapDetected),
         };
-        record_message();
         Ok(MoldUdpOutcome::Owned(OwnedFrame {
             view,
             sequence,

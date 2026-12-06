@@ -71,10 +71,9 @@ fn idle_spin(c: &mut Criterion) {
 // empty burst returns before gate read, so this should match `udp_recv_idle`
 #[cfg(feature = "observability")]
 fn idle_spin_metrics_on(c: &mut Criterion) {
-    use transport_core::observability_core;
+    use transport_core::telemetry::set_metrics_enabled;
 
-    observability_core::set_metrics_enabled(true);
-    observability_core::refresh_thread_gate();
+    set_metrics_enabled(true);
     let mut rx = receiver();
     let mut out = FrameBatch::with_capacity(NonZeroUsize::new(32).unwrap());
     c.bench_function("udp_recv_idle_metrics_on", |b| {

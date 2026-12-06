@@ -132,7 +132,7 @@ fn datagram_longer_than_slab_is_dropped_not_cut() {
 #[test]
 fn dropped_oversized_datagram_counts_as_truncated() {
     use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
-    use transport_core::observability_core;
+    use transport_core::telemetry::set_metrics_enabled;
 
     fn truncated_drops(snapshotter: &Snapshotter) -> u64 {
         snapshotter
@@ -149,8 +149,7 @@ fn dropped_oversized_datagram_counts_as_truncated() {
             .unwrap_or(0)
     }
 
-    observability_core::set_metrics_enabled(true);
-    observability_core::refresh_thread_gate();
+    set_metrics_enabled(true);
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
 

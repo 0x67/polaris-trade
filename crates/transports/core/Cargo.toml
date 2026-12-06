@@ -7,7 +7,6 @@ rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
-# optional git dep on observability-core blocks crates.io until it is published
 publish = false
 
 [lib]
@@ -18,13 +17,12 @@ name = "transport_core"
 
 [dependencies]
 thiserror = { workspace = true }
-observability-core = { workspace = true, optional = true }
 metrics = { workspace = true, optional = true }
 
 [features]
 default = []
 # metrics seam; off by default, every backend forwards its own `observability`
-observability = ["dep:observability-core", "dep:metrics"]
+observability = ["dep:metrics"]
 # conformance suite and mock driver; unstable, tests only
 testing = []
 

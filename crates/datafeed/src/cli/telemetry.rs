@@ -49,15 +49,9 @@ fn install_exporter(_cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> 
     Err(crate::ConfigError::ObservabilityUnavailable.into())
 }
 
-/// Install the metrics recorder/exporter, then arm the runtime gate.
-///
-/// The gate is `observability_core::METRICS_ON`. This crate, the SoupBinTCP
-/// client and `transport-core` take `observability-core` from the root
-/// manifest's `observability-core` entry; `observability` brings its own from
-/// the tag on the root `observability` entry. While both entries carry one url
-/// and tag, cargo links one copy, the `observability::` re-export is the same
-/// static, and this arms what the session timers read. Entries that differ link
-/// two copies, and arming one leaves the other's timers dark.
+/// Install the metrics recorder/exporter, then turn on the runtime gate in
+/// `transport_core::telemetry` that the stage timers, the SoupBinTCP client and
+/// the transports read.
 #[cfg(feature = "observability")]
 fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
     use observability::{
@@ -112,8 +106,7 @@ fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
         metrics: Some(MetricsConfig { exporter }),
     })?;
 
-    observability_core::set_metrics_enabled(true);
-    observability_core::refresh_thread_gate();
+    transport_core::telemetry::set_metrics_enabled(true);
     drop(_enter);
     Ok(Telemetry {
         _guard: guard,
