@@ -6,7 +6,7 @@
 //! so the hot path and wiring compile identically either way. A default build
 //! links no observability crate; the timers vanish. With the feature on the
 //! runtime gate still defaults off (one atomic load per timer, no clock read)
-//! until the host arms `observability_core::set_metrics_enabled`.
+//! until the host calls `transport_core::telemetry::set_metrics_enabled`.
 //!
 //! The runtime seam times four stages: `feed` (parse + normalize, fused in the
 //! adapter with no decode-only entry), `book.apply` (core `BookEngine` apply),
@@ -32,21 +32,38 @@ pub const THROUGHPUT: &str = "pipeline.records";
 
 #[cfg(feature = "observability")]
 mod imp {
-    /// RAII stage timer wrapping `observability_core::Timer`. Held only for its
-    /// drop, which records the elapsed sample; the field is never read.
-    pub struct StageTimer(#[allow(dead_code)] observability_core::Timer);
+    use std::time::Instant;
 
-    /// RAII latency timer for one pipeline stage. Reads the clock only when the
-    /// gate is on; records elapsed into `metric`'s histogram on drop.
-    #[inline]
-    pub fn stage_timer(metric: &'static str) -> StageTimer {
-        StageTimer(observability_core::timer(metric))
+    use transport_core::telemetry::metrics_enabled;
+
+    /// RAII stage timer: start time and metric name, `None` while the gate is
+    /// off. Records on drop.
+    pub struct StageTimer(Option<(Instant, &'static str)>);
+
+    impl Drop for StageTimer {
+        fn drop(&mut self) {
+            if let Some((start, metric)) = self.0 {
+                // read the clock before the histogram lookup, so the sample
+                // holds the stage alone
+                let elapsed = start.elapsed();
+                metrics::histogram!(metric).record(elapsed.as_secs_f64());
+            }
+        }
     }
 
-    /// Add `n` to the throughput counter. Facade no-op if no recorder installed.
+    /// RAII latency timer for one pipeline stage. Reads the clock only when the
+    /// gate is on; records elapsed seconds into `metric`'s histogram on drop.
+    #[inline]
+    pub fn stage_timer(metric: &'static str) -> StageTimer {
+        StageTimer(metrics_enabled().then(|| (Instant::now(), metric)))
+    }
+
+    /// Add `n` to the throughput counter while the gate is on.
     #[inline]
     pub fn record_records(n: u64) {
-        metrics::counter!(super::THROUGHPUT).increment(n);
+        if metrics_enabled() {
+            metrics::counter!(super::THROUGHPUT).increment(n);
+        }
     }
 }
 
@@ -67,3 +84,52 @@ mod imp {
 }
 
 pub use imp::{record_records, stage_timer};
+
+#[cfg(all(test, feature = "observability"))]
+mod tests {
+    use std::{thread, time::Duration};
+
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+    use transport_core::telemetry::set_metrics_enabled;
+
+    use super::*;
+
+    #[test]
+    fn gate_off_records_nothing() {
+        set_metrics_enabled(false);
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+
+        metrics::with_local_recorder(&recorder, || {
+            drop(stage_timer(STAGE_FEED));
+            record_records(5);
+        });
+        let series = snapshotter.snapshot().into_vec();
+        assert!(series.is_empty(), "gate off must register no series");
+    }
+
+    #[test]
+    fn gate_on_stage_timer_records_one_sample_in_seconds() {
+        set_metrics_enabled(true);
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+
+        metrics::with_local_recorder(&recorder, || {
+            let _feed = stage_timer(STAGE_FEED);
+            thread::sleep(Duration::from_millis(2));
+        });
+        let series = snapshotter.snapshot().into_vec();
+        let [(key, _, _, DebugValue::Histogram(samples))] = series.as_slice() else {
+            panic!("expected one histogram series, got {series:?}");
+        };
+        assert_eq!(key.key().name(), STAGE_FEED);
+        let [sample] = samples.as_slice() else {
+            panic!("expected one sample, got {samples:?}");
+        };
+        let seconds = sample.into_inner();
+        assert!(
+            (0.002..1.0).contains(&seconds),
+            "a 2 ms stage records {seconds} s"
+        );
+    }
+}
