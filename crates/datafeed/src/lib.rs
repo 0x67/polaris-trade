@@ -5,12 +5,15 @@
 //! pulls records with [`FeedSession::poll`] from its own loop, or builds a
 //! [`SinkSession`] that publishes into a sink of its own. The binary loads a
 //! config file and drives a [`SinkSession`] over its configured sink through
-//! [`app::run_config`]; the binary tree handles argv, signals and telemetry.
+//! [`app::run_config`]; `cli::run`, behind the default `bin` feature, handles
+//! argv, signals and telemetry for every binary built on this crate.
 
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 pub mod app;
+#[cfg(feature = "bin")]
+pub mod cli;
 pub mod config;
 pub mod error;
 pub mod plugin;
