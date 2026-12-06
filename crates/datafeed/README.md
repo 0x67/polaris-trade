@@ -35,8 +35,9 @@ datafeed --version
 | `observability` | off | the per-stage timers, the throughput counter and the client and transport metrics, through the `metrics` crate only |
 | `exporter` | off | `bin`, `observability` and the Prometheus or OTLP exporter the binary installs from the config's `observability` block |
 
-Build the binary with `--features exporter` to export metrics. A config with an
-`observability` block fails at startup in a build without that feature.
+The release installers build the binary with `exporter`. A source build needs
+`--features exporter` to export metrics; without it, a config with an
+`observability` block fails at startup.
 
 ## Embedding the library
 

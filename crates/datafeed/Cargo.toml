@@ -66,6 +66,11 @@ required-features = ["observability"]
 name = "feed_session"
 harness = false
 
+# Release installers build the binary with its exporter, so a config's
+# `observability` block works without a source build.
+[package.metadata.dist]
+features = ["exporter"]
+
 [features]
 default = ["bin"]
 # Everything that touches process-global state: the SIGINT and SIGTERM
