@@ -226,6 +226,7 @@ The `cfg_attr(not(test), ...)` form leaves unit-test code free to print. Restric
 `println!`/`eprintln!` are allowed only in:
 
 - binary CLI product output (`main.rs` and its bin-target modules), the program's actual stdout product;
+- `datafeed::cli::run`, the entry point every datafeed binary calls: its usage, `--version` and fatal-startup output;
 - a binary's pre-subscriber-init usage or fatal-startup `eprintln!` (before any subscriber exists);
 - `build.rs` `cargo:` directives.
 
