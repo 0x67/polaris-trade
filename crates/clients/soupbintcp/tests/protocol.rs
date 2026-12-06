@@ -270,5 +270,8 @@ fn session_counters_follow_the_protocol_table() {
         counters("end of session", true),
         [session("eos"), session("login")]
     );
-    assert!(counters("idle heartbeat both ways", false).is_empty());
+    assert_eq!(
+        counters("idle heartbeat both ways", false),
+        Vec::<String>::new()
+    );
 }
