@@ -53,7 +53,7 @@ proto-codegen = { package = "polaris-codegen", path = "crates/codegen" }
 proto-nasdaq = { package = "polaris-venue-nasdaq", path = "crates/venues/nasdaq" }
 
 # git dependency: a crate that enables it cannot be published to crates.io
-observability = { git = "https://github.com/0x67/observability", tag = "observability-v0.2.2" }
+observability = { git = "https://github.com/0x67/observability", tag = "observability-v0.6.0" }
 metrics = "0.24"
 thiserror = "2.0.18"
 socket2 = { version = "0.6.5", features = ["all"] }

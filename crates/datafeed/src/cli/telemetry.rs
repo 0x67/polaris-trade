@@ -1,7 +1,7 @@
 //! Logging and metrics installs for the binary: the one `tracing` subscriber
 //! and, when the config asks for it, the metrics recorder and exporter.
 
-#[cfg(feature = "observability")]
+#[cfg(feature = "exporter")]
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 
@@ -9,14 +9,14 @@ use crate::{FeedError, config::ObservabilityConfig};
 
 /// The exporter guard and the runtime its background tasks run on. Dropping
 /// it stops the exporter first, then the runtime.
-#[cfg(feature = "observability")]
+#[cfg(feature = "exporter")]
 pub struct Telemetry {
     _guard: observability::ObsGuard,
     _runtime: Runtime,
 }
 
 /// Without the feature no exporter exists, so no value is ever built.
-#[cfg(not(feature = "observability"))]
+#[cfg(not(feature = "exporter"))]
 pub type Telemetry = std::convert::Infallible;
 
 /// Install the process logging and metrics for one run. With an
@@ -44,7 +44,7 @@ fn install_fallback_logging() {
 
 /// A config asking for observability without the feature is a hard error, so
 /// a deployment never silently runs blind against its own request.
-#[cfg(not(feature = "observability"))]
+#[cfg(not(feature = "exporter"))]
 fn install_exporter(_cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
     Err(crate::ConfigError::ObservabilityUnavailable.into())
 }
@@ -52,11 +52,11 @@ fn install_exporter(_cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> 
 /// Install the metrics recorder/exporter, then turn on the runtime gate in
 /// `transport_core::telemetry` that the stage timers, the SoupBinTCP client and
 /// the transports read.
-#[cfg(feature = "observability")]
+#[cfg(feature = "exporter")]
 fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
     use observability::{
         LogFormat, LogSink, LogSinkKind, LoggingConfig, MetricsConfig, MetricsExporter, ObsConfig,
-        OtlpConfig, OtlpProtocol, PipelineConfig,
+        OtlpConfig, OtlpMetricsConfig, OtlpProtocol, PipelineConfig, PrometheusConfig,
     };
 
     use crate::config::MetricsExporterConfig;
@@ -68,9 +68,13 @@ fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
     let _enter = runtime.enter();
 
     let (otlp, exporter) = match &cfg.exporter {
-        MetricsExporterConfig::Prometheus { bind } => {
-            (None, MetricsExporter::Prometheus { bind: *bind })
-        }
+        MetricsExporterConfig::Prometheus { bind } => (
+            None,
+            MetricsExporter::Prometheus(PrometheusConfig {
+                bind: *bind,
+                ..PrometheusConfig::default()
+            }),
+        ),
         MetricsExporterConfig::Otlp { endpoint, grpc } => (
             Some(OtlpConfig {
                 endpoint: endpoint.clone(),
@@ -79,11 +83,9 @@ fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
                 } else {
                     OtlpProtocol::HttpProtobuf
                 },
-                headers: Vec::new(),
-                resource: Vec::new(),
-                timeout: std::time::Duration::from_secs(10),
+                ..OtlpConfig::default()
             }),
-            MetricsExporter::Otlp,
+            MetricsExporter::Otlp(OtlpMetricsConfig::default()),
         ),
     };
 
@@ -99,11 +101,17 @@ fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
                     kind: LogSinkKind::Stdout,
                     format: LogFormat::Json,
                     level: None,
+                    ..LogSink::default()
                 }],
+                ..LoggingConfig::default()
             }),
             tracing: None,
+            ..PipelineConfig::default()
         },
-        metrics: Some(MetricsConfig { exporter }),
+        metrics: Some(MetricsConfig {
+            exporter,
+            ..MetricsConfig::default()
+        }),
     })?;
 
     transport_core::telemetry::set_metrics_enabled(true);

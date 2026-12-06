@@ -29,9 +29,14 @@ datafeed <config.yaml|config.json> [--ohlcv-resolutions=1s,5m,1h]
 datafeed --version
 ```
 
-Add `--features observability` to compile in the per-stage timers and the
-metrics exporters. A config with an `observability` block fails at startup in a
-build without the feature.
+| Feature | Default | Enables |
+| --- | --- | --- |
+| `bin` | on | the `datafeed` binary, its signal handlers and its `tracing` subscriber |
+| `observability` | off | the per-stage timers, the throughput counter and the client and transport metrics, through the `metrics` crate only |
+| `exporter` | off | `bin`, `observability` and the Prometheus or OTLP exporter the binary installs from the config's `observability` block |
+
+Build the binary with `--features exporter` to export metrics. A config with an
+`observability` block fails at startup in a build without that feature.
 
 ## Embedding the library
 
@@ -152,7 +157,7 @@ root anywhere else in the repository is not ignored.
 
 ```bash
 cargo nextest run -p polaris-datafeed
-cargo nextest run -p polaris-datafeed --features observability
+cargo nextest run -p polaris-datafeed --features exporter
 ```
 
 The plugin tests load the shared libraries that the package's `[[example]]`

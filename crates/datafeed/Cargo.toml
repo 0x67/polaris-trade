@@ -69,21 +69,23 @@ harness = false
 [features]
 default = ["bin"]
 # Everything that touches process-global state: the SIGINT and SIGTERM
-# handlers, the `tracing` subscriber and the metrics recorder install. Only the
-# `cli` module and the binary reference it. A host embedding the library turns it off and
-# keeps its own signals, subscriber and recorder.
+# handlers and the `tracing` subscriber install. Only the `cli` module and the
+# binary reference it. A host embedding the library turns it off and keeps its
+# own signals and subscriber.
 bin = ["dep:signal-hook", "dep:tracing-subscriber"]
-# Compile-time gate for the whole observability seam. Off by default: a normal
-# build links no observability crate and the per-stage timers are compiled out,
-# so the shipped binary is wire-identical to a build without this code. On, the
-# runtime metrics gate still defaults off (one atomic load per timer) until a
-# config turns it on. See src/obs.rs.
+# The per-stage timers and the throughput counter (src/obs.rs) plus the client
+# and transport metrics, emitted through the `metrics` crate only. Off by
+# default: a normal build compiles them out. On, they record nothing until the
+# runtime gate in `transport_core::telemetry` is turned on. A host with its own
+# recorder enables this alone.
 observability = [
-  "dep:observability",
   "dep:metrics",
   "transport-core/observability",
   "client-soupbintcp/observability",
 ]
+# The binary's recorder and exporter: the `observability` crate, installed by
+# `cli` when the config has an `observability` block.
+exporter = ["bin", "observability", "dep:observability"]
 
 [dependencies]
 # workspace members. Keys are the workspace keys, which alias the `polaris-`
@@ -106,9 +108,9 @@ client-soupbintcp = { workspace = true }
 transport-core = { workspace = true }
 transport-socket = { workspace = true, features = ["tokio"] }
 
-# observability (feature-gated). The runtime gate is
-# `transport_core::telemetry`, shared with the transports and clients.
-observability = { workspace = true, optional = true }
+# recorder and exporter behind `exporter`; `metrics-otel` adds the OTLP
+# metrics path next to the default Prometheus one
+observability = { workspace = true, optional = true, features = ["metrics-otel"] }
 metrics = { workspace = true, optional = true }
 
 serde = { workspace = true }
