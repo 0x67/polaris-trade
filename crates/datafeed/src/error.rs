@@ -38,7 +38,7 @@ pub enum FeedError {
     #[error("tokio runtime: {0}")]
     Runtime(#[source] io::Error),
     /// The metrics and logging pipeline did not install.
-    #[cfg(feature = "observability")]
+    #[cfg(feature = "exporter")]
     #[error("observability init: {0}")]
     Observability(#[from] observability::PipelineError),
     /// The source has ended and [`crate::FeedSession::poll`] has handed out
@@ -136,8 +136,6 @@ pub enum ConfigError {
          the trade date from the first frame's session"
     )]
     LiveTapDateSet { date: u32 },
-    #[error(
-        "config requests observability but the crate was built without the `observability` feature"
-    )]
+    #[error("config requests observability but the crate was built without the `exporter` feature")]
     ObservabilityUnavailable,
 }

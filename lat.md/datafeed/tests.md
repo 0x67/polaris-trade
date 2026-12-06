@@ -157,6 +157,12 @@ A plugin of another ABI version makes the binary exit with an error and print on
 
 [[crates/datafeed/tests/binary_deploy.rs#binary_names_a_refused_plugin_and_both_abi_versions]] compares the whole line, since an operator has nothing else to tell which library to rebuild and for which version. It also requires that nothing is captured.
 
+### Binary exits when the metrics recorder cannot install
+
+With the `exporter` feature, a config whose Prometheus `bind` port is already taken makes the binary exit with an error before the session starts.
+
+[[crates/datafeed/tests/binary_deploy.rs#binary_exits_when_the_metrics_endpoint_cannot_bind]] holds a `127.0.0.1` listener through the run, then checks that stderr starts with `datafeed: observability init:` and that nothing is captured. The binary sets `required: true` on the recorder, so a failed install is fatal instead of a logged warning.
+
 ## Plugin loading
 
 `tests/plugin.rs` loads real shared libraries, the test plugins under `tests/plugins/`, through a config and through `plugin::load`, on Linux, macOS and Windows.

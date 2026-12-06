@@ -5,6 +5,12 @@
 //! call is no-op while [`metrics_enabled`] is false. The gate starts off: a
 //! binary or host that installs a `metrics` recorder calls
 //! [`set_metrics_enabled`] with `true` after the install.
+//!
+//! The receive path emits three counters, all labelled `backend`:
+//! [`metric::RECV_PACKETS`], [`metric::RECV_BYTES`], and [`metric::RECV_DROPS`],
+//! which also carries `reason` (see [`DropReason::label`]). The same gate covers
+//! the clients' `client.sessions`, `client.heartbeats` and `client.gaps` and the
+//! datafeed pipeline metrics.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

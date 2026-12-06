@@ -221,6 +221,35 @@ fn binary_names_a_refused_plugin_and_both_abi_versions() {
     assert!(!out.exists(), "nothing is captured");
 }
 
+// A deployment that asks for metrics never runs without them, so a recorder
+// that cannot install fails the run before the session starts.
+// @lat: [[tests#Deployed binary#Binary exits when the metrics recorder cannot install]]
+#[cfg(feature = "exporter")]
+#[test]
+fn binary_exits_when_the_metrics_endpoint_cannot_bind() {
+    let scratch = Scratch::new("metrics_bind");
+    let dump = scratch.reference_dump();
+    let (config, out) = scratch.config("metrics_bind", &dump, json!({}), 1);
+    // held through the run, so the binary finds the port taken
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let bind = taken.local_addr().expect("local addr");
+    edit_config(&config, |config| {
+        config["observability"] = json!({"exporter": {"kind": "prometheus", "bind": bind}});
+    });
+
+    let run = binary(&config).output().expect("run datafeed");
+    assert!(
+        !run.status.success(),
+        "a failed recorder install must fail the run"
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.starts_with("datafeed: observability init:"),
+        "stderr: {stderr}"
+    );
+    assert!(!out.exists(), "nothing is captured");
+}
+
 /// The prefix spans many 64-frame batches, which the reference fixture does
 /// not, so this checks the capture across batch boundaries. Needs
 /// `NASDAQ_ITCH_PREFIX`; see the `seam_parity` module doc.

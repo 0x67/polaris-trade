@@ -201,9 +201,10 @@ impl Default for TapConfig {
 /// Runtime observability wiring. Present turns the metrics gate on and picks a
 /// metrics exporter; absent (default) runs blind, so a normal deployment pays
 /// nothing. Only the `datafeed` binary honors it, through its `telemetry`
-/// module, and only when built `--features observability`; there a config
-/// asking for it without the feature fails at start. [`crate::app::run_config`]
-/// ignores the block, so an embedding host installs its own recorder.
+/// module, and only when built `--features exporter`; there a config asking for
+/// it without the feature fails at start, and so does a recorder that fails to
+/// install. [`crate::app::run_config`] ignores the block, so an embedding host
+/// installs its own recorder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObservabilityConfig {
     /// `service.name` stamped on exported metrics.
@@ -220,7 +221,9 @@ pub enum MetricsExporterConfig {
     /// Prometheus pull endpoint; scrape `http://<bind>/metrics`.
     Prometheus { bind: SocketAddr },
     /// OTLP push to a collector `endpoint`. `grpc` picks gRPC transport over
-    /// the default HTTP/protobuf.
+    /// the default HTTP/protobuf. Over HTTP the endpoint is the collector's
+    /// base URL (`http://127.0.0.1:4318`) and `/v1/metrics` is appended to it;
+    /// over gRPC it is the collector address (`http://127.0.0.1:4317`).
     Otlp {
         endpoint: String,
         #[serde(default)]

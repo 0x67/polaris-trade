@@ -25,7 +25,7 @@ jobs:
     uses: 0x67/ci/.github/workflows/rust-ci.yml@main
     with:
       concurrency-key: features
-      workspace-args: --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/observability
+      workspace-args: --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter
 
   # opt-in gzip backends for the replay path; the default miniz backend is
   # built by the workspace jobs above. zlib-ng needs cmake and a C compiler.
@@ -65,7 +65,11 @@ jobs:
   # polaris-datafeed without `bin`: the embedded build links no signal handler
   # or subscriber install, and the host_process test proves a session leaves
   # both alone. polaris-datafeed-ffi, the C ABI, embeds it the same way. Every
-  # other job builds polaris-datafeed with its default `bin` feature.
+  # other job builds polaris-datafeed with its default `bin` feature. The last
+  # three commands build the metrics-only `observability` feature a host with
+  # its own recorder uses, and fail when it pulls in the exporter stack. The
+  # tree goes to a file first: under `set -e`, bash ignores a failing `!`
+  # pipeline, and an `if` on the pipeline would hide a failed `cargo tree`.
   datafeed-embedded:
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
@@ -73,6 +77,9 @@ jobs:
       extra-commands: |
         cargo clippy -p polaris-datafeed -p polaris-datafeed-ffi --all-targets --locked --no-default-features -- -D warnings
         cargo nextest run -p polaris-datafeed -p polaris-datafeed-ffi --locked --no-default-features
+        cargo check -p polaris-datafeed --locked --no-default-features --features observability
+        cargo tree -p polaris-datafeed --locked --no-default-features --features observability -e normal --prefix none > metrics-only-tree.txt
+        if grep -E '^(observability|opentelemetry|tonic|metrics-exporter-prometheus)( |-)' metrics-only-tree.txt; then echo "observability alone pulls in the exporter stack"; exit 1; fi
 
   # DPDK driver leg: needs libdpdk, Linux only. Checked apart from the
   # workspace jobs above so a missing system lib never blocks the portable path.

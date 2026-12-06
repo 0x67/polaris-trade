@@ -2,6 +2,14 @@
 //! throughput counter. The recorder install and the runtime gate flip live in
 //! the binary, so the library only emits through the metrics facade.
 //!
+//! The names a recorder sees: histograms `pipeline.feed.latency`,
+//! `pipeline.book.apply.latency`, `pipeline.book.derive.latency` and
+//! `pipeline.egress.latency`, each sample in seconds, and the counter
+//! `pipeline.records`, records routed. None carries a label. A host with its own
+//! recorder builds with `observability` alone, installs the recorder, then calls
+//! `transport_core::telemetry::set_metrics_enabled(true)`; the binary's
+//! `exporter` feature is the only path that links the `observability` crate.
+//!
 //! Every public symbol has a no-op twin under `not(feature = "observability")`
 //! so the hot path and wiring compile identically either way. A default build
 //! links no observability crate; the timers vanish. With the feature on the
