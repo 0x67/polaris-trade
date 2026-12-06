@@ -40,11 +40,11 @@ Build the binary with `--features exporter` to export metrics. A config with an
 
 ## Embedding the library
 
-The `bin` feature is on by default. It holds everything that touches process
-state: the SIGINT and SIGTERM handlers, the `tracing` subscriber and the
-metrics recorder and exporter. Only the binary uses it. A host that embeds the
-library builds with `default-features = false`, installs its own signals,
-subscriber and recorder, and passes its own stop flag to
+The `bin` feature is on by default. It holds the SIGINT and SIGTERM handlers
+and the `tracing` subscriber install; the metrics recorder and exporter sit
+behind `exporter`, which turns `bin` on. Only the binary uses either. A host
+that embeds the library builds with `default-features = false`, installs its
+own signals, subscriber and recorder, and passes its own stop flag to
 `FeedSessionBuilder::stop` or `app::run_config`.
 
 ```bash
