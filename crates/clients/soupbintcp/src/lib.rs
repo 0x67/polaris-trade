@@ -14,7 +14,7 @@
 //! | --- | --- |
 //! | `compressed` | zlib-inflated server stream (compressed variant) |
 //! | `tokio` | `SoupBinClient::recv_managed`, heartbeats driven by tokio timer |
-//! | `observability` | message and session counters through `observability-core` |
+//! | `observability` | `client.sessions` and `client.heartbeats` counters through `metrics`, behind `transport_core::telemetry::metrics_enabled` |
 
 pub mod client;
 #[cfg(feature = "compressed")]

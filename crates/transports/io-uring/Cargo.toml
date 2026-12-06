@@ -8,7 +8,6 @@ authors.workspace = true
 repository.workspace = true
 license.workspace = true
 readme = "README.md"
-# optional git dep on observability-core (through transport-core) blocks crates.io until it is published
 publish = false
 
 [lib]

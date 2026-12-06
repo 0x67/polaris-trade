@@ -70,10 +70,10 @@ It parses Ethernet II with at most one 802.1Q tag, then IPv4 and UDP. Fragments,
 
 | Feature | Enables |
 | --- | --- |
-| `observability` | `telemetry`: `transport.recv.packets`, `transport.recv.bytes` and `transport.recv.drops` (reasons `no_buffer`, `nic_missed`, `truncated`, `decap_filtered`) behind the `observability-core` runtime gate |
+| `observability` | `telemetry`: `transport.recv.packets`, `transport.recv.bytes` and `transport.recv.drops` (reasons `no_buffer`, `nic_missed`, `truncated`, `decap_filtered`) behind the runtime gate `telemetry::metrics_enabled`, which a host turns on with `telemetry::set_metrics_enabled(true)` after installing its `metrics` recorder |
 | `testing` | `testing::conformance` (the suite every backend passes) and `bypass::MockDriver`; for dev-dependencies, no stability promise |
 
-Both are off by default. `observability` pulls `observability-core` as a git dependency, which is not yet on crates.io, so crates enabling it cannot be published.
+Both are off by default. `observability` adds only the `metrics` crate.
 
 ## Tests
 

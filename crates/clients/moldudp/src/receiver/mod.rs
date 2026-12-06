@@ -66,26 +66,12 @@ pub const MIN_LEG_POOL_CAPACITY: usize = RING_CAPACITY + MAX_INFLIGHT_BURST.get(
 /// least its 2-byte length prefix. Bigger datagram grows it once.
 const BLOCKS_PER_DATAGRAM: usize = (1500 - HEADER_LEN) / 2;
 
-/// Record one message yielded to caller: gated thread-local count plus
-/// 1-in-8192 sampled merge, so flusher on another thread sees total without
-/// caller wiring merge tick. Single `Cell` read when gate off.
-#[inline]
-fn record_message() {
-    #[cfg(feature = "observability")]
-    if observability_core::metrics_enabled() {
-        observability_core::count_msg();
-        if observability_core::should_sample(observability_core::SAMPLE_1_IN_8192) {
-            observability_core::merge_local();
-        }
-    }
-}
-
 /// Record one client-visible gap, once per [`ReadyItem::Gap`] pushed, so
 /// counter matches `GapDetected` results caller observes.
 #[inline]
 fn record_gap() {
     #[cfg(feature = "observability")]
-    if observability_core::metrics_enabled() {
+    if transport_core::telemetry::metrics_enabled() {
         metrics::counter!("client.gaps", "protocol" => "moldudp").increment(1);
     }
 }

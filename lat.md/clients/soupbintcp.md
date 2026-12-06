@@ -40,6 +40,8 @@ What changed from the previous client, which trusted a safe trait's length insid
 
 One protocol table in `tests/common` runs through `start`/`poll` over `MioTcp` parked on a `ReadySet` (`table_over_mio_sync_poll`) and through the async API over tokio `TcpStream` (`table_over_tokio_async`).
 
+With `observability`, `session_counters_follow_the_protocol_table` runs three table cases through the sync driver under a `metrics-util` debugging recorder. With the gate in `transport_core::telemetry` on, it expects `client.sessions` for `login`, `logout` and `eos` and one `client.heartbeats`, each labelled `protocol="soupbintcp"`; with the gate off, it expects an empty snapshot.
+
 Cases: login accepted (after an early server heartbeat), rejected and timed out, sequenced data with debug dropped, a burst of about 64 KiB in one server write (under `compressed`, one read inflating far past the decode buffer, then logout so a stalled client fails on the server's read timeout), heartbeats both ways, heartbeat timeout, partial writes resumed byte-exact under a small send buffer, logout, end of session, peer close; each step asserts the message yielded. The mock server is a std thread, zlib-framing its writes under `compressed`. `managed.rs` covers `recv_managed`; `compressed.rs` shows an inflate bomb yields at most the cap per feed and repeat feeds allocate nothing. In-crate tests prove steady-state ingest allocates nothing, login fields justify correctly, an oversize payload queues nothing, `next_deadline` drops the send deadline while writes are queued, and a login timeout under send backpressure is followed by `EndOfSession`. Fuzz targets for framing and inflate are under [[clients#Fuzzing]].
 
 ### Compressed build
