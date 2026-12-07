@@ -2,6 +2,13 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.8.1](https://github.com/0x67/polaris-trade/compare/v0.8.0...v0.8.1) (2026-12-07)
+
+
+### Documentation
+
+* **datafeed:** refresh the nasdaq pipeline baseline on v0.8.0 ([#40](https://github.com/0x67/polaris-trade/issues/40)) ([19a1bb3](https://github.com/0x67/polaris-trade/commit/19a1bb3fe19a87845fed4a04861638f54a0c4ce2))
+
 ## [0.8.0](https://github.com/0x67/polaris-trade/compare/v0.7.1...v0.8.0) (2026-12-07)
 
 
