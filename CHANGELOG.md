@@ -2,6 +2,13 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.8.0](https://github.com/0x67/polaris-trade/compare/v0.7.1...v0.8.0) (2026-12-07)
+
+
+### Features
+
+* **orderbook:** clear books in one pass and flag venue clears ([#38](https://github.com/0x67/polaris-trade/issues/38)) ([460db1e](https://github.com/0x67/polaris-trade/commit/460db1ef608eda02d992df4e1e1e21b5988350cb))
+
 ## [0.7.1](https://github.com/0x67/polaris-trade/compare/v0.7.0...v0.7.1) (2026-12-07)
 
 
