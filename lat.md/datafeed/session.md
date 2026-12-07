@@ -68,6 +68,8 @@ The binary installs exactly one `tracing` subscriber at startup; the session cod
 
 [[crates/datafeed/src/cli.rs#run]] is the entry point of the `datafeed` binary and of any binary built on this crate with its own venue registry. It compiles only with the default-on `bin` feature, together with the signal handlers and `src/cli/telemetry.rs`, which picks the sink by whether an observability config is present. A host that builds the library with `default-features = false` links no subscriber crate and installs none.
 
+A fatal startup error is one stderr line, `<name>: ` and then the error. [[crates/datafeed/src/cli.rs#with_causes]] appends each underlying cause after `: `, skipping any cause the line already shows. The operator then sees why an exporter failed, for example `failed to bind metrics exporter socket: Address already in use (os error 48)`.
+
 With an observability config, logs route through the metrics pipeline as machine-scrapeable Json on stdout; otherwise `telemetry::install` installs a stderr `fmt` subscriber honoring `RUST_LOG` (default `warn`). A config that requests observability in a build without the `exporter` feature is a startup error (`observability_config_without_exporter_is_refused`). So is a recorder that fails to install, because the binary sets `required: true` on it.
 
 Session-end stats log at `info`, forced reconnects and rejected resumes at `warn`, a closing socket error at `error`. Structured fields (`venue`, `stream`, `?stats`, `%err`) stay filterable and become OTLP attributes when the pipeline is on.

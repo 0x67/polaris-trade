@@ -7,6 +7,7 @@ mod signals;
 mod telemetry;
 
 use std::{
+    error::Error,
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, atomic::AtomicBool},
@@ -53,17 +54,37 @@ pub fn run(
     // writers, and write manifests on SIGINT/SIGTERM instead of truncating.
     let stop = Arc::new(AtomicBool::new(false));
     if let Err(err) = signals::install(&stop) {
-        eprintln!("{name}: cannot install signal handlers: {err}");
+        eprintln!(
+            "{name}: cannot install signal handlers: {}",
+            with_causes(&err)
+        );
         return ExitCode::FAILURE;
     }
 
     match run_file(PathBuf::from(path), &overrides, registry, stop) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("{name}: {err}");
+            eprintln!("{name}: {}", with_causes(&err));
             ExitCode::FAILURE
         }
     }
+}
+
+/// `err` and every cause under it that the text so far does not already show,
+/// joined with `: `. Some errors print their source in their own message, so a
+/// cause is skipped when the line already contains its text.
+fn with_causes(err: &dyn Error) -> String {
+    let mut line = err.to_string();
+    let mut cause = err.source();
+    while let Some(source) = cause {
+        let text = source.to_string();
+        if !line.contains(&text) {
+            line.push_str(": ");
+            line.push_str(&text);
+        }
+        cause = source.source();
+    }
+    line
 }
 
 fn run_file(

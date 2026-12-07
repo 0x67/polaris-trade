@@ -242,10 +242,14 @@ fn binary_exits_when_the_metrics_endpoint_cannot_bind() {
         !run.status.success(),
         "a failed recorder install must fail the run"
     );
-    let stderr = String::from_utf8_lossy(&run.stderr);
-    assert!(
-        stderr.starts_with("datafeed: observability init:"),
-        "stderr: {stderr}"
+    // the same bind from here fails with the OS error the exporter got
+    let cause = std::net::TcpListener::bind(bind).expect_err("port is taken");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stderr).trim_end(),
+        format!(
+            "datafeed: observability init: the required metrics recorder failed to install: \
+             failed to bind metrics exporter socket: {cause}"
+        )
     );
     assert!(!out.exists(), "nothing is captured");
 }
