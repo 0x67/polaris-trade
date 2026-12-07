@@ -20,9 +20,15 @@ const DEPTH: usize = 10;
 
 /// Build a derived record's header from its triggering source event: copies
 /// `venue`/`instrument_id`/`ts_event`/`ts_recv`/`venue_seq` per the fan-out
-/// invariant; `ts_egress`/`egress_seq` stay 0 until the egress sequencer
+/// invariant, and `VENUE_CLEAR`, so the views built from a venue's book clear
+/// say so too; `ts_egress`/`egress_seq` stay 0 until the egress sequencer
 /// stamps them.
 pub(crate) fn derived_header(src: RecordHeader, rt: u8, size: usize) -> RecordHeader {
+    let flags = if src.flags.contains(RecordFlags::VENUE_CLEAR) {
+        RecordFlags::VENUE_CLEAR
+    } else {
+        RecordFlags::NONE
+    };
     RecordHeader {
         length: (size / 4) as u8,
         rtype: rt,
@@ -33,7 +39,7 @@ pub(crate) fn derived_header(src: RecordHeader, rt: u8, size: usize) -> RecordHe
         ts_egress: 0,
         venue_seq: src.venue_seq,
         egress_seq: 0,
-        flags: RecordFlags::NONE,
+        flags,
         _pad: [0u8; 6],
     }
 }
@@ -433,6 +439,36 @@ mod tests {
             BookDerive::default()
         );
         assert_eq!(b.best(1, Side::Bid), None);
+    }
+
+    // A venue-ordered clear carries VENUE_CLEAR onto the empty depth and bbo it
+    // derives, so a consumer reading only those views can tell it from a
+    // recovery reset. No other source flag rides along.
+    #[test]
+    fn venue_clear_flag_reaches_the_derived_views() {
+        let mut b = book();
+        let e = DeriveEngine::new();
+        for (flags, expected) in [
+            (
+                RecordFlags::VENUE_CLEAR.with(RecordFlags::GAP_SUSPECT),
+                RecordFlags::VENUE_CLEAR,
+            ),
+            (RecordFlags::NONE, RecordFlags::NONE),
+        ] {
+            step(
+                &mut b,
+                &e,
+                &mbo(1, 10, Side::Bid, Action::Add, 100, 5),
+                PurposeSet::BOOK,
+            );
+            let mut reset = mbo(1, 0, Side::None, Action::Reset, 0, 0);
+            reset.hdr.flags = flags;
+            let out = step(&mut b, &e, &reset, PurposeSet::BOOK);
+            let mbp10 = out.mbp10.expect("a reset emits depth");
+            assert_eq!((mbp10.action, mbp10.depth), (Action::Reset, 0));
+            assert_eq!(mbp10.hdr.flags, expected);
+            assert_eq!(out.bbo.expect("a reset emits bbo").hdr.flags, expected);
+        }
     }
 
     // Vwap is the running volume-weighted average across printable trades;

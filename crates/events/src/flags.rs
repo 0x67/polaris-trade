@@ -23,6 +23,11 @@ impl RecordFlags {
     /// Book applied the event but the policy marked it suspect (`Gate::Flag`,
     /// e.g. an order event arriving during a halt). Book state still mutated.
     pub const SUSPECT: RecordFlags = RecordFlags(1 << 6);
+    /// The venue ordered this book reset with its own book-clear message; a
+    /// reset for feed recovery never carries it. Set on the `Reset` record and
+    /// on the book views derived from it, so a consumer can keep showing its
+    /// last view of the book.
+    pub const VENUE_CLEAR: RecordFlags = RecordFlags(1 << 7);
 
     /// Empty flag set.
     pub const NONE: RecordFlags = RecordFlags(0);
@@ -54,6 +59,7 @@ mod tests {
             RecordFlags::VENUE_ESCAPE,
             RecordFlags::NON_PRINTABLE,
             RecordFlags::SUSPECT,
+            RecordFlags::VENUE_CLEAR,
         ];
         let mut union = RecordFlags::NONE;
         for f in all {
