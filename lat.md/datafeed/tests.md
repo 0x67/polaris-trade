@@ -161,7 +161,7 @@ A plugin of another ABI version makes the binary exit with an error and print on
 
 With the `exporter` feature, a config whose Prometheus `bind` port is already taken makes the binary exit with an error before the session starts.
 
-[[crates/datafeed/tests/binary_deploy.rs#binary_exits_when_the_metrics_endpoint_cannot_bind]] holds a `127.0.0.1` listener through the run, then checks that stderr starts with `datafeed: observability init:` and that nothing is captured. The binary sets `required: true` on the recorder, so a failed install is fatal instead of a logged warning.
+[[crates/datafeed/tests/binary_deploy.rs#binary_exits_when_the_metrics_endpoint_cannot_bind]] holds a `127.0.0.1` listener through the run, then checks that stderr is the whole cause chain, ending in `failed to bind metrics exporter socket:` and the OS error the test gets when it binds the same port, and that nothing is captured. The binary sets `required: true` on the recorder, so a failed install is fatal instead of a logged warning.
 
 ## Plugin loading
 
