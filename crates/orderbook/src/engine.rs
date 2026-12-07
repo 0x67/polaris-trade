@@ -15,8 +15,6 @@ use crate::{
     policy::{Gate, VenuePolicy},
 };
 
-type OrderKey = (u32, Side, u64);
-
 /// Intrusive chain link: pooled slot index plus one, `None` at a chain end.
 /// The NonZero +1 encoding keeps a link 4 bytes instead of the 16 an
 /// `Option<usize>` costs, so a whole `Order` is 32 bytes and the unlink
@@ -109,18 +107,180 @@ pub trait BookDepth {
 /// on md-events; the pipeline's minted id wraps the same value.
 pub struct BookEngine<P: VenuePolicy, L: LevelBook = SoaLevelBook, S: BuildHasher = FxBuildHasher> {
     policy: P,
-    key_to_slot: HashMap<OrderKey, usize, S>,
-    // Dense pool: a freed slot keeps stale bytes and is reachable only through
-    // `free_slots`; every read goes through `key_to_slot` or a live chain, so
-    // occupancy needs no Option tag (32-byte entries, two per cache line).
-    slots: Vec<Order>,
-    // order id per slot, read only when a clear follows an instrument's chains
-    slot_ids: Vec<u64>,
-    free_slots: Vec<usize>,
-    levels: HashMap<(u32, Side), L, S>,
+    books: HashMap<(u32, Side), SideBook<L, S>, S>,
+    hasher: S,
+    pool: SlotPool,
     states: HashMap<u32, TradingState, S>,
     snapshots: HashSet<u32, S>,
     seq: u64,
+}
+
+// One side of one instrument: its price levels, each holding the ends of its
+// time-priority chain, and the pool slot of every order resting there. Both
+// sit in one map entry so an order event hashes its instrument side once, and
+// a clear frees that side's orders without touching any other book.
+struct SideBook<L, S> {
+    levels: L,
+    orders: HashMap<u64, usize, S>,
+}
+
+// Dense order pool: a freed slot keeps stale bytes and is reachable only
+// through `free`; every read goes through a side's `orders` or a live chain,
+// so occupancy needs no Option tag (32-byte entries, two per cache line).
+#[derive(Default)]
+struct SlotPool {
+    slots: Vec<Order>,
+    free: Vec<usize>,
+}
+
+impl SlotPool {
+    fn allocate(&mut self, order: Order) -> usize {
+        match self.free.pop() {
+            Some(slot) => {
+                self.slots[slot] = order;
+                slot
+            }
+            None => {
+                self.slots.push(order);
+                self.slots.len() - 1
+            }
+        }
+    }
+
+    fn release(&mut self, slot: usize) {
+        // Freed slots keep stale bytes; poison the arrival seq in debug so the
+        // queue_position monotonic-seq assert trips on any use-after-release.
+        #[cfg(debug_assertions)]
+        {
+            self.slots[slot].seq = 0;
+        }
+        self.free.push(slot);
+    }
+}
+
+impl<L: LevelBook, S: BuildHasher> SideBook<L, S> {
+    fn new(side: Side, hasher: S) -> Self {
+        SideBook {
+            levels: L::for_side(side),
+            orders: HashMap::with_hasher(hasher),
+        }
+    }
+
+    // Rests `order` at the tail of its level. An id already resting on this
+    // side leaves the book first.
+    fn add(&mut self, pool: &mut SlotPool, id: u64, order: Order) {
+        self.remove(pool, id);
+        let slot = pool.allocate(order);
+        self.orders.insert(id, slot);
+        // Aggregate first so the level (and its endpoint slots) exists
+        // before the chain append reads/writes head/tail on it.
+        self.levels.add(order.price, order.qty);
+        self.append(pool, slot);
+    }
+
+    // Moves a resting order to `order`'s price and quantity, at the tail of
+    // its new level.
+    fn modify(&mut self, pool: &mut SlotPool, id: u64, order: Order) -> ApplyResult {
+        let Some(&slot) = self.orders.get(&id) else {
+            return ApplyResult::UnknownOrder;
+        };
+        let old = pool.slots[slot];
+        // Unlink off the old level while it still exists, then reduce
+        // may drop it. Re-add the new level before appending there.
+        self.unlink(pool, slot, old);
+        self.levels.reduce(old.price, old.qty, true);
+        pool.slots[slot] = order;
+        self.levels.add(order.price, order.qty);
+        self.append(pool, slot);
+        ApplyResult::Applied
+    }
+
+    // Takes `qty` off a resting order (cancel or fill); an order left with
+    // nothing leaves the book.
+    fn reduce(&mut self, pool: &mut SlotPool, id: u64, qty: u64) -> ApplyResult {
+        let Some(&slot) = self.orders.get(&id) else {
+            return ApplyResult::UnknownOrder;
+        };
+        let resting = &mut pool.slots[slot];
+        if qty < resting.qty {
+            resting.qty -= qty;
+            let price = resting.price;
+            self.levels.reduce(price, qty, false);
+        } else {
+            self.remove(pool, id);
+        }
+        ApplyResult::Applied
+    }
+
+    fn remove(&mut self, pool: &mut SlotPool, id: u64) {
+        let Some(slot) = self.orders.remove(&id) else {
+            return;
+        };
+        let old = pool.slots[slot];
+        // Unlink the chain before reduce drops the level, so head/tail are
+        // read and patched while present.
+        self.unlink(pool, slot, old);
+        self.levels.reduce(old.price, old.qty, true);
+        pool.release(slot);
+    }
+
+    // Chain endpoints live in the level container (see level::LevelBook), keyed
+    // by price alongside the aggregate, so no separate per-level queue map. The
+    // level must already exist (add/reduce runs before these).
+    fn append(&mut self, pool: &mut SlotPool, slot: usize) {
+        let order = pool.slots[slot];
+        let (head, tail) = self
+            .levels
+            .queue_ends(order.price)
+            .expect("level present when appending to its chain");
+        if let Some(tail_slot) = tail {
+            let tail_order = &mut pool.slots[tail_slot];
+            debug_assert!(tail_order.seq < order.seq);
+            tail_order.next = link(slot);
+        }
+        let new_order = &mut pool.slots[slot];
+        new_order.prev = link_opt(tail);
+        new_order.next = None;
+        self.levels
+            .set_queue_ends(order.price, head.or(Some(slot)), Some(slot));
+    }
+
+    fn unlink(&mut self, pool: &mut SlotPool, slot: usize, order: Order) {
+        if let Some(prev_slot) = slot_of(order.prev) {
+            pool.slots[prev_slot].next = order.next;
+        }
+        if let Some(next_slot) = slot_of(order.next) {
+            pool.slots[next_slot].prev = order.prev;
+        }
+
+        // Patch endpoints in place. A level emptied here is dropped by the
+        // reduce that follows (qty hits 0), taking its endpoints with it.
+        if let Some((head, tail)) = self.levels.queue_ends(order.price) {
+            let new_head = if head == Some(slot) {
+                slot_of(order.next)
+            } else {
+                head
+            };
+            let new_tail = if tail == Some(slot) {
+                slot_of(order.prev)
+            } else {
+                tail
+            };
+            self.levels.set_queue_ends(order.price, new_head, new_tail);
+        }
+    }
+}
+
+// The instrument side's book, created empty on first use.
+fn side_book<'a, L: LevelBook, S: BuildHasher + Clone>(
+    books: &'a mut HashMap<(u32, Side), SideBook<L, S>, S>,
+    hasher: &S,
+    instrument: u32,
+    side: Side,
+) -> &'a mut SideBook<L, S> {
+    books
+        .entry((instrument, side))
+        .or_insert_with(|| SideBook::new(side, hasher.clone()))
 }
 
 impl<P: VenuePolicy> BookEngine<P, SoaLevelBook, FxBuildHasher> {
@@ -142,23 +302,21 @@ where
     pub fn with_hasher(policy: P, hasher: S) -> Self {
         BookEngine {
             policy,
-            key_to_slot: HashMap::with_hasher(hasher.clone()),
-            slots: Vec::new(),
-            slot_ids: Vec::new(),
-            free_slots: Vec::new(),
-            levels: HashMap::with_hasher(hasher.clone()),
+            books: HashMap::with_hasher(hasher.clone()),
+            hasher: hasher.clone(),
+            pool: SlotPool::default(),
             states: HashMap::with_hasher(hasher.clone()),
             snapshots: HashSet::with_hasher(hasher),
             seq: 0,
         }
     }
 
-    /// Reserve room for `orders` more resting orders, so the order tables do
-    /// not grow and rehash while the book stays under that size.
+    /// Reserve room for `orders` more resting orders in the slot pool, so it
+    /// does not grow while the book stays under that size. Each instrument
+    /// side's order map grows on its own, and a rehash moves only that side's
+    /// orders.
     pub fn reserve_orders(&mut self, orders: usize) {
-        self.key_to_slot.reserve(orders);
-        self.slots.reserve(orders);
-        self.slot_ids.reserve(orders);
+        self.pool.slots.reserve(orders);
     }
 
     /// Borrow the policy.
@@ -183,18 +341,18 @@ where
     }
 
     /// Warm the lines an imminent [`apply_mbo`](Self::apply_mbo) for `ev`
-    /// will touch: the key's slot-map bucket, the pooled order, and the
-    /// level-map entry with one end of its ladder. Read-only and safe at any
+    /// will touch: the side's book entry and its order-map bucket, the pooled
+    /// order, and one end of the side's ladder. Read-only and safe at any
     /// distance; sessions issue it a few records ahead so these misses
     /// resolve behind other routing work instead of stalling the apply.
     pub fn prefetch_mbo(&self, ev: &Mbo) {
-        let inst = ev.hdr.instrument_id;
-        if let Some(&slot) = self.key_to_slot.get(&(inst, ev.side, ev.order_id)) {
-            core::hint::black_box(self.slots[slot].seq);
+        let Some(book) = self.books.get(&(ev.hdr.instrument_id, ev.side)) else {
+            return;
+        };
+        if let Some(&slot) = book.orders.get(&ev.order_id) {
+            core::hint::black_box(self.pool.slots[slot].seq);
         }
-        if let Some(level) = self.levels.get(&(inst, ev.side)) {
-            core::hint::black_box(level.best(ev.side));
-        }
+        core::hint::black_box(book.levels.best(ev.side));
     }
 
     /// Apply one order-level event.
@@ -226,71 +384,26 @@ where
             Gate::Accept => false,
         };
 
-        let key = (inst, ev.side, ev.order_id);
         let result = match ev.action {
             Action::Add => {
-                self.remove_existing(key);
-                let seq = self.next_seq();
-                let slot = self.allocate(
-                    Order {
-                        price: ev.price,
-                        qty: ev.qty,
-                        seq,
-                        prev: None,
-                        next: None,
-                    },
+                let order = self.resting_order(ev);
+                side_book(&mut self.books, &self.hasher, inst, ev.side).add(
+                    &mut self.pool,
                     ev.order_id,
+                    order,
                 );
-                self.key_to_slot.insert(key, slot);
-                // Aggregate first so the level (and its endpoint slots) exists
-                // before the chain append reads/writes head/tail on it.
-                self.level_mut(inst, ev.side).add(ev.price, ev.qty);
-                self.append_to_queue(key, slot);
                 ApplyResult::Applied
             }
-            Action::Modify => match self.key_to_slot.get(&key).copied() {
-                Some(slot) => {
-                    let old = self.slots[slot];
-                    // Unlink off the old level while it still exists, then reduce
-                    // may drop it. Re-add the new level before appending there.
-                    self.unlink_from_queue(key, slot, old);
-                    self.level_mut(inst, ev.side)
-                        .reduce(old.price, old.qty, true);
-                    let seq = self.next_seq();
-                    self.slots[slot] = Order {
-                        price: ev.price,
-                        qty: ev.qty,
-                        seq,
-                        prev: None,
-                        next: None,
-                    };
-                    self.level_mut(inst, ev.side).add(ev.price, ev.qty);
-                    self.append_to_queue(key, slot);
-                    ApplyResult::Applied
+            Action::Modify => {
+                let order = self.resting_order(ev);
+                match self.books.get_mut(&(inst, ev.side)) {
+                    Some(book) => book.modify(&mut self.pool, ev.order_id, order),
+                    None => ApplyResult::UnknownOrder,
                 }
-                None => ApplyResult::UnknownOrder,
-            },
+            }
             Action::Cancel | Action::Fill | Action::FillWithPrice => {
-                match self.key_to_slot.get(&key).copied() {
-                    Some(slot) => {
-                        let old = self.slots[slot];
-                        let dq = ev.qty.min(old.qty);
-                        let remaining = old.qty - dq;
-                        // Full removal: unlink the chain before reduce drops the
-                        // level, so head/tail are read/patched while present.
-                        if remaining == 0 {
-                            self.unlink_from_queue(key, slot, old);
-                        }
-                        self.level_mut(inst, ev.side)
-                            .reduce(old.price, dq, remaining == 0);
-                        if remaining == 0 {
-                            self.key_to_slot.remove(&key);
-                            self.release(slot);
-                        } else {
-                            self.slots[slot].qty = remaining;
-                        }
-                        ApplyResult::Applied
-                    }
+                match self.books.get_mut(&(inst, ev.side)) {
+                    Some(book) => book.reduce(&mut self.pool, ev.order_id, ev.qty),
                     None => ApplyResult::UnknownOrder,
                 }
             }
@@ -339,10 +452,8 @@ where
         self.retire(instrument, Side::None)
     }
 
-    // Drops the resting orders and levels of one side, or of both when `side`
-    // is `Side::None`. Every resting order is linked into its level's chain, so
-    // following the instrument's own chains finds them all; the cost tracks
-    // that book's size, not the whole market's.
+    // Drops one side's book, or both when `side` is `Side::None`, returning
+    // its orders' slots to the pool in one pass over that side's order map.
     fn retire(&mut self, instrument: u32, side: Side) -> BookOutcome {
         let sides = match side {
             Side::None => [Side::Bid, Side::Ask].as_slice(),
@@ -350,28 +461,12 @@ where
             Side::Ask => [Side::Ask].as_slice(),
         };
         for &s in sides {
-            let Some(book) = self.levels.remove(&(instrument, s)) else {
-                continue;
-            };
-            let mut rows = vec![(0, 0, 0); book.len()];
-            let filled = book.top_n(s, &mut rows);
-            for &(price, _, _) in &rows[..filled] {
-                let mut next = book.queue_ends(price).and_then(|(head, _)| head);
-                while let Some(slot) = next {
-                    next = slot_of(self.slots[slot].next);
-                    self.key_to_slot
-                        .remove(&(instrument, s, self.slot_ids[slot]));
-                    self.release(slot);
+            if let Some(book) = self.books.remove(&(instrument, s)) {
+                for &slot in book.orders.values() {
+                    self.pool.release(slot);
                 }
             }
         }
-        debug_assert!(
-            !self
-                .key_to_slot
-                .keys()
-                .any(|&(i, s, _)| i == instrument && sides.contains(&s)),
-            "a retired order was missing from its level chain"
-        );
         BookOutcome {
             result: ApplyResult::Applied,
             tape: false,
@@ -382,14 +477,14 @@ where
 
     /// Best (price, aggregate qty) for a side.
     pub fn best(&self, instrument: u32, side: Side) -> Option<(i64, u64)> {
-        self.levels
+        self.books
             .get(&(instrument, side))
-            .and_then(|l| l.best(side))
+            .and_then(|book| book.levels.best(side))
     }
 
     /// Number of resting orders across all books.
     pub fn order_count(&self) -> usize {
-        self.key_to_slot.len()
+        self.books.values().map(|book| book.orders.len()).sum()
     }
 
     /// Read one resting order without exposing mutable book internals.
@@ -400,8 +495,8 @@ where
         side: Side,
         order_id: u64,
     ) -> Option<AuditOrderState> {
-        let slot = *self.key_to_slot.get(&(instrument, side, order_id))?;
-        let order = self.slots[slot];
+        let slot = *self.books.get(&(instrument, side))?.orders.get(&order_id)?;
+        let order = self.pool.slots[slot];
         Some(AuditOrderState {
             price: order.price,
             qty: order.qty,
@@ -411,7 +506,7 @@ where
     /// Read one aggregate price level and its resting-order count.
     #[cfg(any(test, feature = "testing"))]
     pub fn level_state(&self, instrument: u32, side: Side, price: i64) -> Option<AuditLevelState> {
-        let level = self.levels.get(&(instrument, side))?;
+        let level = &self.books.get(&(instrument, side))?.levels;
         let qty = level.quantity_at(price)?;
         // No chain head => MBP-native level with no per-order queue; report
         // absent, matching the pre-fold behavior of a missing queue entry.
@@ -419,7 +514,7 @@ where
         let mut count = 0u32;
         while let Some(slot) = current {
             count += 1;
-            current = slot_of(self.slots[slot].next);
+            current = slot_of(self.pool.slots[slot].next);
         }
         Some(AuditLevelState { qty, count })
     }
@@ -427,28 +522,26 @@ where
     /// Number of resting orders for one instrument.
     #[cfg(any(test, feature = "testing"))]
     pub fn instrument_order_count(&self, instrument: u32) -> usize {
-        self.key_to_slot
-            .keys()
-            .filter(|(candidate, _, _)| *candidate == instrument)
-            .count()
+        self.books
+            .iter()
+            .filter(|((candidate, _), _)| *candidate == instrument)
+            .map(|(_, book)| book.orders.len())
+            .sum()
     }
 
     /// Zero-based time-priority position of an order at its price level.
     /// Traversal follows the intrusive chain and validates increasing arrival
     /// sequence, making requeue-on-modify observable to matching-parity users.
     pub fn queue_position(&self, instrument: u32, side: Side, order_id: u64) -> Option<usize> {
-        let key = (instrument, side, order_id);
-        let target_slot = *self.key_to_slot.get(&key)?;
-        let target = self.slots[target_slot];
-        let (head, _) = self
-            .levels
-            .get(&(instrument, side))?
-            .queue_ends(target.price)?;
+        let book = self.books.get(&(instrument, side))?;
+        let target_slot = *book.orders.get(&order_id)?;
+        let target = self.pool.slots[target_slot];
+        let (head, _) = book.levels.queue_ends(target.price)?;
         let mut current = head;
         let mut position = 0;
         let mut prior_seq = 0;
         while let Some(slot) = current {
-            let order = self.slots[slot];
+            let order = self.pool.slots[slot];
             debug_assert!(order.seq > prior_seq);
             if slot == target_slot {
                 return Some(position);
@@ -461,103 +554,18 @@ where
     }
 
     fn level_mut(&mut self, instrument: u32, side: Side) -> &mut L {
-        self.levels
-            .entry((instrument, side))
-            .or_insert_with(|| L::for_side(side))
+        &mut side_book(&mut self.books, &self.hasher, instrument, side).levels
     }
 
-    fn next_seq(&mut self) -> u64 {
+    // The pooled order `ev` rests as, with the next arrival sequence.
+    fn resting_order(&mut self, ev: &Mbo) -> Order {
         self.seq += 1;
-        self.seq
-    }
-
-    fn allocate(&mut self, order: Order, order_id: u64) -> usize {
-        match self.free_slots.pop() {
-            Some(slot) => {
-                self.slots[slot] = order;
-                self.slot_ids[slot] = order_id;
-                slot
-            }
-            None => {
-                let slot = self.slots.len();
-                self.slots.push(order);
-                self.slot_ids.push(order_id);
-                slot
-            }
-        }
-    }
-
-    fn release(&mut self, slot: usize) {
-        // Freed slots keep stale bytes; poison the arrival seq in debug so the
-        // queue_position monotonic-seq assert trips on any use-after-release.
-        #[cfg(debug_assertions)]
-        {
-            self.slots[slot].seq = 0;
-        }
-        self.free_slots.push(slot);
-    }
-
-    fn remove_existing(&mut self, key: OrderKey) {
-        let Some(slot) = self.key_to_slot.remove(&key) else {
-            return;
-        };
-        let old = self.slots[slot];
-        self.unlink_from_queue(key, slot, old);
-        self.level_mut(key.0, key.1)
-            .reduce(old.price, old.qty, true);
-        self.release(slot);
-    }
-
-    // Chain endpoints live in the level container (see level::LevelBook), keyed
-    // by price alongside the aggregate, so no separate per-level queue map. The
-    // level must already exist (add/reduce runs before these).
-    fn append_to_queue(&mut self, key: OrderKey, slot: usize) {
-        let order = self.slots[slot];
-        let (head, tail) = self
-            .levels
-            .get(&(key.0, key.1))
-            .and_then(|level| level.queue_ends(order.price))
-            .expect("level present when appending to its chain");
-        if let Some(tail_slot) = tail {
-            let tail_order = &mut self.slots[tail_slot];
-            debug_assert!(tail_order.seq < order.seq);
-            tail_order.next = link(slot);
-        }
-        {
-            let new_order = &mut self.slots[slot];
-            new_order.prev = link_opt(tail);
-            new_order.next = None;
-        }
-        self.levels
-            .get_mut(&(key.0, key.1))
-            .expect("level present when appending to its chain")
-            .set_queue_ends(order.price, head.or(Some(slot)), Some(slot));
-    }
-
-    fn unlink_from_queue(&mut self, key: OrderKey, slot: usize, order: Order) {
-        if let Some(prev_slot) = slot_of(order.prev) {
-            self.slots[prev_slot].next = order.next;
-        }
-        if let Some(next_slot) = slot_of(order.next) {
-            self.slots[next_slot].prev = order.prev;
-        }
-
-        // Patch endpoints in place. A level emptied here is dropped by the
-        // reduce that follows (qty hits 0), taking its endpoints with it.
-        if let Some(level) = self.levels.get_mut(&(key.0, key.1))
-            && let Some((head, tail)) = level.queue_ends(order.price)
-        {
-            let new_head = if head == Some(slot) {
-                slot_of(order.next)
-            } else {
-                head
-            };
-            let new_tail = if tail == Some(slot) {
-                slot_of(order.prev)
-            } else {
-                tail
-            };
-            level.set_queue_ends(order.price, new_head, new_tail);
+        Order {
+            price: ev.price,
+            qty: ev.qty,
+            seq: self.seq,
+            prev: None,
+            next: None,
         }
     }
 }
@@ -569,10 +577,9 @@ where
     S: BuildHasher + Clone,
 {
     fn top_levels(&self, instrument: u32, side: Side, out: &mut [(i64, u64, u32)]) -> usize {
-        match self.levels.get(&(instrument, side)) {
-            Some(l) => l.top_n(side, out),
-            None => 0,
-        }
+        self.books
+            .get(&(instrument, side))
+            .map_or(0, |book| book.levels.top_n(side, out))
     }
 }
 

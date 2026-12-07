@@ -6,6 +6,8 @@ The `polaris-events` crate is the product surface: fixed-layout records every co
 
 Every record opens with [[crates/events/src/generated/header.rs#RecordHeader]]: minted `instrument_id`, venue sequence, per-stream egress sequence, three timestamps (`ts_event`/`ts_recv`/`ts_egress`), and a provenance flags bitfield.
 
+`RecordFlags::VENUE_CLEAR` marks a `Reset` the venue ordered with its own book-clear message, as opposed to a reset for feed recovery. [[crates/orderbook/src/derive/mod.rs#derived_header]] copies it onto the depth and best bid and offer built from that reset, so a consumer that reads only those views can keep showing its last book instead of an empty one. The venue adapter sets it; the book clears the same way either way.
+
 Records are `#[repr(C)]` with a DBN-style length/rtype prefix, so capture files stay skimmable by offset and layout is locked by a unit test. `length` is the full record size in 32-bit words.
 
 ## No implicit padding

@@ -143,6 +143,7 @@ flags:
   - { name: VENUE_ESCAPE, bit: 4, doc: "Venue-specific escape bit; meaning set by the adapter." }
   - { name: NON_PRINTABLE, bit: 5, doc: "Book-mutating execution suppressed from tape/volume/OHLCV." }
   - { name: SUSPECT, bit: 6, doc: "Applied but policy-flagged suspect; book state still mutated." }
+  - { name: VENUE_CLEAR, bit: 7, doc: "Book reset ordered by the venue's own clear message, not a recovery reset." }
 
 structs:
   - name: BidAskPair
