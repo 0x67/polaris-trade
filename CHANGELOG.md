@@ -2,6 +2,13 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.7.1](https://github.com/0x67/polaris-trade/compare/v0.7.0...v0.7.1) (2026-12-07)
+
+
+### Bug fixes
+
+* **datafeed:** print the causes of a fatal startup error ([#36](https://github.com/0x67/polaris-trade/issues/36)) ([0435d2f](https://github.com/0x67/polaris-trade/commit/0435d2f5e5e231b8d152726331ff3c08632b71d2))
+
 ## [0.7.0](https://github.com/0x67/polaris-trade/compare/v0.6.0...v0.7.0) (2026-12-06)
 
 
