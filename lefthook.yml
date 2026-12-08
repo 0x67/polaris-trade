@@ -31,7 +31,7 @@ pre-commit:
       # feature list grows with workspace members, must match CI features job.
       # Never every feature: DPDK driver feature cannot build on macOS, and
       # polaris-client-soupbintcp/compressed has its own pre-push command.
-      run: cargo clippy --workspace --all-targets --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter -- -D warnings
+      run: cargo clippy --workspace --all-targets --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/observability -- -D warnings
 
     lat-check:
       run: lat check
@@ -74,7 +74,7 @@ pre-push:
       # feature list grows with workspace members, must match CI features job.
       # Never every feature: DPDK driver feature cannot build on macOS, and
       # polaris-client-soupbintcp/compressed runs in the command below.
-      run: cargo nextest run --workspace --no-fail-fast --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter
+      run: cargo nextest run --workspace --no-fail-fast --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/observability
 
     nextest-soupbintcp-compressed:
       # compressed is a compile-time switch: with it on, every dependent client

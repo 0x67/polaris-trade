@@ -8,7 +8,9 @@ use std::{collections::HashMap, time::Instant};
 
 use transport_core::{StreamRecv, StreamTrySend};
 
-use crate::{AccountId, Accounts, ClientSession, SequenceStore, SessionEvent, SessionLimits};
+use crate::{
+    AccountId, Accounts, ClientSession, CloseCause, SequenceStore, SessionEvent, SessionLimits, obs,
+};
 
 /// Limits of a [`Server`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +64,8 @@ pub struct Server<T> {
     free: Vec<usize>,
     // the one connection of each logged-in account
     by_account: HashMap<AccountId, usize>,
+    // when the store and lag gauges were last set
+    sampled_at: Option<Instant>,
 }
 
 impl<T: StreamRecv + StreamTrySend> Server<T> {
@@ -74,13 +78,14 @@ impl<T: StreamRecv + StreamTrySend> Server<T> {
             slots: Vec::new(),
             free: Vec::new(),
             by_account: HashMap::new(),
+            sampled_at: None,
         }
     }
 
     /// Take a connection accepted at `now`. `None` at the connection limit:
     /// the transport is dropped unread, which closes it.
     pub fn accept(&mut self, transport: T, now: Instant) -> Option<SlotId> {
-        if self.slots.len() - self.free.len() >= self.limits.max_connections {
+        if self.open() >= self.limits.max_connections {
             return None;
         }
         let slot = Some(Slot {
@@ -95,6 +100,7 @@ impl<T: StreamRecv + StreamTrySend> Server<T> {
             self.slots.push(slot);
             self.slots.len() - 1
         };
+        obs::clients(self.open());
         Some(SlotId(index))
     }
 
@@ -127,13 +133,18 @@ impl<T: StreamRecv + StreamTrySend> Server<T> {
             pending |= slot.session.has_work(store);
 
             match event {
-                Some(SessionEvent::LoggedIn { account, .. }) => {
+                Some(SessionEvent::LoggedIn { account, sequence }) => {
                     slot.account = Some(account);
                     self.keep_newest(account, index);
+                    self.logged_in(index, account, sequence);
                 }
-                Some(SessionEvent::Closed(_)) => self.release(index),
+                Some(SessionEvent::Closed(cause)) => self.release(index, cause),
                 None => {}
             }
+        }
+
+        if obs::enabled() {
+            self.sample(now, store);
         }
         pending
     }
@@ -157,10 +168,11 @@ impl<T: StreamRecv + StreamTrySend> Server<T> {
             // dropping the session drops its transport, which closes it
             self.slots[older] = None;
             self.free.push(older);
+            self.disconnected(older, Some(account), CloseCause::Replaced);
         }
     }
 
-    fn release(&mut self, index: usize) {
+    fn release(&mut self, index: usize, cause: CloseCause) {
         let Some(slot) = self.slots[index].take() else {
             return;
         };
@@ -168,6 +180,77 @@ impl<T: StreamRecv + StreamTrySend> Server<T> {
         // still this slot's entry: a newer login would have dropped the slot
         if let Some(account) = slot.account {
             self.by_account.remove(&account);
+        }
+        self.disconnected(index, slot.account, cause);
+    }
+
+    fn open(&self) -> usize {
+        self.slots.len() - self.free.len()
+    }
+
+    fn logged_in(&self, index: usize, account: AccountId, sequence: u64) {
+        let account = self.accounts.username(account);
+        tracing::info!(slot = index, account, sequence, "client logged in");
+        obs::login("accepted");
+    }
+
+    // `account` is `None` for a connection that never logged in
+    fn disconnected(&self, index: usize, account: Option<AccountId>, cause: CloseCause) {
+        let account = account.map(|account| self.accounts.username(account));
+        // a consumer that was lost shows at the default `warn` filter; a
+        // close the client chose, or one it never logged in for, does not
+        if matches!(
+            cause,
+            CloseCause::Io
+                | CloseCause::Protocol
+                | CloseCause::ClientTimeout
+                | CloseCause::SessionReset
+        ) {
+            tracing::warn!(
+                slot = index,
+                account,
+                cause = cause.label(),
+                "client disconnected"
+            );
+        } else {
+            tracing::info!(
+                slot = index,
+                account,
+                cause = cause.label(),
+                "client disconnected"
+            );
+        }
+
+        obs::disconnect(cause.label());
+        obs::clients(self.open());
+        // a gauge keeps its last value, which would show a client that left
+        // as still behind
+        if let Some(account) = account {
+            obs::lag(account, 0);
+        }
+    }
+
+    // set every gauge, once per heartbeat interval: a gauge per message would
+    // cost more than sending the message
+    fn sample(&mut self, now: Instant, store: &SequenceStore) {
+        let interval = self.limits.session.heartbeat_interval;
+        if self
+            .sampled_at
+            .is_some_and(|at| now.saturating_duration_since(at) < interval)
+        {
+            return;
+        }
+        self.sampled_at = Some(now);
+
+        // also set on accept and close; here for a gate that was turned on
+        // with connections open
+        obs::clients(self.open());
+        obs::store(store.next_sequence() - 1, store.end_offset());
+        for slot in self.slots.iter().flatten() {
+            if let (Some(account), Some(offset)) = (slot.account, slot.session.offset()) {
+                let lag = store.next_sequence() - store.sequence_at(offset);
+                obs::lag(self.accounts.username(account), lag);
+            }
         }
     }
 }

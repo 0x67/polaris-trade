@@ -5,4 +5,6 @@
 #[allow(dead_code)]
 pub mod pipe;
 #[allow(dead_code)]
+pub mod rig;
+#[allow(dead_code)]
 pub mod soup;

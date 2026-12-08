@@ -6,9 +6,28 @@
 //! downstream clients, each from the sequence its login asks for. Message
 //! payloads pass through unread, so the server works for any venue that
 //! speaks `SoupBinTCP`.
+//!
+//! | Feature | Enables |
+//! | --- | --- |
+//! | `observability` | the metrics below through `metrics`, behind `transport_core::telemetry::metrics_enabled`, and the upstream client's own |
+//!
+//! | Metric | Kind | Labels |
+//! | --- | --- | --- |
+//! | `broadcast.clients` | gauge, open client connections, logged in or not | none |
+//! | `broadcast.logins` | counter | `outcome`: `accepted`, `not_authorized`, `session_not_available` |
+//! | `broadcast.disconnects` | counter | `cause`: a [`CloseCause::label`] |
+//! | `broadcast.store.sequence` | gauge, newest stored sequence | none |
+//! | `broadcast.store.bytes` | gauge, bytes stored | none |
+//! | `broadcast.upstream.reconnects` | counter, upstream dials after the first | none |
+//! | `broadcast.client.lag` | gauge, stored messages not yet sent to the account | `account` |
+//!
+//! [`Server::poll`] sets the gauges once per heartbeat interval. The client
+//! gauge also changes with every accept and close, and a connection that
+//! closes sets its account's lag to 0. The counters change with their event.
 
 mod accounts;
 mod error;
+mod obs;
 mod server;
 mod session;
 mod store;
