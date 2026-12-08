@@ -18,6 +18,15 @@ pub enum BroadcastError {
     /// No session is live: none was started, or the last one has ended.
     #[error("no live session")]
     NoSession,
+    /// An entry of the local account list was refused. The password is never
+    /// part of the error.
+    #[error("invalid account {username:?}: {reason}")]
+    InvalidAccount {
+        /// User name of the refused entry, as configured.
+        username: String,
+        /// What is wrong with the entry.
+        reason: &'static str,
+    },
     /// A message that does not fit a `SoupBinTCP` packet.
     #[error(transparent)]
     Wire(#[from] SoupBinError),

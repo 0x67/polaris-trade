@@ -24,15 +24,21 @@ A sparse index records the arena offset of every 64th message (sequences 1, 65, 
 
 [[crates/broadcast/src/store.rs#SequenceStore#start_session]] clears the store without releasing memory, puts the next sequence at 1 and increments the epoch. A reader compares the epoch it saw at login, so an offset from an earlier session is never used on a new one. [[crates/broadcast/src/store.rs#SequenceStore#end_session]] refuses appends until the next session starts; the stored messages can still be read.
 
+## Local accounts
+
+[[crates/broadcast/src/accounts.rs#Accounts]] is the list of logins the server accepts from downstream clients. It is separate from the login the server sends upstream, which no client ever sees.
+
+[[crates/broadcast/src/accounts.rs#Accounts#new]] takes [[crates/broadcast/src/accounts.rs#Account]] entries and stores each user name and password trimmed, upper-cased and space padded to the Login Request widths of 6 and 10 bytes. It refuses an empty field, a field over its width, a non-ASCII field and a user name that repeats an earlier one with case ignored, each as `InvalidAccount` naming the user and the reason and never the password. [[crates/broadcast/src/accounts.rs#Accounts#check]] pads the login's fields the same way, so case and padding do not matter, and compares all 10 password bytes whatever the first difference is. It returns an [[crates/broadcast/src/accounts.rs#AccountId]], which the metrics use as the account label through `username`. `Debug` of `Account` prints `[REDACTED]` for the password and `Debug` of `Accounts` prints user names only.
+
 ## Errors
 
 [[crates/broadcast/src/error.rs#BroadcastError]] is the typed failure of the library entry points and is `#[non_exhaustive]`.
 
-`SequenceGap` holds the expected and the received sequence of a message that arrived ahead of the next one. `NoSession` means no session is live. `Wire` wraps the client crate's `SoupBinError` for a message that does not fit a packet.
+`SequenceGap` holds the expected and the received sequence of a message that arrived ahead of the next one. `NoSession` means no session is live. `InvalidAccount` is a refused entry of the local account list. `Wire` wraps the client crate's `SoupBinError` for a message that does not fit a packet.
 
 ## Tests
 
-Unit tests in `src/store/tests.rs` and one allocation test cover the store. All run with default features and no I/O.
+Unit tests cover the store and the account list, plus one allocation test. All run with default features and no I/O.
 
 - `reads_back_from_any_sequence`: 200 messages of varying length; a read from sequences 1, 64, 65, 128, 129 and 200 returns that message to the newest; the next sequence reads empty and the one after has no offset.
 - `arena_is_sequenced_data_packets`: the arena bytes are `Length, 'S', payload` per message.
@@ -43,3 +49,4 @@ Unit tests in `src/store/tests.rs` and one allocation test cover the store. All 
 - `growth_keeps_every_message`: a store reserved for 4 messages takes 100 and logs one `warn`; a second session that grows again logs one more.
 - `no_warning_inside_capacity`: 1,000 messages inside the reservation log none.
 - `tests/store_alloc.rs` `append_inside_capacity_does_not_allocate`: 10,000 appends inside the reserved capacity do not allocate, counted by a replacement global allocator in its own test target.
+- `src/accounts.rs`: `check_ignores_case_and_padding`; `wrong_password_or_user_is_refused`, which includes a prefix of the right password and another account's password; `new_validates_entries`, one row per refusal; `account_debug_redacts_password`.
