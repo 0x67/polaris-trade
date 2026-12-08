@@ -11,7 +11,7 @@
 //! | --- | --- |
 //! | none | [`UdpSocket`]: sync, non-blocking UDP for busy-poll loops |
 //! | `tokio` | [`tokio::AsyncUdp`] and [`tokio::TcpStream`] with [`AsyncReady`](transport_core::AsyncReady) |
-//! | `mio` | [`mio::MioUdp`], [`mio::MioTcp`] and [`mio::ReadySet`]: one blocking poll over many sockets, no runtime |
+//! | `mio` | [`mio::MioUdp`], [`mio::MioTcp`], [`mio::MioTcpListener`] and [`mio::ReadySet`]: one blocking poll over many sockets, no runtime |
 //! | `observability` | receive metrics through `transport_core::telemetry` |
 //!
 //! Backend names ([`Transport::name`](transport_core::Transport::name) and
@@ -28,9 +28,9 @@ mod udp;
 
 use std::io;
 
-#[cfg(any(feature = "tokio", feature = "mio"))]
-pub use config::TcpConfig;
 pub use config::UdpConfig;
+#[cfg(any(feature = "tokio", feature = "mio"))]
+pub use config::{TcpAcceptConfig, TcpConfig};
 pub use recv::UdpFrame;
 use transport_core::TransportError;
 pub use udp::UdpSocket;

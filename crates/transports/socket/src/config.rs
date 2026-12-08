@@ -127,6 +127,26 @@ impl TcpConfig {
     }
 }
 
+/// TCP stream built from a connection a listener accepted: socket options only.
+#[cfg(any(feature = "tokio", feature = "mio"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TcpAcceptConfig {
+    /// `SO_RCVBUF` bytes; `None` keeps what the listener handed down.
+    pub recv_buf: Option<NonZeroU32>,
+    /// `SO_SNDBUF` bytes; `None` keeps what the listener handed down.
+    pub send_buf: Option<NonZeroU32>,
+    /// `TCP_NODELAY`. Default off.
+    pub nodelay: bool,
+}
+
+#[cfg(any(feature = "tokio", feature = "mio"))]
+impl TcpAcceptConfig {
+    pub(crate) fn validate(&self) -> Result<(), TransportError> {
+        buffer_sizes(self.recv_buf, self.send_buf)
+    }
+}
+
 fn buffer_sizes(
     recv_buf: Option<NonZeroU32>,
     send_buf: Option<NonZeroU32>,

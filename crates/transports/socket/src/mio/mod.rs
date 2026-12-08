@@ -4,6 +4,9 @@
 //! receive thread. Sources register by `&mut` and stay caller-owned; mio tracks
 //! OS socket, so registered socket may move into consumer.
 //!
+//! [`MioTcpListener`] reports pending connections through the same set; each
+//! accepted connection becomes a [`MioTcp`] through [`MioTcp::from_accepted`].
+//!
 //! Every read and write on [`MioUdp`] and [`MioTcp`] goes through mio `try_io`:
 //! Windows re-arms interest only when would-block passes through it, so leg
 //! drained any other way would never be reported again.
@@ -29,10 +32,12 @@
 //! # }
 //! ```
 
+mod listener;
 mod ready;
 mod tcp;
 mod udp;
 
+pub use listener::MioTcpListener;
 pub use ready::{Ready, ReadySet, ReadySource, ReadyToken};
 pub use tcp::MioTcp;
 pub use udp::MioUdp;
