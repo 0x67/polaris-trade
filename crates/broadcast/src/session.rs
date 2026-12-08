@@ -230,11 +230,12 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
     /// Whether another [`poll`](Self::poll) would make progress now, with no
     /// new readiness report. A poll stops after 256 KiB of data and after
     /// four reads, and a host that waits for readiness edges gets no new one
-    /// for bytes that were already there.
+    /// for bytes that were already there. A session that closed in the poll
+    /// that reported its login has its close still to report.
     #[must_use]
     pub fn has_work(&self, store: &SequenceStore) -> bool {
         if self.is_closed() {
-            return false;
+            return !self.close_reported;
         }
         let unsent = match self.state {
             State::Streaming { offset } => offset < store.end_offset(),

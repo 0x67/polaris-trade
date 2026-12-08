@@ -36,7 +36,7 @@ A sparse index records the arena offset of every 64th message (sequences 1, 65, 
 
 It is generic over `StreamRecv + StreamTrySend` and owns its transport. Its `poll` takes the current time, the store and the account list, and never blocks or uses a runtime. The same code runs on a busy-poll thread, under mio or inside a tokio task. The host passes readiness in through `mark_readable` and `mark_writable`; a busy-poll host calls both before every poll. A read that returns nothing clears the readable mark and a short write clears the writable one.
 
-A poll makes at most four reads and writes at most 256 KiB of data. When it stops at either limit the socket was still ready, and a host that waits for readiness edges gets no new report. `has_work` is true in that case, and such a host polls again until it is false.
+A poll makes at most four reads and writes at most 256 KiB of data. When it stops at either limit the socket was still ready, and a host that waits for readiness edges gets no new report. `has_work` is true in that case, and such a host polls again until it is false. It is also true for a session that closed in the poll that reported its login, until the next poll reports the close.
 
 The states and what moves a session between them:
 
@@ -56,11 +56,23 @@ A Server Heartbeat goes out after `heartbeat_interval` (1 s) without a write. En
 
 From a logged-in client, a Client Heartbeat, a Debug packet and Unsequenced Data are read and dropped, and nothing a client sends is forwarded. A Logout Request closes at once. Any other type, a zero-length packet and a packet over `max_client_packet` (1024 bytes with its length prefix) close with `Protocol`; so does anything but a Login Request before login. Any bytes from the client restart the `client_timeout` (15 s); a connection that has not logged in closes after `login_timeout` (30 s). The client timeout starts again at login. A closing session still reads what the client sends and drops it, without restarting the timeout: closing a socket with unread input resets the connection, and the reset can discard the queued reject or End of Session.
 
-`poll` returns at most one [[crates/broadcast/src/session.rs#SessionEvent]]: `LoggedIn` with the account and sequence, or `Closed` with a [[crates/broadcast/src/session.rs#CloseCause]], reported once. A close drops the transport, which closes the connection. `Replaced` is never produced by a session. It is the cause a host passes to `close` when the same account logs in on another connection.
-
-`next_deadline` is the running timeout: login before the login, client afterwards. For a logged-in session whose socket is writable it is the next heartbeat when that is sooner. A full socket takes no heartbeat, so the heartbeat is left out then and writable readiness wakes the host. A deadline in the past would make a parked host spin.
+`poll` returns at most one [[crates/broadcast/src/session.rs#SessionEvent]]: `LoggedIn` with the account and sequence, or `Closed` with a [[crates/broadcast/src/session.rs#CloseCause]], reported once. A close drops the transport, which closes the connection. `next_deadline` is the running timeout: login before the login, client afterwards. For a logged-in session whose socket is writable it is the next heartbeat when that is sooner. A full socket takes no heartbeat, so the heartbeat is left out then and writable readiness wakes the host. A deadline in the past would make a parked host spin.
 
 The read into the buffer's spare capacity is the crate's one `unsafe` block. The `miri-broadcast` CI job runs `tests/session.rs` under Miri.
+
+## Server
+
+[[crates/broadcast/src/server.rs#Server]] keeps every downstream connection and serves all of them from one store. A host drives this type and does not handle sessions itself.
+
+The host accepts connections and has the readiness source. It passes each accepted transport to `accept`, which returns a [[crates/broadcast/src/server.rs#SlotId]], and reports readiness for that slot with `mark_ready`. The slot id is an index, so a host can use it as its readiness token. A busy-poll host marks every slot ready on every turn. A slot is reused after its connection closes, and a report for an empty slot is ignored.
+
+`accept` returns `None` once `max_connections` (256 by default) are open, logged in or not. The transport is dropped unread, which closes it, so a connection flood cannot use up file descriptors or memory. The limit is checked before the login. At the limit a client cannot replace its own dead connection until that one times out, so the limit must be above the number of accounts.
+
+`poll` polls every open session once. A session that fails closes alone and its slot is freed. The return value is true while a session stopped at a per-poll limit with its socket still ready ([[broadcast#Client session]], `has_work`), and the host then polls again before it parks. It is also true after a session logged in and closed in one poll, and the next poll frees that slot. A blocked client does not make it true, and it delays nobody: its session keeps its offset and the loop moves on.
+
+An account has one connection. When a login succeeds for an account that already has one, the older connection is dropped and the newer one stays, so a client that lost its socket can log in again without waiting for the old connection to time out. A failed login does not touch the existing connection. The older session is dropped by the server without a close event of its own; `CloseCause::Replaced` names this case for the server's logging.
+
+`next_deadline` is the earliest deadline of any session, found by a scan of the slots.
 
 ## Upstream driver
 
@@ -90,7 +102,7 @@ Only an upstream End of Session ends the store session. After `UpstreamNotAuthor
 
 ## Tests
 
-Unit tests cover the store and the account list, and `tests/session.rs` covers the client session. All run with default features, and none opens a socket or starts a runtime.
+Unit tests cover the store and the account list. `tests/session.rs` covers the client session, `tests/server.rs` the server and `tests/upstream.rs` the upstream driver. All run with default features, and none opens a socket or starts a runtime.
 
 The session tests run on `tests/support/pipe.rs`, an in-memory transport. Its test end feeds client bytes, sets how many bytes each write accepts and reads what was written, and each test passes the clock to `poll`.
 
@@ -108,3 +120,4 @@ The session tests run on `tests/support/pipe.rs`, an in-memory transport. Its te
 - `tests/session.rs`, delivery: `stream_is_ordered_and_complete` (output equals the arena), `partial_writes_deliver_the_same_bytes` (7 bytes per write), `control_packet_never_splits_a_data_packet`, `replay_is_capped_per_poll` (256 KiB, and `has_work` until the replay is done), `client_input_is_bounded_per_poll` (four reads), `blocked_client_keeps_offset_and_buffers_nothing` (no allocation over 100 polls with 10,000 new messages), `blocked_idle_client_has_one_heartbeat_queued`.
 - `tests/session.rs`, timers and close: `heartbeat_after_send_silence`, `login_timeout_closes`, `client_silence_closes`, `client_packet_rows` (one row per packet type, the packet limit and a zero length), `non_login_packet_before_login_closes`, `peer_close_ends_the_session`, `end_of_session_follows_last_message`, `waiting_client_gets_end_of_session`, `new_session_closes_old_clients`, `transport_error_closes_with_io`, `login_restarts_the_timeout`, `partial_packet_counts_as_client_activity`, `rejected_client_that_never_reads_is_closed`, `unread_end_of_session_closes_after_the_client_timeout`, `next_deadline_rows` (login timeout, heartbeat, a full socket with data and with a heartbeat queued, closed).
 - `tests/upstream.rs`, on the same pipe with a scripted exchange: `first_login_requests_sequence_one`, `messages_are_appended_with_their_sequence`, `reconnect_requests_store_position`, `accepted_sequence_rows` (the requested sequence, an earlier one whose repeats are dropped, a later one and a new session past 1 as `UpstreamGap`, sequence 0), `reject_rows` (`A` is fatal, `S` on a blank login, `S` on a login for the stored session followed by a blank login that resumes it), `rejected_session_gives_way_to_the_next_one`, `ended_session_is_not_refilled`, `backoff_doubles_to_the_cap` (also what restarts the schedule), `silent_upstream_reconnects_with_backoff` (login timeout and heartbeat timeout), `login_that_cannot_be_written_backs_off`, `stopped_driver_ignores_the_host`, `session_boundary_reaches_the_store`, `poll_bounds_work_per_call`, `upstream_config_debug_redacts_password`.
+- `tests/server.rs`, on pipes from the same module: `second_login_replaces_first_connection`, `failed_second_login_keeps_first_connection`, `accounts_do_not_replace_each_other`, `closed_connection_does_not_block_its_account`, `replaced_connection_frees_its_slot`, `close_in_the_login_poll_frees_the_slot` (a login and a logout in one read), `blocked_client_does_not_delay_others` (three batches, each delivered in the poll after its append), `session_fault_does_not_fail_poll`, `accept_at_the_limit` (connections before login count, the refused transport is dropped, a freed slot is reused), `poll_reports_pending_work`, `next_deadline_is_earliest`.

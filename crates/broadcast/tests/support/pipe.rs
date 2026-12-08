@@ -49,6 +49,15 @@ impl PipeHandle {
         mem::take(&mut self.0.borrow_mut().written)
     }
 
+    /// Put bytes back in front of what was written since the last
+    /// [`take_written`](Self::take_written).
+    pub fn put_back(&self, bytes: &[u8]) {
+        self.0
+            .borrow_mut()
+            .written
+            .splice(0..0, bytes.iter().copied());
+    }
+
     /// Accept at most `bytes` per write from now on; 0 blocks every write.
     pub fn set_window(&self, bytes: usize) {
         self.0.borrow_mut().window = bytes;

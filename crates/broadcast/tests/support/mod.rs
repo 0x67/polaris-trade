@@ -4,3 +4,5 @@
 // the rest would be reported as dead code there
 #[allow(dead_code)]
 pub mod pipe;
+#[allow(dead_code)]
+pub mod soup;

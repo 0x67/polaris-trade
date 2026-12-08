@@ -9,12 +9,14 @@
 
 mod accounts;
 mod error;
+mod server;
 mod session;
 mod store;
 mod upstream;
 
 pub use accounts::{Account, AccountId, Accounts};
 pub use error::BroadcastError;
+pub use server::{Readiness, Server, ServerLimits, SlotId};
 pub use session::{ClientSession, CloseCause, SessionEvent, SessionLimits};
 pub use store::{Appended, Capacity, SequenceStore};
 pub use upstream::{SoupBinUpstream, UpstreamConfig, UpstreamStep};
