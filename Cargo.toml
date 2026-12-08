@@ -26,6 +26,7 @@ members = [
   "crates/datafeed-ffi",
   "crates/plugin",
   "crates/exporter",
+  "crates/broadcast",
   "crates/sources/websocket",
 ]
 # detached: own workspace and lock, built by cargo-fuzz on nightly

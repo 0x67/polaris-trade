@@ -1823,6 +1823,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "polaris-broadcast"
+version = "0.8.1"
+dependencies = [
+ "polaris-client-soupbintcp",
+ "thiserror",
+]
+
+[[package]]
 name = "polaris-client-moldudp"
 version = "0.8.1"
 dependencies = [
