@@ -21,6 +21,7 @@ One page per crate area; each describes the code as built.
 - [[sources]]: ingest sources beyond the protocol clients, one page per crate.
 - [[datafeed]]: the feed binary and library: session wiring, raw capture, the C ABI and test specs, one page each.
 - [[plugin]]: the versioned C ABI a venue adapter plugin exports, its export macro and the host wrapper that runs it.
+- [[exporter]]: the `observability` config block and the metrics exporter install the binaries share.
 
 ## Proof and CI
 

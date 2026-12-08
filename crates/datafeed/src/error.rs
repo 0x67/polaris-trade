@@ -33,14 +33,14 @@ pub enum FeedError {
     /// Closing the capture tap failed after the session ended.
     #[error(transparent)]
     Tap(#[from] CaptureTapError),
-    /// The tokio runtime for the exporters or the live connect, or the thread a
-    /// live dial runs on, did not start.
+    /// The tokio runtime for the live connect, or the thread a live dial runs
+    /// on, did not start.
     #[error("tokio runtime: {0}")]
     Runtime(#[source] io::Error),
-    /// The metrics and logging pipeline did not install.
+    /// The metrics exporter did not install.
     #[cfg(feature = "exporter")]
-    #[error("observability init: {0}")]
-    Observability(#[from] observability::PipelineError),
+    #[error(transparent)]
+    Observability(#[from] polaris_exporter::InstallError),
     /// The source has ended and [`crate::FeedSession::poll`] has handed out
     /// every record, or [`crate::SinkSession::poll`] has published it; every
     /// later poll returns this.
@@ -138,6 +138,4 @@ pub enum ConfigError {
     LiveTapDateSet { date: u32 },
     #[error("config requests observability but the crate was built without the `exporter` feature")]
     ObservabilityUnavailable,
-    #[error("observability header {header:?} reads environment variable {var:?}, which is not set")]
-    ObservabilityHeaderEnv { header: String, var: String },
 }

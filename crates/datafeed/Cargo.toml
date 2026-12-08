@@ -88,9 +88,9 @@ observability = [
   "transport-core/observability",
   "client-soupbintcp/observability",
 ]
-# The binary's recorder and exporter: the `observability` crate, installed by
-# `cli` when the config has an `observability` block.
-exporter = ["bin", "observability", "dep:observability"]
+# The binary's recorder and exporter: `polaris-exporter` with its install,
+# called by `cli` when the config has an `observability` block.
+exporter = ["bin", "observability", "polaris-exporter/install"]
 
 [dependencies]
 # workspace members. Keys are the workspace keys, which alias the `polaris-`
@@ -113,9 +113,9 @@ client-soupbintcp = { workspace = true }
 transport-core = { workspace = true }
 transport-socket = { workspace = true, features = ["tokio"] }
 
-# recorder and exporter behind `exporter`; `metrics-otel` adds the OTLP
-# metrics path next to the default Prometheus one
-observability = { workspace = true, optional = true, features = ["metrics-otel"] }
+# the config's `observability` block in every build; its `install` feature,
+# on with `exporter`, adds the recorder and exporter
+polaris-exporter = { workspace = true }
 metrics = { workspace = true, optional = true }
 
 serde = { workspace = true }

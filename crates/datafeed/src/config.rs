@@ -2,9 +2,10 @@
 //! (live socket or replay file), and which capture taps are on. Same shape
 //! drives both live and replay deployments; only `SourceConfig` changes.
 
-use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf};
+use std::{net::SocketAddr, path::PathBuf};
 
 use client_soupbintcp::SoupBinClientConfig;
+pub use polaris_exporter::{MetricsExporterConfig, ObservabilityConfig};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -198,54 +199,6 @@ impl Default for TapConfig {
     }
 }
 
-/// Runtime observability wiring. Present turns the metrics gate on and picks a
-/// metrics exporter; absent (default) runs blind, so a normal deployment pays
-/// nothing. Only the `datafeed` binary honors it, through its `telemetry`
-/// module, and only when built `--features exporter`; there a config asking for
-/// it without the feature fails at start, and so does a recorder that fails to
-/// install. [`crate::app::run_config`] ignores the block, so an embedding host
-/// installs its own recorder.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ObservabilityConfig {
-    /// `service.name` stamped on exported metrics.
-    #[serde(default = "default_service_name")]
-    pub service_name: String,
-    pub exporter: MetricsExporterConfig,
-}
-
-/// Which metrics recorder backs the `metrics` facade the pipeline stages record
-/// into: a Prometheus pull endpoint or an OTLP push bridge to a collector.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "kind")]
-pub enum MetricsExporterConfig {
-    /// Prometheus pull endpoint; scrape `http://<bind>/metrics`.
-    Prometheus { bind: SocketAddr },
-    /// OTLP push to a collector `endpoint`. `grpc` picks gRPC transport over
-    /// the default HTTP/protobuf. Over HTTP the endpoint is the collector's
-    /// base URL (`http://127.0.0.1:4318`) and `/v1/metrics` is appended to it;
-    /// over gRPC it is the collector address (`http://127.0.0.1:4317`). An
-    /// `https://` endpoint is checked against the OS certificate store.
-    Otlp {
-        endpoint: String,
-        #[serde(default)]
-        grpc: bool,
-        /// Request headers for a collector that wants a credential: header
-        /// name to the name of the environment variable holding its value.
-        /// The value is read at start, so no secret sits in the config file,
-        /// and a variable that is not set fails the start.
-        #[serde(default)]
-        header_env: BTreeMap<String, String>,
-        /// Resource attributes stamped on every exported metric, next to
-        /// `service.name`.
-        #[serde(default)]
-        resource: BTreeMap<String, String>,
-    },
-}
-
-fn default_service_name() -> String {
-    "datafeed".to_string()
-}
-
 /// Full session config: venue, session-anchoring fields the adapters need,
 /// source, and tap toggles. `V` is a [`VenueDescriptor`] once the config is
 /// loaded, and the venue's name while its file is being decoded, so
@@ -293,7 +246,11 @@ pub struct DatafeedConfig<V = &'static VenueDescriptor> {
     /// reserves nothing and the pool grows as orders arrive.
     #[serde(default)]
     pub order_capacity: usize,
-    /// Runtime observability. `None` (default) runs blind.
+    /// Runtime observability. `None` (default) runs blind. Only the `datafeed`
+    /// binary honors it, through its `telemetry` module, and only when built
+    /// `--features exporter`; without the feature a config that sets it fails
+    /// at start. [`crate::app::run_config`] ignores the block, so an embedding
+    /// host installs its own recorder.
     #[serde(default)]
     pub observability: Option<ObservabilityConfig>,
 }

@@ -25,6 +25,7 @@ members = [
   "crates/datafeed",
   "crates/datafeed-ffi",
   "crates/plugin",
+  "crates/exporter",
   "crates/sources/websocket",
 ]
 # detached: own workspace and lock, built by cargo-fuzz on nightly
@@ -51,6 +52,7 @@ md-capture = { package = "polaris-format-mdc", path = "crates/formats/mdc" }
 proto-common = { package = "polaris-venue-common", path = "crates/venues/common" }
 proto-codegen = { package = "polaris-codegen", path = "crates/codegen" }
 proto-nasdaq = { package = "polaris-venue-nasdaq", path = "crates/venues/nasdaq" }
+polaris-exporter = { path = "crates/exporter" }
 
 # git dependency: a crate that enables it cannot be published to crates.io
 observability = { git = "https://github.com/0x67/observability", tag = "observability-v0.6.0" }
