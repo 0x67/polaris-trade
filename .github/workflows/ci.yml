@@ -121,6 +121,14 @@ jobs:
       miri-args: -p polaris-transport-core --features testing --test bypass
       advisory: true
 
+  # the session's read into spare capacity (`recv_into`, then `set_len`),
+  # driven over the in-memory pipe of the test support module.
+  miri-broadcast:
+    uses: 0x67/ci/.github/workflows/rust-miri.yml@main
+    with:
+      miri-args: -p polaris-broadcast --test session
+      advisory: true
+
   # runner is already the Linux target Miri interprets here, so no --target flag.
   miri-afxdp-ring:
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main

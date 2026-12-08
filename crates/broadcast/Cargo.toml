@@ -22,6 +22,8 @@ default = []
 # payloads without reading them.
 client-soupbintcp = { workspace = true }
 thiserror = { workspace = true }
+# the stream traits a client session is generic over
+transport-core = { workspace = true }
 # one `warn` when a session outgrows the store's reserved capacity
 tracing = { workspace = true }
 

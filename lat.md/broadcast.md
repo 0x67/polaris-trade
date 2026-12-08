@@ -8,7 +8,7 @@ Message payloads pass through unread. The server therefore works for any venue t
 
 The crate is a library with a small dependency set, so a host can embed the server without the feed stack.
 
-Its dependencies are the SoupBinTCP client crate for the codec, `thiserror` and `tracing`. It depends on none of `polaris-datafeed`, `polaris-pipeline`, `polaris-orderbook`, `polaris-events` or a venue crate. The CI `member-defaults` job builds and tests the crate alone and fails when `cargo tree -p polaris-broadcast -e normal` lists one of them; the `check-member-defaults` pre-push command builds and tests it alone too. Default features are empty. The crate sets `dist = false`: the release installers contain the `datafeed` binary only.
+Its dependencies are the SoupBinTCP client crate for the codec, `polaris-transport-core` for the stream traits, `thiserror` and `tracing`. It depends on none of `polaris-datafeed`, `polaris-pipeline`, `polaris-orderbook`, `polaris-events` or a venue crate. The CI `member-defaults` job builds and tests the crate alone and fails when `cargo tree -p polaris-broadcast -e normal` lists one of them; the `check-member-defaults` pre-push command builds and tests it alone too. Default features are empty. The crate sets `dist = false`: the release installers contain the `datafeed` binary only.
 
 ## Sequence store
 
@@ -30,6 +30,38 @@ A sparse index records the arena offset of every 64th message (sequences 1, 65, 
 
 [[crates/broadcast/src/accounts.rs#Accounts#new]] takes [[crates/broadcast/src/accounts.rs#Account]] entries and stores each user name and password trimmed, upper-cased and space padded to the Login Request widths of 6 and 10 bytes. Only spaces count as padding. It refuses an empty field, a field over its width, a field with a byte outside printable ASCII or a space inside, a user name that repeats an earlier one with case ignored, and a list of more than 65536 entries, each as `InvalidAccount` naming the user and the reason and never the password. [[crates/broadcast/src/accounts.rs#Accounts#check]] pads the login's fields the same way, so case and padding do not matter, and compares all 10 password bytes whatever the first difference is. It returns an [[crates/broadcast/src/accounts.rs#AccountId]], which the metrics use as the account label through `username`. `Debug` of `Account` prints `[REDACTED]` for the password and `Debug` of `Accounts` prints user names only.
 
+## Client session
+
+[[crates/broadcast/src/session.rs#ClientSession]] is the server side of one downstream connection: login, replay from the requested sequence, the live stream, heartbeats and the close.
+
+It is generic over `StreamRecv + StreamTrySend` and owns its transport. Its `poll` takes the current time, the store and the account list, and never blocks or uses a runtime. The same code runs on a busy-poll thread, under mio or inside a tokio task. The host passes readiness in through `mark_readable` and `mark_writable`; a busy-poll host calls both before every poll. A read that returns nothing clears the readable mark and a short write clears the writable one.
+
+A poll makes at most four reads and writes at most 256 KiB of data. When it stops at either limit the socket was still ready, and a host that waits for readiness edges gets no new report. `has_work` is true in that case, and such a host polls again until it is false.
+
+The states and what moves a session between them:
+
+| State | Entered when | Sends | Leaves when |
+|---|---|---|---|
+| awaiting login | accepted | nothing | a Login Request, the login timeout, any other packet |
+| waiting | the login asks for a sequence the store does not have yet | heartbeats | that message is stored, or the upstream session ends |
+| streaming | the login asks for a stored sequence or the next one | arena bytes, a heartbeat when caught up | logout, client timeout, a protocol fault, the end of the upstream session |
+| closing | Login Rejected or End of Session is queued | the rest of that packet | it is written, or the client timeout passes since it was queued |
+| closed | any close | nothing | never |
+
+The account is checked first ([[broadcast#Local accounts]]) and a mismatch gets Login Rejected `A`. The requested session is checked second and must be blank or the store's session id. Anything else gets `S`, as does every login while no upstream session exists. An accepted login gets Login Accepted with the store's session id and the requested sequence, or the store's next sequence when it asked for 0.
+
+Data is `try_send` on the store's arena from the session's byte offset, at most 256 KiB per poll, so a client replaying the whole day does not hold up the live ones. The session does not buffer data. A slow client has an older offset, and what the socket did not accept is sent from that offset on a later poll. The only outbound buffer is for one control packet (Login Accepted, Login Rejected, a heartbeat or End of Session). Control is written before data, and a heartbeat or End of Session is queued only while waiting or with every stored byte sent, so a control packet never lands inside a data packet.
+
+A Server Heartbeat goes out after `heartbeat_interval` (1 s) without a write. End of Session follows the last stored message once the upstream session has ended, and a waiting session gets it at once. A session that logged in under an earlier store epoch closes with `SessionReset` before it writes anything of the new upstream session.
+
+From a logged-in client, a Client Heartbeat, a Debug packet and Unsequenced Data are read and dropped, and nothing a client sends is forwarded. A Logout Request closes at once. Any other type, a zero-length packet and a packet over `max_client_packet` (1024 bytes with its length prefix) close with `Protocol`; so does anything but a Login Request before login. Any bytes from the client restart the `client_timeout` (15 s); a connection that has not logged in closes after `login_timeout` (30 s). The client timeout starts again at login. A closing session still reads what the client sends and drops it, without restarting the timeout: closing a socket with unread input resets the connection, and the reset can discard the queued reject or End of Session.
+
+`poll` returns at most one [[crates/broadcast/src/session.rs#SessionEvent]]: `LoggedIn` with the account and sequence, or `Closed` with a [[crates/broadcast/src/session.rs#CloseCause]], reported once. A close drops the transport, which closes the connection. `Replaced` is never produced by a session. It is the cause a host passes to `close` when the same account logs in on another connection.
+
+`next_deadline` is the running timeout: login before the login, client afterwards. For a logged-in session whose socket is writable it is the next heartbeat when that is sooner. A full socket takes no heartbeat, so the heartbeat is left out then and writable readiness wakes the host. A deadline in the past would make a parked host spin.
+
+The read into the buffer's spare capacity is the crate's one `unsafe` block. The `miri-broadcast` CI job runs `tests/session.rs` under Miri.
+
 ## Errors
 
 [[crates/broadcast/src/error.rs#BroadcastError]] is the typed failure of the library entry points and is `#[non_exhaustive]`.
@@ -38,7 +70,9 @@ A sparse index records the arena offset of every 64th message (sequences 1, 65, 
 
 ## Tests
 
-Unit tests cover the store and the account list, plus one allocation test. All run with default features and no I/O.
+Unit tests cover the store and the account list, and `tests/session.rs` covers the client session. All run with default features, and none opens a socket or starts a runtime.
+
+The session tests run on `tests/support/pipe.rs`, an in-memory transport. Its test end feeds client bytes, sets how many bytes each write accepts and reads what was written, and each test passes the clock to `poll`.
 
 - `reads_back_from_any_sequence`: 200 messages of varying length; a read from sequences 1, 64, 65, 128, 129 and 200 returns that message to the newest; the next sequence reads empty and the one after has no offset.
 - `arena_is_sequenced_data_packets`: the arena bytes are `Length, 'S', payload` per message.
@@ -50,3 +84,6 @@ Unit tests cover the store and the account list, plus one allocation test. All r
 - `no_warning_inside_capacity`: 1,000 messages inside the reservation log none.
 - `tests/store_alloc.rs` `append_inside_capacity_does_not_allocate`: 10,000 appends inside the reserved capacity do not allocate, counted by a replacement global allocator in its own test target.
 - `src/accounts.rs`: `check_ignores_case_and_padding`; `wrong_password_or_user_is_refused`, which includes a prefix of the right password, another account's password, one wrong byte at either end and a trailing line break; `new_validates_entries`, one row per refusal; `account_debug_redacts_password`.
+- `tests/session.rs`, login: `login_outcomes` (accepted with a blank and with the current session id, `A` for a wrong password and an unknown user, `S` for another session and for no upstream session, `A` before `S`), `accepted_login_reports_session_and_sequence`, `requested_sequence_rows` (1, 50, 0 and the next sequence), `sequence_beyond_store_waits_then_streams`.
+- `tests/session.rs`, delivery: `stream_is_ordered_and_complete` (output equals the arena), `partial_writes_deliver_the_same_bytes` (7 bytes per write), `control_packet_never_splits_a_data_packet`, `replay_is_capped_per_poll` (256 KiB, and `has_work` until the replay is done), `client_input_is_bounded_per_poll` (four reads), `blocked_client_keeps_offset_and_buffers_nothing` (no allocation over 100 polls with 10,000 new messages), `blocked_idle_client_has_one_heartbeat_queued`.
+- `tests/session.rs`, timers and close: `heartbeat_after_send_silence`, `login_timeout_closes`, `client_silence_closes`, `client_packet_rows` (one row per packet type, the packet limit and a zero length), `non_login_packet_before_login_closes`, `peer_close_ends_the_session`, `end_of_session_follows_last_message`, `waiting_client_gets_end_of_session`, `new_session_closes_old_clients`, `transport_error_closes_with_io`, `login_restarts_the_timeout`, `partial_packet_counts_as_client_activity`, `rejected_client_that_never_reads_is_closed`, `unread_end_of_session_closes_after_the_client_timeout`, `next_deadline_rows` (login timeout, heartbeat, a full socket with data and with a heartbeat queued, closed).
