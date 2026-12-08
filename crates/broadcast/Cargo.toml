@@ -32,5 +32,11 @@ tracing = { workspace = true }
 # counts allocations per append in tests/store_alloc.rs
 allocation-counter = { workspace = true }
 
+# Custom harness (no criterion): the crate gains no dependency.
+# `cargo bench -p polaris-broadcast --bench fanout -- --test` smoke-runs it.
+[[bench]]
+name = "fanout"
+harness = false
+
 [lints]
 workspace = true
