@@ -27,6 +27,19 @@ pub enum BroadcastError {
         /// What is wrong with the entry.
         reason: &'static str,
     },
+    /// The upstream accepted the login at a later sequence than the store
+    /// needs, so the messages between the two cannot be had.
+    #[error("upstream gap: the store needs sequence {needed}, the upstream starts at {accepted}")]
+    UpstreamGap {
+        /// Sequence the store needs next.
+        needed: u64,
+        /// Sequence the upstream will send first.
+        accepted: u64,
+    },
+    /// The upstream answered the login with Login Rejected `A`. Not retried,
+    /// so a wrong password does not cause repeated failed logins.
+    #[error("upstream rejected the login: not authorized")]
+    UpstreamNotAuthorized,
     /// A message that does not fit a `SoupBinTCP` packet.
     #[error(transparent)]
     Wire(#[from] SoupBinError),

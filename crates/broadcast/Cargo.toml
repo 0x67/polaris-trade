@@ -17,7 +17,8 @@ dist = false
 default = []
 
 [dependencies]
-# The SoupBinTCP packet codec and its error. The crate depends on nothing of
+# The SoupBinTCP packet codec, and the client for the upstream login. The
+# crate depends on nothing of
 # the feed stack (records, pipeline, order book, venues): it forwards message
 # payloads without reading them.
 client-soupbintcp = { workspace = true }

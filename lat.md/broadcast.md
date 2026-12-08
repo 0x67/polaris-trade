@@ -62,11 +62,31 @@ From a logged-in client, a Client Heartbeat, a Debug packet and Unsequenced Data
 
 The read into the buffer's spare capacity is the crate's one `unsafe` block. The `miri-broadcast` CI job runs `tests/session.rs` under Miri.
 
+## Upstream driver
+
+[[crates/broadcast/src/upstream.rs#SoupBinUpstream]] holds the server's one upstream login and fills the store from it, across reconnects and session boundaries.
+
+It wraps the client crate's `SoupBinClient` and drives it through the sync `poll`. Connecting is the host's job, because the library is generic over the transport and cannot know how to connect one. When a connection is needed, `poll` returns [[crates/broadcast/src/upstream.rs#UpstreamStep]] `Dial`. The host connects a transport on a thread of its choice and then calls `attach` or `dial_failed`.
+
+Each login is built from the store. With a live session in the store, the login requests that session id and the store's next sequence. With no session, or an ended one, it requests a blank session and sequence 1. A reconnect after a drop and a start of the server while the exchange session is already running are then the same code path, and the store is the only state a resume needs. The user name and password come from [[crates/broadcast/src/upstream.rs#UpstreamConfig]] and nothing from the downstream account list reaches this module.
+
+`poll` handles at most 256 messages per call, so a burst upstream cannot starve delivery, and returns `Progress` while something was handled. Each upstream answer has one effect:
+
+- Sequenced Data is appended with the client's sequence.
+- Login Accepted under a session id the store does not have starts a new store session, which must begin at sequence 1. Under the live stored session, an accepted sequence at or below the store's next one continues, and the store drops the repeats. A higher one in either case is `UpstreamGap`. An accepted sequence of 0 is treated as a lost connection.
+- Login Accepted under the id of a session the store has already ended means the exchange still serves the finished day. The driver drops the connection, leaves the store unchanged and waits `session_retry` (30 s).
+- End of Session ends the store session and waits `session_retry`. The next login is blank at sequence 1.
+- Login Rejected `S`, or any reason other than `A`, waits `session_retry`, and the next login asks for a blank session and sequence 1. The driver leaves the store session open, because one reject does not prove that the day is over and the store cannot reopen a session it has ended. If the blank login is accepted under the stored id, the repeats are dropped and the stream continues. Under another id a new store session starts. Later reconnects ask for the stored session again.
+- Login Rejected `A` is `UpstreamNotAuthorized`.
+- A lost connection, a heartbeat timeout, a login timeout, a protocol error and a failed dial wait 100 ms, doubling to 3.2 s. Data or a heartbeat from the upstream starts the schedule again. An accepted login alone does not, which keeps the driver from dialling every 100 ms when an upstream accepts and then drops every session.
+
+Only an upstream End of Session ends the store session. After `UpstreamNotAuthorized`, `UpstreamGap` or a refused append the driver stops and never returns `Dial` again. `attach` and `dial_failed` do nothing unless `Dial` was returned before them, so a host cannot restart a stopped driver by mistake. A new login would repeat the fault, and repeated failed logins at an exchange can lock the account.
+
 ## Errors
 
 [[crates/broadcast/src/error.rs#BroadcastError]] is the typed failure of the library entry points and is `#[non_exhaustive]`.
 
-`SequenceGap` holds the expected and the received sequence of a message that arrived ahead of the next one. `NoSession` means no session is live. `InvalidAccount` is a refused entry of the local account list. `Wire` wraps the client crate's `SoupBinError` for a message that does not fit a packet.
+`SequenceGap` holds the expected and the received sequence of a message that arrived ahead of the next one. `NoSession` means no session is live. `InvalidAccount` is a refused entry of the local account list. `UpstreamGap` and `UpstreamNotAuthorized` come from the upstream driver and stop it. `Wire` wraps the client crate's `SoupBinError` for a message that does not fit a packet.
 
 ## Tests
 
@@ -87,3 +107,4 @@ The session tests run on `tests/support/pipe.rs`, an in-memory transport. Its te
 - `tests/session.rs`, login: `login_outcomes` (accepted with a blank and with the current session id, `A` for a wrong password and an unknown user, `S` for another session and for no upstream session, `A` before `S`), `accepted_login_reports_session_and_sequence`, `requested_sequence_rows` (1, 50, 0 and the next sequence), `sequence_beyond_store_waits_then_streams`.
 - `tests/session.rs`, delivery: `stream_is_ordered_and_complete` (output equals the arena), `partial_writes_deliver_the_same_bytes` (7 bytes per write), `control_packet_never_splits_a_data_packet`, `replay_is_capped_per_poll` (256 KiB, and `has_work` until the replay is done), `client_input_is_bounded_per_poll` (four reads), `blocked_client_keeps_offset_and_buffers_nothing` (no allocation over 100 polls with 10,000 new messages), `blocked_idle_client_has_one_heartbeat_queued`.
 - `tests/session.rs`, timers and close: `heartbeat_after_send_silence`, `login_timeout_closes`, `client_silence_closes`, `client_packet_rows` (one row per packet type, the packet limit and a zero length), `non_login_packet_before_login_closes`, `peer_close_ends_the_session`, `end_of_session_follows_last_message`, `waiting_client_gets_end_of_session`, `new_session_closes_old_clients`, `transport_error_closes_with_io`, `login_restarts_the_timeout`, `partial_packet_counts_as_client_activity`, `rejected_client_that_never_reads_is_closed`, `unread_end_of_session_closes_after_the_client_timeout`, `next_deadline_rows` (login timeout, heartbeat, a full socket with data and with a heartbeat queued, closed).
+- `tests/upstream.rs`, on the same pipe with a scripted exchange: `first_login_requests_sequence_one`, `messages_are_appended_with_their_sequence`, `reconnect_requests_store_position`, `accepted_sequence_rows` (the requested sequence, an earlier one whose repeats are dropped, a later one and a new session past 1 as `UpstreamGap`, sequence 0), `reject_rows` (`A` is fatal, `S` on a blank login, `S` on a login for the stored session followed by a blank login that resumes it), `rejected_session_gives_way_to_the_next_one`, `ended_session_is_not_refilled`, `backoff_doubles_to_the_cap` (also what restarts the schedule), `silent_upstream_reconnects_with_backoff` (login timeout and heartbeat timeout), `login_that_cannot_be_written_backs_off`, `stopped_driver_ignores_the_host`, `session_boundary_reaches_the_store`, `poll_bounds_work_per_call`, `upstream_config_debug_redacts_password`.
