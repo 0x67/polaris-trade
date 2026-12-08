@@ -6,14 +6,17 @@ mod support;
 use std::time::{Duration, Instant};
 
 use client_soupbintcp::{
-    PacketType, parse_packet,
-    wire::{self, LoginAccepted, LoginRequest},
+    PacketType,
+    wire::{self, LoginAccepted},
 };
 use polaris_broadcast::{
     Account, Accounts, Capacity, ClientSession, CloseCause, SequenceStore, SessionEvent,
     SessionLimits,
 };
-use support::pipe::{Pipe, PipeHandle, pipe};
+use support::{
+    pipe::{Pipe, PipeHandle, pipe},
+    soup::{data_sequences, login_request, packets, payload},
+};
 
 const SESSION: [u8; 10] = *b"SESSION001";
 const HEARTBEAT: [u8; 3] = [0, 1, b'H'];
@@ -96,17 +99,8 @@ impl Rig {
     }
 
     fn send_login(&self, username: &str, password: &str, session: &str, sequence: u64) {
-        let mut packet = Vec::new();
-        wire::encode_login_request(
-            &mut packet,
-            &LoginRequest {
-                username,
-                password,
-                requested_session: session,
-                requested_sequence: sequence,
-            },
-        );
-        self.client.send(&packet);
+        self.client
+            .send(&login_request(username, password, session, sequence));
     }
 
     fn send_packet(&self, ty: PacketType, payload: &[u8]) {
@@ -126,39 +120,6 @@ impl Rig {
         );
         self.client.take_written()
     }
-}
-
-// the sequence, then padding whose length varies, so a wrong offset lands
-// inside a packet
-fn payload(sequence: u64) -> Vec<u8> {
-    let mut bytes = sequence.to_be_bytes().to_vec();
-    bytes.resize(8 + usize::try_from(sequence % 5).unwrap(), 0xcd);
-    bytes
-}
-
-fn packets(mut bytes: &[u8]) -> Vec<(PacketType, Vec<u8>)> {
-    let mut out = Vec::new();
-    while !bytes.is_empty() {
-        let (packet, used) = parse_packet(bytes)
-            .expect("well-formed packet")
-            .expect("whole packet");
-        out.push((packet.ty, packet.payload.to_vec()));
-        bytes = &bytes[used..];
-    }
-    out
-}
-
-// sequences of the Sequenced Data packets in `bytes`; any other packet fails
-fn data_sequences(bytes: &[u8]) -> Vec<u64> {
-    packets(bytes)
-        .into_iter()
-        .map(|(ty, payload)| {
-            assert_eq!(ty, PacketType::SequencedData);
-            let sequence = u64::from_be_bytes(payload[..8].try_into().unwrap());
-            assert_eq!(payload, self::payload(sequence));
-            sequence
-        })
-        .collect()
 }
 
 fn login_accepted(bytes: &[u8]) -> LoginAccepted {
@@ -420,16 +381,7 @@ fn client_packet_rows() {
         wire::encode_packet(&mut bytes, ty, payload).expect("client packet");
         bytes
     };
-    let mut second_login = Vec::new();
-    wire::encode_login_request(
-        &mut second_login,
-        &LoginRequest {
-            username: "DESK01",
-            password: "secret",
-            requested_session: "",
-            requested_sequence: 1,
-        },
-    );
+    let second_login = login_request("DESK01", "secret", "", 1);
     let limit = SessionLimits::default().max_client_packet;
     let protocol = Some(CloseCause::Protocol);
 
