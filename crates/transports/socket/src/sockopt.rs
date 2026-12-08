@@ -9,7 +9,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use transport_core::TransportError;
 
 #[cfg(any(feature = "tokio", feature = "mio"))]
-use crate::TcpConfig;
+use crate::{TcpAcceptConfig, TcpConfig};
 use crate::{UdpConfig, io_error};
 
 /// Non-blocking UDP socket, options applied, bound to `cfg.bind`.
@@ -55,16 +55,42 @@ pub(crate) fn tcp(cfg: &TcpConfig) -> Result<Socket, TransportError> {
         Some(Protocol::TCP),
     )
     .map_err(io_error("socket"))?;
-    buffers(&sock, cfg.recv_buf, cfg.send_buf)?;
-    if cfg.nodelay {
-        sock.set_tcp_nodelay(true)
-            .map_err(io_error("setsockopt(TCP_NODELAY)"))?;
-    }
+    stream_options(&sock, cfg.recv_buf, cfg.send_buf, cfg.nodelay)?;
     if let Some(local) = cfg.local {
         sock.bind(&local.into())
             .map_err(|error| TransportError::Bind { addr: local, error })?;
     }
     Ok(sock)
+}
+
+/// Accepted connection as a non-blocking socket with `cfg` options applied.
+#[cfg(any(feature = "tokio", feature = "mio"))]
+pub(crate) fn accepted(
+    sock: std::net::TcpStream,
+    cfg: &TcpAcceptConfig,
+) -> Result<Socket, TransportError> {
+    cfg.validate()?;
+    let sock = Socket::from(sock);
+    stream_options(&sock, cfg.recv_buf, cfg.send_buf, cfg.nodelay)?;
+    sock.set_nonblocking(true)
+        .map_err(io_error("set_nonblocking"))?;
+    Ok(sock)
+}
+
+// one option set for a stream this crate connects and one it is handed
+#[cfg(any(feature = "tokio", feature = "mio"))]
+fn stream_options(
+    sock: &Socket,
+    recv_buf: Option<NonZeroU32>,
+    send_buf: Option<NonZeroU32>,
+    nodelay: bool,
+) -> Result<(), TransportError> {
+    buffers(sock, recv_buf, send_buf)?;
+    if nodelay {
+        sock.set_tcp_nodelay(true)
+            .map_err(io_error("setsockopt(TCP_NODELAY)"))?;
+    }
+    Ok(())
 }
 
 fn buffers(

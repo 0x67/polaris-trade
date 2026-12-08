@@ -17,7 +17,7 @@ use transport_core::{
 };
 
 use super::NO_RUNTIME;
-use crate::{TcpConfig, io_error, recv, written};
+use crate::{TcpAcceptConfig, TcpConfig, io_error, recv, written};
 
 const NAME: &str = "tokio-tcp";
 
@@ -57,6 +57,30 @@ impl TcpStream {
                 error: io::ErrorKind::TimedOut.into(),
             }),
         }
+    }
+
+    /// Wrap a connection a listener accepted, with `cfg` options applied, and
+    /// register it with the reactor.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidConfig` before any syscall, `Unavailable` outside runtime, `Io`
+    /// when an option or reactor registration fails.
+    ///
+    /// # Panics
+    ///
+    /// Runtime lacks IO driver.
+    pub fn from_accepted(
+        sock: std::net::TcpStream,
+        cfg: &TcpAcceptConfig,
+    ) -> Result<Self, TransportError> {
+        if Handle::try_current().is_err() {
+            return Err(NO_RUNTIME);
+        }
+        let sock = crate::sockopt::accepted(sock, cfg)?;
+        ::tokio::net::TcpStream::from_std(sock.into())
+            .map(|sock| Self { sock })
+            .map_err(io_error("register"))
     }
 }
 

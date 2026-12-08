@@ -38,8 +38,8 @@ pub struct Ready {
     pub writable: bool,
 }
 
-/// Socket [`ReadySet`] can watch: `MioUdp` (read), `MioTcp` (read and write).
-/// Sealed.
+/// Socket [`ReadySet`] can watch: `MioUdp` (read), `MioTcp` (read and write),
+/// `MioTcpListener` (read: a connection is pending). Sealed.
 pub trait ReadySource: Sealed {}
 
 impl ReadySet {

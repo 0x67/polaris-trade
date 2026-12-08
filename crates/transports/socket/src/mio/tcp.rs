@@ -11,7 +11,7 @@ use socket2::SockRef;
 use transport_core::{StreamRecv, StreamTrySend, Transport, TransportError};
 
 use super::{ReadySource, sealed::Sealed};
-use crate::{TcpConfig, io_error, recv, written};
+use crate::{TcpAcceptConfig, TcpConfig, io_error, recv, written};
 
 const NAME: &str = "mio-tcp";
 
@@ -44,6 +44,23 @@ impl MioTcp {
             })?;
         sock.set_nonblocking(true)
             .map_err(io_error("set_nonblocking"))?;
+        Ok(Self {
+            sock: ::mio::net::TcpStream::from_std(sock.into()),
+        })
+    }
+
+    /// Wrap a connection a listener accepted, with `cfg` options applied and
+    /// socket switched to non-blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::InvalidConfig`] before any syscall;
+    /// [`TransportError::Io`] when an option fails.
+    pub fn from_accepted(
+        sock: std::net::TcpStream,
+        cfg: &TcpAcceptConfig,
+    ) -> Result<Self, TransportError> {
+        let sock = crate::sockopt::accepted(sock, cfg)?;
         Ok(Self {
             sock: ::mio::net::TcpStream::from_std(sock.into()),
         })
