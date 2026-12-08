@@ -73,6 +73,10 @@ serde_json = "1.0.151"
 humantime-serde = "1.1.1"
 # YAML config loader, a maintained serde_yaml fork with the same API
 serde_norway = "0.9.42"
+# SIGINT and SIGTERM handlers that set a flag a binary's loop reads
+signal-hook = "0.3"
+# the one subscriber a binary installs; libraries only emit
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 bytes = "1.12.1"
 smallvec = { version = "1.16.1", features = ["const_generics"] }
 bitvec = "1.1.1"

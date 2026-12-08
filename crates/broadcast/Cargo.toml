@@ -7,7 +7,13 @@ rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
+readme = "README.md"
 publish = false
+
+[[bin]]
+name = "polaris-broadcast"
+path = "src/main.rs"
+required-features = ["bin"]
 
 # no release archive: the installers ship the datafeed binary only
 [package.metadata.dist]
@@ -15,10 +21,13 @@ dist = false
 
 [features]
 default = []
-# The standalone server: its YAML config and its socket loop. A host that
-# embeds the library leaves it off, builds the accounts, limits and upstream
-# config in code and drives `Server` and `SoupBinUpstream` from its own loop.
+# The standalone server: the `polaris-broadcast` binary, its YAML config and
+# its socket loop. A host that embeds the library leaves it off, builds the
+# accounts, limits and upstream config in code and drives `Server` and
+# `SoupBinUpstream` from its own loop.
 bin = [
+  "dep:signal-hook",
+  "dep:tracing-subscriber",
   "dep:serde",
   "dep:serde_norway",
   "dep:humantime-serde",
@@ -34,6 +43,8 @@ observability = [
   "transport-core/observability",
   "client-soupbintcp/observability",
 ]
+# the binary with a metrics exporter, so a config's `observability` block works
+exporter = ["bin", "observability", "polaris-exporter/install"]
 
 [dependencies]
 # The SoupBinTCP packet codec, and the client for the upstream login. The
@@ -53,6 +64,9 @@ transport-socket = { workspace = true, optional = true, features = ["mio"] }
 # readers for a replay file as upstream; md-pipeline has their source trait
 md-replay = { workspace = true, optional = true }
 md-pipeline = { workspace = true, optional = true }
+# the binary's shutdown signals and its log subscriber
+signal-hook = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
 thiserror = { workspace = true }
 # the stream traits a client session is generic over
 transport-core = { workspace = true }
@@ -68,6 +82,10 @@ metrics-util = { workspace = true }
 # writes the capture containers tests/end_to_end.rs replays
 md-capture = { workspace = true }
 
+# sends SIGINT and SIGTERM to the binary in tests/binary.rs
+[target.'cfg(unix)'.dev-dependencies]
+libc = { workspace = true }
+
 [[test]]
 name = "obs"
 required-features = ["observability"]
@@ -78,6 +96,11 @@ required-features = ["bin"]
 
 [[test]]
 name = "end_to_end"
+required-features = ["bin"]
+
+# runs the built binary
+[[test]]
+name = "binary"
 required-features = ["bin"]
 
 # Custom harness (no criterion): the crate gains no dependency.

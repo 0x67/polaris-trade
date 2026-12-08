@@ -31,7 +31,7 @@ pre-commit:
       # feature list grows with workspace members, must match CI features job.
       # Never every feature: DPDK driver feature cannot build on macOS, and
       # polaris-client-soupbintcp/compressed has its own pre-push command.
-      run: cargo clippy --workspace --all-targets --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/observability,polaris-broadcast/bin -- -D warnings
+      run: cargo clippy --workspace --all-targets --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/exporter -- -D warnings
 
     lat-check:
       run: lat check
@@ -74,7 +74,7 @@ pre-push:
       # feature list grows with workspace members, must match CI features job.
       # Never every feature: DPDK driver feature cannot build on macOS, and
       # polaris-client-soupbintcp/compressed runs in the command below.
-      run: cargo nextest run --workspace --no-fail-fast --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/observability,polaris-broadcast/bin
+      run: cargo nextest run --workspace --no-fail-fast --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/exporter
 
     nextest-soupbintcp-compressed:
       # compressed is a compile-time switch: with it on, every dependent client
@@ -88,9 +88,9 @@ pre-push:
       # the clippy and nextest commands never build them with default features.
       # A member built alone resolves to its defaults. polaris-broadcast is
       # checked and tested alone because hosts embed it without the rest of the
-      # workspace.
+      # workspace, and with `bin` alone for the binary that has no exporter.
       # Same checks as the CI member-defaults job.
-      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast
+      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin
 
     datafeed-embedded:
       # polaris-datafeed without `bin`, with the C ABI crate that embeds it, as

@@ -1,0 +1,92 @@
+# polaris-broadcast
+
+SoupBinTCP rebroadcast server. It logs in to one upstream SoupBinTCP session, stores every message as it arrives, and serves the stored session to many downstream clients, each from the sequence its login asks for. The server does not read message payloads. It works for any venue that speaks SoupBinTCP.
+
+## Library or server
+
+| Use | Build | What you get |
+| --- | --- | --- |
+| library | default features | `SequenceStore`, `Server`, `SoupBinUpstream` and `ClientSession`, driven from your own loop over any `transport_core` stream |
+| standalone server | `--features bin` | the `polaris-broadcast` binary, with a YAML config and a mio socket loop |
+| standalone server with metrics | `--features exporter` | the same binary, which also accepts an `observability` block |
+
+The library depends on the SoupBinTCP client crate, `polaris-transport-core`, `thiserror` and `tracing`. It does not pull in the feed stack (records, pipeline, order book, venues).
+
+## Running the server
+
+```bash
+cargo build --release -p polaris-broadcast --features bin
+target/release/polaris-broadcast config.yaml
+```
+
+The server runs until SIGINT or SIGTERM and exits with code 0. It exits with code 1 and one line on stderr when the config is refused, the listen address cannot be bound, the replay file cannot be read, or the exchange refuses the login as not authorized. Code 2 is a wrong command line.
+
+Logs go to stderr. `RUST_LOG` sets the filter and the default is `warn`; `RUST_LOG=info` adds logins, disconnects and upstream session changes. With an `observability` block, logs are JSON lines on stdout at `info`.
+
+After a restart the server logs in upstream from sequence 1 and stores the session again. Clients may log in meanwhile. A client that asks for a sequence that is not stored yet is accepted and waits for it.
+
+## Config
+
+[`config.example.yaml`](config.example.yaml) has every key. An unknown key at any level is an error, and so is a value the server cannot run with.
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `upstream.kind` | yes | | `live` for an exchange, `replay` for a file |
+| `upstream.endpoint` | `live` | | exchange address as `ip:port` |
+| `upstream.login.username`, `upstream.login.password` | `live` | | exchange credentials, at most 6 and 10 bytes |
+| `upstream.path` | `replay` | | file of length-prefixed messages (`.bin`, `.itch`), the same in gzip (`.gz`), or a capture container. A pcap file is refused |
+| `listen` | yes | | address clients connect to, as `ip:port` |
+| `accounts` | yes | | list of `username` (at most 6 bytes) and `password` (at most 10), printable ASCII, case ignored |
+| `capacity.messages`, `capacity.bytes` | no | 32,000,000 and 1 GiB | memory reserved for one session, see Memory |
+| `max_connections` | no | 256 | open connections, logged in or not. Must be above the number of accounts |
+| `heartbeat_interval` | no | `1s` | Server Heartbeat after this long without a write to a client |
+| `client_timeout` | no | `15s` | a logged-in client that sent nothing for this long is closed |
+| `login_timeout` | no | `30s` | a connection that has not logged in after this long is closed |
+| `session_retry` | no | `30s` | wait before the next upstream login after End of Session or a rejected session |
+| `observability` | no | | metrics exporter, the same block as `datafeed`. Needs the `exporter` feature |
+
+A replay file is stored once, numbered from 1, and its session ends with the file: a client receives the file's messages and then End of Session.
+
+## Accounts and credentials
+
+1. The exchange login and the account passwords are in the config file in plain text. Make it readable by the server's user only (`chmod 600`).
+2. The exchange credentials are sent on the upstream login only. A downstream account is checked locally and is never sent upstream.
+3. Passwords are not written to a log line, an error message or a metric.
+4. An account has one connection. A second login on an account closes its first connection, so a client that lost its socket can log in again at once.
+
+## Network
+
+SoupBinTCP has no encryption: the login and the data cross the network in the clear, upstream and downstream. Listen on a private network or a loopback address, and reach the exchange over the line it provides.
+
+## Memory
+
+The whole session is in memory until the next one starts. Each message takes its payload plus 3 bytes, and the index takes 8 bytes per 64 messages.
+
+`capacity` is reserved when the server starts. Pages are used only as messages arrive. A value larger than the session costs address space and no resident memory. When a session outgrows the reservation the store grows by copying, which pauses delivery once for the length of the copy and is logged at `warn`. Size `capacity.bytes` to the busiest day you expect, in messages times the mean payload plus 3.
+
+A client adds about 1 KiB of buffers plus its kernel socket buffers. The server does not copy the data per client. A slow client has an older position in the store.
+
+## Metrics
+
+With the `exporter` feature and an `observability` block the server exports:
+
+| Metric | Kind | Labels |
+| --- | --- | --- |
+| `broadcast.clients` | gauge, open client connections | none |
+| `broadcast.logins` | counter | `outcome` |
+| `broadcast.disconnects` | counter | `cause` |
+| `broadcast.store.sequence` | gauge, newest stored sequence | none |
+| `broadcast.store.bytes` | gauge, bytes stored | none |
+| `broadcast.upstream.reconnects` | counter, upstream dials after the first | none |
+| `broadcast.client.lag` | gauge, stored messages not yet sent to the account | `account` |
+
+The gauges are set once per heartbeat interval.
+
+## Tests
+
+```bash
+cargo nextest run -p polaris-broadcast                      # library
+cargo nextest run -p polaris-broadcast --features bin       # plus config, socket loop and binary
+cargo nextest run -p polaris-broadcast --features exporter  # plus the exporter start
+cargo bench -p polaris-broadcast --bench fanout             # throughput in memory
+```
