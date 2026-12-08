@@ -6,8 +6,10 @@
 //! payloads pass through unread, so the server works for any venue that
 //! speaks `SoupBinTCP`.
 
+mod accounts;
 mod error;
 mod store;
 
+pub use accounts::{Account, AccountId, Accounts};
 pub use error::BroadcastError;
 pub use store::{Appended, Capacity, SequenceStore};
