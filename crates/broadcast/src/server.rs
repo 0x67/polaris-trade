@@ -13,7 +13,10 @@ use crate::{AccountId, Accounts, ClientSession, SequenceStore, SessionEvent, Ses
 /// Limits of a [`Server`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerLimits {
-    /// Most open connections, logged in or not.
+    /// Most open connections, logged in or not. Set it above the number of
+    /// accounts: the limit is checked before the login, so at the limit a
+    /// client cannot replace its own dead connection until that one times
+    /// out.
     pub max_connections: usize,
     /// Timers and limits of every session.
     pub session: SessionLimits,

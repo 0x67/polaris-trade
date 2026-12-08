@@ -250,6 +250,22 @@ fn replaced_connection_frees_its_slot() {
 }
 
 #[test]
+fn close_in_the_login_poll_frees_the_slot() {
+    let mut rig = Rig::new(1, 1);
+    let (slot, client) = rig.connect(0);
+    let mut packets = login_request("DESK01", "secret", "", 1);
+    // Logout Request, read together with the login
+    packets.extend_from_slice(&[0, 1, b'O']);
+    rig.clients[client].send(&packets);
+
+    // the poll reports the login and asks to run again for the close
+    assert!(rig.poll(0));
+    assert!(rig.clients[client].is_dropped());
+    assert!(!rig.poll(0));
+    assert_eq!(rig.connect(0).0, slot, "the slot is free again");
+}
+
+#[test]
 fn poll_reports_pending_work() {
     const CAP: usize = 256 * 1024;
     let mut rig = Rig::new(8, 0);
@@ -259,6 +275,9 @@ fn poll_reports_pending_work() {
     }
     let behind = rig.connect(0).1;
     rig.clients[behind].send(&login_request("DESK01", "secret", "", 1));
+    // a later slot with nothing to do must not hide the work of an earlier one
+    let idle = rig.connect(0).1;
+    rig.clients[idle].send(&login_request("DESK02", "secret", "", 0));
 
     // behind with an open window: the poll stops at its send cap
     assert!(rig.poll(0));
