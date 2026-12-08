@@ -14,7 +14,7 @@ Its dependencies are the SoupBinTCP client crate for the codec, `thiserror` and 
 
 [[crates/broadcast/src/store.rs#SequenceStore]] stores every message of one upstream session in memory, in sequence order from 1, as finished Sequenced Data packets.
 
-The arena is one `Vec<u8>` of `Length | 'S' | payload` packets back to back, written by the client crate's `encode_packet`. A send to a client is then a slice of the arena, so the send path does not frame or copy each message, and a reader's position is a byte offset. Any source appends through [[crates/broadcast/src/store.rs#SequenceStore#append]]; the store never reads a payload and never does I/O.
+The arena is one `Vec<u8>` of `Length | 'S' | payload` packets back to back, written by the client crate's `encode_packet`. A send to a client is then a slice of the arena, so the send path does not frame or copy each message, and a reader's position is a byte offset. Any source appends through [[crates/broadcast/src/store.rs#SequenceStore#append]]; the store does not read payloads or do I/O.
 
 `append` takes the message's sequence. The next sequence is stored. A lower one was stored before and returns [[crates/broadcast/src/store.rs#Appended]] `Repeat` with the store unchanged. A higher one is a gap and returns `SequenceGap` with nothing stored, so stored sequences always match the upstream's and have no holes. Outside a live session `append` returns `NoSession`.
 
@@ -37,7 +37,9 @@ Unit tests in `src/store/tests.rs` and one allocation test cover the store. All 
 - `reads_back_from_any_sequence`: 200 messages of varying length; a read from sequences 1, 64, 65, 128, 129 and 200 returns that message to the newest; the next sequence reads empty and the one after has no offset.
 - `arena_is_sequenced_data_packets`: the arena bytes are `Length, 'S', payload` per message.
 - `offset_and_sequence_agree`: `sequence_at(offset_of(n))` is `n` across three index entries, and an offset inside a message maps to the next one.
-- `repeat_is_dropped`, `gap_is_refused`, `oversized_payload_is_refused`: the store is unchanged after each.
+- `offsets_past_the_end_read_as_the_end`: an offset at or past the end, on an empty and on a filled store, reads empty and maps to the next sequence.
+- `repeat_is_dropped`, `gap_is_refused`, `oversized_payload_is_refused`: the store is unchanged after each, and after the refused payload the index still finds message 65.
 - `append_needs_a_live_session`, `new_session_restarts_at_one`: the session boundary, the epoch and reading a session after it ended.
-- `growth_keeps_every_message`: a store reserved for 4 messages takes 100 and logs one `warn`.
+- `growth_keeps_every_message`: a store reserved for 4 messages takes 100 and logs one `warn`; a second session that grows again logs one more.
+- `no_warning_inside_capacity`: 1,000 messages inside the reservation log none.
 - `tests/store_alloc.rs` `append_inside_capacity_does_not_allocate`: 10,000 appends inside the reserved capacity do not allocate, counted by a replacement global allocator in its own test target.

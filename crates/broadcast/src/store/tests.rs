@@ -92,6 +92,22 @@ fn offset_and_sequence_agree() {
 }
 
 #[test]
+fn offsets_past_the_end_read_as_the_end() {
+    let empty = store_with(0);
+    let full = store_with(130);
+
+    for (store, next) in [(&empty, 1), (&full, 131)] {
+        for offset in [store.end_offset(), store.end_offset() + 1, u64::MAX] {
+            assert_eq!(store.sequence_at(offset), next, "offset {offset}");
+            assert_eq!(store.read_from(offset), b"", "offset {offset}");
+        }
+    }
+    // inside the last message of an index entry, and inside the newest one
+    assert_eq!(full.sequence_at(full.offset_of(64).unwrap() + 1), 65);
+    assert_eq!(full.sequence_at(full.offset_of(130).unwrap() + 1), 131);
+}
+
+#[test]
 fn repeat_is_dropped() {
     let mut store = store_with(10);
     let end = store.end_offset();
@@ -163,6 +179,13 @@ fn oversized_payload_is_refused() {
     );
     assert_eq!(store.next_sequence(), 1);
     assert_eq!(store.end_offset(), 0);
+
+    // the refusal left no index entry behind
+    for sequence in 1..=65 {
+        store.append(sequence, &payload(sequence)).expect("append");
+    }
+    let offset = store.offset_of(65).expect("stored sequence");
+    assert_eq!(payloads(store.read_from(offset)), [payload(65)]);
 }
 
 #[test]
@@ -178,8 +201,14 @@ fn new_session_restarts_at_one() {
     assert_eq!(store.epoch(), epoch + 1);
     assert!(!store.ended());
 
-    assert_eq!(store.append(1, b"first").unwrap(), Appended::Stored);
-    assert_eq!(payloads(store.read_from(0)), [b"first".to_vec()]);
+    // 5-byte payloads put message 65 at another offset than in the first
+    // session, so an index entry left over from it would read wrong
+    for sequence in 1..=70 {
+        assert_eq!(store.append(sequence, b"again").unwrap(), Appended::Stored);
+    }
+    assert_eq!(store.offset_of(65), Some(64 * 8));
+    assert_eq!(store.sequence_at(64 * 8), 65);
+    assert_eq!(payloads(store.read_from(0)).len(), 70);
 }
 
 /// Counts `warn` events; the store opens no span.
@@ -209,26 +238,48 @@ impl Subscriber for WarnCounter {
     fn exit(&self, _span: &span::Id) {}
 }
 
+// `warn` events logged while `run` executes
+fn warnings_during(run: impl FnOnce()) -> usize {
+    let warnings = Arc::new(AtomicUsize::new(0));
+    tracing::subscriber::with_default(WarnCounter(Arc::clone(&warnings)), run);
+    warnings.load(Ordering::Relaxed)
+}
+
 #[test]
 fn growth_keeps_every_message() {
-    let warnings = Arc::new(AtomicUsize::new(0));
     let mut store = SequenceStore::with_capacity(Capacity {
         messages: 4,
         bytes: 4 * 16,
     });
 
-    tracing::subscriber::with_default(WarnCounter(Arc::clone(&warnings)), || {
+    let warnings = warnings_during(|| {
         store.start_session(SESSION);
         for sequence in 1..=100 {
             store.append(sequence, &payload(sequence)).expect("append");
         }
     });
-
     let want: Vec<_> = (1..=100).map(payload).collect();
     assert_eq!(payloads(store.read_from(0)), want);
     assert_eq!(
         store.offset_of(100).map(|o| store.sequence_at(o)),
         Some(100)
     );
-    assert_eq!(warnings.load(Ordering::Relaxed), 1, "one warn per session");
+    assert_eq!(warnings, 1, "one warn per session");
+
+    // the next session outgrows the larger store and warns once more
+    let warnings = warnings_during(|| {
+        store.start_session(*b"SESSION002");
+        for sequence in 1..=2000 {
+            store.append(sequence, &payload(sequence)).expect("append");
+        }
+    });
+    assert_eq!(warnings, 1, "one warn in the second session");
+}
+
+#[test]
+fn no_warning_inside_capacity() {
+    let warnings = warnings_during(|| {
+        store_with(1000);
+    });
+    assert_eq!(warnings, 0);
 }

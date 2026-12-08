@@ -4,6 +4,8 @@
 //! send to a client is a slice of it with no framing and no copy per message.
 //! A reader keeps a byte offset into the arena as its position.
 
+use std::fmt;
+
 use client_soupbintcp::{PacketType, wire};
 
 use crate::BroadcastError;
@@ -48,7 +50,6 @@ pub enum Appended {
 /// payload and does no I/O. [`epoch`](Self::epoch) changes on every
 /// [`start_session`](Self::start_session), so a reader holding an offset from
 /// an earlier session can tell that the offset is stale.
-#[derive(Debug)]
 pub struct SequenceStore {
     // upstream session id, space padded; `None` before the first session
     session: Option<[u8; 10]>,
@@ -59,6 +60,19 @@ pub struct SequenceStore {
     next_sequence: u64,
     ended: bool,
     grew: bool,
+}
+
+// a derived `Debug` would print the whole arena, a gigabyte on a full day
+impl fmt::Debug for SequenceStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SequenceStore")
+            .field("session", &self.session)
+            .field("epoch", &self.epoch)
+            .field("next_sequence", &self.next_sequence)
+            .field("ended", &self.ended)
+            .field("arena_bytes", &self.arena.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SequenceStore {
@@ -99,7 +113,9 @@ impl SequenceStore {
         self.ended = self.session.is_some();
     }
 
-    /// Store `payload` as message `sequence` of the live session.
+    /// Store `payload` as message `sequence` of the live session. A sequence
+    /// below [`next_sequence`](Self::next_sequence), 0 included, is a
+    /// [`Appended::Repeat`].
     ///
     /// # Errors
     ///
