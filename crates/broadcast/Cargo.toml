@@ -22,6 +22,12 @@ default = []
 # payloads without reading them.
 client-soupbintcp = { workspace = true }
 thiserror = { workspace = true }
+# one `warn` when a session outgrows the store's reserved capacity
+tracing = { workspace = true }
+
+[dev-dependencies]
+# counts allocations per append in tests/store_alloc.rs
+allocation-counter = { workspace = true }
 
 [lints]
 workspace = true

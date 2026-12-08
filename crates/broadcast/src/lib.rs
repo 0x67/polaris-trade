@@ -7,5 +7,7 @@
 //! speaks `SoupBinTCP`.
 
 mod error;
+mod store;
 
 pub use error::BroadcastError;
+pub use store::{Appended, Capacity, SequenceStore};
