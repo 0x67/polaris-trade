@@ -14,9 +14,11 @@ const PASSWORD_LEN: usize = 10;
 /// One downstream login. `Debug` prints the password as `[REDACTED]`.
 #[derive(Clone)]
 pub struct Account {
-    /// User name, at most 6 ASCII bytes; case does not matter.
+    /// User name, at most 6 printable ASCII bytes with no space inside; case
+    /// does not matter.
     pub username: String,
-    /// Password, at most 10 ASCII bytes; case does not matter.
+    /// Password, at most 10 printable ASCII bytes with no space inside; case
+    /// does not matter.
     pub password: String,
 }
 
@@ -60,7 +62,8 @@ impl Accounts {
     /// # Errors
     ///
     /// [`BroadcastError::InvalidAccount`] for an empty user name or password,
-    /// a user name over 6 bytes, a password over 10 bytes, a non-ASCII field,
+    /// a user name over 6 bytes, a password over 10 bytes, a field with a
+    /// byte outside printable ASCII or a space inside,
     /// a user name that repeats an earlier one (case ignored), or more than
     /// 65536 accounts.
     pub fn new(accounts: &[Account]) -> Result<Self, BroadcastError> {
@@ -83,7 +86,7 @@ impl Accounts {
             }
 
             entries.push(Entry {
-                name: account.username.trim().to_ascii_uppercase(),
+                name: account.username.trim_matches(' ').to_ascii_uppercase(),
                 username,
                 password,
             });
@@ -129,29 +132,30 @@ impl Accounts {
 // why a field is refused, worded per field so the error names it
 struct Refusals {
     empty: &'static str,
-    not_ascii: &'static str,
+    not_printable: &'static str,
     too_long: &'static str,
 }
 
 const USERNAME: Refusals = Refusals {
     empty: "user name is empty",
-    not_ascii: "user name is not ASCII",
+    not_printable: "user name must be printable ASCII with no space inside",
     too_long: "user name is longer than 6 bytes",
 };
 const PASSWORD: Refusals = Refusals {
     empty: "password is empty",
-    not_ascii: "password is not ASCII",
+    not_printable: "password must be printable ASCII with no space inside",
     too_long: "password is longer than 10 bytes",
 };
 
 // `text` trimmed, upper-cased and space padded to the login field width `N`
 fn padded<const N: usize>(text: &str, refusals: &Refusals) -> Result<[u8; N], &'static str> {
-    let text = text.trim();
+    // spaces only: a tab or a line break is a fault in the field, not padding
+    let text = text.trim_matches(' ');
     if text.is_empty() {
         return Err(refusals.empty);
     }
-    if !text.is_ascii() {
-        return Err(refusals.not_ascii);
+    if !text.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(refusals.not_printable);
     }
     if text.len() > N {
         return Err(refusals.too_long);
@@ -201,6 +205,12 @@ mod tests {
         assert_eq!(accounts.check("DESK01", "other"), None);
         assert_eq!(accounts.check("DESK01", ""), None);
         assert_eq!(accounts.check("DESK01", "s3cretpass1"), None);
+        // one wrong byte at either end of the password
+        assert_eq!(accounts.check("DESK01", "x3cretpass"), None);
+        assert_eq!(accounts.check("DESK01", "s3cretpasx"), None);
+        // a line break is not padding
+        assert_eq!(accounts.check("DESK02", "other\n"), None);
+        assert_eq!(accounts.check("DESK0\t", "other"), None);
     }
 
     #[test]
@@ -218,8 +228,22 @@ mod tests {
             ),
             (vec![account("  ", "pw")], "user name is empty"),
             (vec![account("USER", "")], "password is empty"),
-            (vec![account("US\u{e9}R", "pw")], "user name is not ASCII"),
-            (vec![account("USER", "p\u{e4}ss")], "password is not ASCII"),
+            (
+                vec![account("US\u{e9}R", "pw")],
+                "user name must be printable ASCII with no space inside",
+            ),
+            (
+                vec![account("A\nB", "pw")],
+                "user name must be printable ASCII with no space inside",
+            ),
+            (
+                vec![account("USER", "p\u{e4}ss")],
+                "password must be printable ASCII with no space inside",
+            ),
+            (
+                vec![account("USER", "pa ss")],
+                "password must be printable ASCII with no space inside",
+            ),
             (
                 vec![account("Desk01", "one"), account("DESK01", "two")],
                 "user name is already in the list",
