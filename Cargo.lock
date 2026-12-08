@@ -1826,8 +1826,10 @@ dependencies = [
 name = "polaris-broadcast"
 version = "0.8.1"
 dependencies = [
+ "allocation-counter",
  "polaris-client-soupbintcp",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
