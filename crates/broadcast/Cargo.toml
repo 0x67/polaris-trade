@@ -1,0 +1,27 @@
+[package]
+name = "polaris-broadcast"
+description = "SoupBinTCP rebroadcast server: stores one upstream session and replays it to many clients"
+version = "0.8.1" # x-release-please-version
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+# no release archive: the installers ship the datafeed binary only
+[package.metadata.dist]
+dist = false
+
+[features]
+default = []
+
+[dependencies]
+# The SoupBinTCP packet codec and its error. The crate depends on nothing of
+# the feed stack (records, pipeline, order book, venues): it forwards message
+# payloads without reading them.
+client-soupbintcp = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

@@ -237,7 +237,7 @@ The `cfg_attr(not(test), ...)` form leaves unit-test code free to print. Restric
 1. `cargo clippy --workspace --all-targets --features <features> -- -D warnings`: must pass
 2. `cargo nextest run --workspace --features <features>`: must pass
 3. `cargo clippy -p polaris-client-soupbintcp --all-targets --features tokio,compressed,observability -- -D warnings` and `cargo nextest run -p polaris-client-soupbintcp --features tokio,compressed,observability`: both must pass. `<features>` leaves `polaris-client-soupbintcp/compressed` out, because the feature is a compile-time switch that changes the client's wire format for every dependent, so steps 1 and 2 do not compile the client's `compressed` code
-4. `cargo check -p polaris-venue-nasdaq`, `cargo check -p polaris-orderbook` and `cargo check -p polaris-pipeline`, one command each: all must pass. `<features>` turns on `polaris-orderbook/testing`, `polaris-pipeline/tz`, `polaris-pipeline/testing` and `polaris-venue-nasdaq/adapter`, so steps 1 and 2 never build these three members with default features. A member built alone resolves to its default features
+4. `cargo check -p polaris-venue-nasdaq`, `cargo check -p polaris-orderbook`, `cargo check -p polaris-pipeline` and `cargo check -p polaris-broadcast`, one command each: all must pass. `<features>` turns on `polaris-orderbook/testing`, `polaris-pipeline/tz`, `polaris-pipeline/testing` and `polaris-venue-nasdaq/adapter`, so steps 1 and 2 never build the first three members with default features. A member built alone resolves to its default features. `polaris-broadcast` is checked alone because hosts embed it without the rest of the workspace; `cargo tree -p polaris-broadcast -e normal` must list no `polaris-datafeed`, `polaris-pipeline`, `polaris-orderbook`, `polaris-events` or `polaris-venue-*` crate
 5. `cargo test --doc --workspace`: must pass
 6. `lat check`: must pass
 7. `rg -n '(REQ|TASK|AC)-' -g '*.rs' crates`: must be empty
@@ -267,7 +267,7 @@ Local hooks are the fast feedback loop; CI is the backstop for anyone who bypass
 
 # Releases
 
-release-please drives one version for all twenty-five members and tags the repository `vX.Y.Z`.
+release-please drives one version for all twenty-six members and tags the repository `vX.Y.Z`.
 
 - Changelog sections group by commit type (Features, Bug fixes, CI, and so on). A scope that names a crate directory (`events`, `pipeline`, `soupbintcp`) puts a bold crate prefix on the entry. A change that touches no crate uses the area it belongs to (`release`, `deps`, `lat`, `workspace`).
 - `.github/workflows/release-please.yml` is the release-please caller. It creates each Release as a draft and pushes the tag at once (`draft` and `force-tag-creation` in `release-please-config.json`).

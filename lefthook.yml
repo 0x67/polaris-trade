@@ -84,11 +84,12 @@ pre-push:
       run: cargo nextest run -p polaris-client-soupbintcp --features tokio,compressed,observability
 
     check-member-defaults:
-      # the feature list above turns on features of these three members, so the
-      # clippy and nextest commands never build them with default features.
-      # A member built alone resolves to its defaults. Same checks as the CI
-      # member-defaults job.
-      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline
+      # the feature list above turns on features of the first three members, so
+      # the clippy and nextest commands never build them with default features.
+      # A member built alone resolves to its defaults. polaris-broadcast is
+      # checked alone because hosts embed it without the rest of the workspace.
+      # Same checks as the CI member-defaults job.
+      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast
 
     datafeed-embedded:
       # polaris-datafeed without `bin`, with the C ABI crate that embeds it, as

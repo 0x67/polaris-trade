@@ -48,12 +48,16 @@ jobs:
         cargo clippy -p polaris-client-soupbintcp --all-targets --locked --features tokio,compressed,observability -- -D warnings
         cargo nextest run -p polaris-client-soupbintcp --locked --features tokio,compressed,observability
 
-  # each of these three members alone with default features, one per command.
-  # No job above builds them that way. The rust-features list turns on
-  # features of all three. In the rust job feature unification turns on
+  # each of these members alone with default features, one per command.
+  # No job above builds the first three that way. The rust-features list turns
+  # on features of all three. In the rust job feature unification turns on
   # polaris-venue-nasdaq/adapter and polaris-orderbook/testing through
   # polaris-datafeed, and tz and testing of polaris-pipeline through
   # dev-dependencies of polaris-venue-nasdaq and polaris-replay.
+  # polaris-broadcast is built alone because hosts embed it without the feed
+  # stack, and the job fails when its dependency tree holds the datafeed,
+  # pipeline, order book, record or a venue crate. The tree goes to a file
+  # first, for the reason the datafeed-embedded job gives.
   member-defaults:
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
@@ -61,6 +65,9 @@ jobs:
         cargo check -p polaris-venue-nasdaq --locked
         cargo check -p polaris-orderbook --locked
         cargo check -p polaris-pipeline --locked
+        cargo check -p polaris-broadcast --locked
+        cargo tree -p polaris-broadcast --locked -e normal --prefix none > broadcast-tree.txt
+        if grep -E '^polaris-(datafeed|pipeline|orderbook|events|venue-)' broadcast-tree.txt; then echo "polaris-broadcast depends on the feed stack"; exit 1; fi
 
   # polaris-datafeed without `bin`: the embedded build links no signal handler
   # or subscriber install, and the host_process test proves a session leaves
