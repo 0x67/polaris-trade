@@ -69,16 +69,16 @@ impl Rig {
         }
     }
 
+    fn at(&self, ms: u64) -> Instant {
+        self.start + Duration::from_millis(ms)
+    }
+
     /// One poll at `ms` on a host that reports every socket ready, as a
     /// busy-poll loop does.
     fn poll(&mut self, ms: u64) -> Option<SessionEvent> {
         self.session.mark_readable();
         self.session.mark_writable();
-        self.session.poll(
-            self.start + Duration::from_millis(ms),
-            &self.store,
-            &self.accounts,
-        )
+        self.session.poll(self.at(ms), &self.store, &self.accounts)
     }
 
     /// Poll at `ms` until a poll writes nothing; returns everything written.
@@ -545,6 +545,7 @@ fn blocked_client_keeps_offset_and_buffers_nothing() {
     });
     assert_eq!(polls.count_total, 0, "a blocked session allocated");
     assert_eq!(rig.session.offset(), offset);
+    assert!(!rig.session.has_work(&rig.store), "blocked, not busy");
     assert_eq!(rig.client.take_written(), b"");
 
     rig.client.set_window(usize::MAX);
@@ -583,6 +584,160 @@ fn replay_is_capped_per_poll() {
     rig.poll(1);
     assert_eq!(rig.client.take_written().len(), CAP);
     assert_eq!(rig.session.offset(), Some(2 * CAP as u64));
+
+    // the socket took everything, so no readiness report follows: the
+    // session has to say that it stopped at the cap
+    assert!(rig.session.has_work(&rig.store));
+    rig.drain(2);
+    assert_eq!(rig.session.offset(), Some(rig.store.end_offset()));
+    assert!(!rig.session.has_work(&rig.store));
+}
+
+#[test]
+fn client_input_is_bounded_per_poll() {
+    const HEARTBEATS: usize = 3000;
+    let mut rig = Rig::new(1);
+    rig.login(0);
+    for _ in 0..HEARTBEATS {
+        rig.send_packet(PacketType::ClientHeartbeat, &[]);
+    }
+
+    // four reads into a 1024-byte buffer; after the first, one byte of a
+    // split packet stays in it
+    assert_eq!(rig.poll(1), None);
+    assert_eq!(rig.client.unread(), HEARTBEATS * 3 - (1024 + 3 * 1023));
+    assert!(rig.session.has_work(&rig.store));
+
+    // a host polls again for as long as the session says so
+    let mut polls = 0;
+    while rig.session.has_work(&rig.store) {
+        assert_eq!(rig.poll(2), None);
+        polls += 1;
+    }
+    assert_eq!(rig.client.unread(), 0);
+    assert!(polls < 10, "{polls} polls");
+    assert!(!rig.session.is_closed());
+}
+
+#[test]
+fn next_deadline_rows() {
+    let mut rig = Rig::new(3);
+    assert_eq!(
+        rig.session.next_deadline(),
+        Some(rig.at(30_000)),
+        "login timeout"
+    );
+
+    rig.login(0);
+    assert_eq!(rig.session.next_deadline(), Some(rig.at(1000)), "heartbeat");
+
+    // data the socket does not take: no heartbeat is due, and a deadline in
+    // the past would make a parked host spin
+    rig.client.set_window(0);
+    rig.append(4..=5);
+    rig.poll(500);
+    rig.poll(2000);
+    assert_eq!(rig.session.next_deadline(), Some(rig.at(15_000)));
+
+    rig.client.set_window(usize::MAX);
+    rig.drain(2500);
+    assert_eq!(rig.session.next_deadline(), Some(rig.at(3500)));
+
+    // a heartbeat the socket does not take
+    rig.client.set_window(0);
+    rig.poll(3500);
+    rig.poll(5000);
+    assert_eq!(rig.session.next_deadline(), Some(rig.at(15_000)));
+
+    assert_eq!(
+        rig.poll(15_000),
+        Some(SessionEvent::Closed(CloseCause::ClientTimeout))
+    );
+    assert_eq!(rig.session.next_deadline(), None);
+}
+
+#[test]
+fn login_restarts_the_timeout() {
+    let mut rig = Rig::new(1);
+    rig.send_login("DESK01", "secret", "", 1);
+    let event = rig.poll(20_000);
+    assert!(
+        matches!(event, Some(SessionEvent::LoggedIn { .. })),
+        "{event:?}"
+    );
+
+    // 20 s after accept is past the client timeout, which starts at login
+    assert_eq!(rig.poll(20_001), None);
+    assert_eq!(rig.poll(34_999), None);
+    assert_eq!(
+        rig.poll(35_000),
+        Some(SessionEvent::Closed(CloseCause::ClientTimeout))
+    );
+}
+
+#[test]
+fn partial_packet_counts_as_client_activity() {
+    let mut rig = Rig::new(1);
+    rig.login(0);
+
+    // the first byte of a length prefix
+    rig.client.send(&[0]);
+    assert_eq!(rig.poll(10_000), None);
+    assert_eq!(rig.poll(24_999), None);
+    assert_eq!(
+        rig.poll(25_000),
+        Some(SessionEvent::Closed(CloseCause::ClientTimeout))
+    );
+}
+
+#[test]
+fn transport_error_closes_with_io() {
+    let mut rig = Rig::new(1);
+    rig.login(0);
+
+    rig.client.break_transport();
+    assert_eq!(rig.poll(1), Some(SessionEvent::Closed(CloseCause::Io)));
+    assert!(rig.client.is_dropped());
+}
+
+#[test]
+fn rejected_client_that_never_reads_is_closed() {
+    let mut rig = Rig::new(1);
+    rig.client.set_window(0);
+    rig.send_login("DESK01", "wrong", "", 1);
+    assert_eq!(rig.poll(5000), None);
+
+    // what it still sends is read and dropped, and does not keep it open
+    rig.send_packet(PacketType::ClientHeartbeat, &[]);
+    assert_eq!(rig.poll(10_000), None);
+    assert_eq!(rig.client.unread(), 0);
+
+    // the client timeout runs from the reject
+    assert_eq!(rig.poll(19_999), None);
+    assert_eq!(
+        rig.poll(20_000),
+        Some(SessionEvent::Closed(CloseCause::NotAuthorized))
+    );
+    assert_eq!(rig.client.take_written(), b"");
+}
+
+#[test]
+fn unread_end_of_session_closes_after_the_client_timeout() {
+    let mut rig = Rig::new(2);
+    rig.login(1);
+    rig.send_packet(PacketType::ClientHeartbeat, &[]);
+    rig.drain(10_000);
+
+    rig.client.set_window(0);
+    rig.store.end_session();
+    assert_eq!(rig.poll(14_000), None);
+
+    // the timeout runs from End of Session, not from the last client bytes
+    assert_eq!(rig.poll(28_999), None);
+    assert_eq!(
+        rig.poll(29_000),
+        Some(SessionEvent::Closed(CloseCause::EndOfSession))
+    );
 }
 
 #[test]
@@ -629,11 +784,12 @@ fn waiting_client_gets_end_of_session() {
 
 #[test]
 fn new_session_closes_old_clients() {
-    let mut rig = Rig::new(100);
+    let mut rig = Rig::new(2);
     rig.login(0);
 
+    // longer than the old session, so the old offset is inside the new arena
     rig.store.start_session(*b"SESSION002");
-    rig.append(1..=5);
+    rig.append(1..=50);
     assert_eq!(
         rig.poll(1),
         Some(SessionEvent::Closed(CloseCause::SessionReset))

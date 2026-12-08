@@ -227,13 +227,31 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         }
     }
 
+    /// Whether another [`poll`](Self::poll) would make progress now, with no
+    /// new readiness report. A poll stops after 256 KiB of data and after
+    /// four reads, and a host that waits for readiness edges gets no new one
+    /// for bytes that were already there.
+    #[must_use]
+    pub fn has_work(&self, store: &SequenceStore) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let unsent = match self.state {
+            State::Streaming { offset } => offset < store.end_offset(),
+            _ => false,
+        };
+        self.readable || (self.writable && (unsent || !self.control.is_empty()))
+    }
+
     /// When [`poll`](Self::poll) must run next if nothing else wakes the
-    /// host: the next heartbeat or the running timeout. `None` once closed.
+    /// host: the running timeout, or the next heartbeat when that is sooner.
+    /// `None` once closed.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
         let (limit, _) = self.timeout()?;
         let timeout = self.idle_since.checked_add(limit);
-        if !self.logged_in() {
+        // a full socket takes no heartbeat: writable readiness wakes the host
+        if !self.logged_in() || !self.writable {
             return timeout;
         }
 
@@ -283,8 +301,14 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
     ) -> Option<SessionEvent> {
         let mut logged_in = None;
         for _ in 0..MAX_READS_PER_POLL {
-            if !self.readable || !self.reads_input() {
+            if !self.readable {
                 break;
+            }
+            // nothing a closing client sends is used, but it is still read:
+            // closing a socket with unread input resets the connection and
+            // drops what is queued to send
+            if matches!(self.state, State::Closing(_)) {
+                self.inbound.clear();
             }
             let Some(transport) = self.transport.as_mut() else {
                 break;
@@ -303,8 +327,9 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
                     break;
                 }
             };
-            // SAFETY: `StreamRecv` returns `Ok(n)` only after it initialised
-            // the first `n` bytes of the spare capacity it was given.
+            // SAFETY: `StreamRecv` returns `Ok(n)` only with `n` within the
+            // slice it was given, here the spare capacity, and after it
+            // initialised those `n` bytes.
             unsafe { self.inbound.set_len(self.inbound.len() + received) };
             if self.logged_in() {
                 self.idle_since = now;
@@ -317,7 +342,7 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         logged_in
     }
 
-    // input is read before login and while logged in, not while closing
+    // packets are handled before login and while logged in
     fn reads_input(&self) -> bool {
         matches!(self.state, State::AwaitingLogin) || self.logged_in()
     }

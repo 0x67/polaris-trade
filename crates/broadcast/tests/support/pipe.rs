@@ -1,7 +1,7 @@
 //! In-memory transport in place of a socket: the test feeds the bytes a peer
 //! sends, sets how many bytes each write accepts, and reads what was written.
 
-use std::{cell::RefCell, collections::VecDeque, mem, mem::MaybeUninit, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, io, mem, mem::MaybeUninit, rc::Rc};
 
 use transport_core::{StreamRecv, StreamTrySend, Transport, TransportError};
 
@@ -12,7 +12,15 @@ struct Shared {
     // most bytes one `try_send` accepts; 0 is a full socket
     window: usize,
     peer_closed: bool,
+    broken: bool,
     dropped: bool,
+}
+
+fn broken(stage: &'static str) -> TransportError {
+    TransportError::Io {
+        stage,
+        error: io::Error::other("broken pipe"),
+    }
 }
 
 /// The end the code under test owns.
@@ -46,6 +54,16 @@ impl PipeHandle {
         self.0.borrow_mut().window = bytes;
     }
 
+    /// Sent bytes the code under test has not read yet.
+    pub fn unread(&self) -> usize {
+        self.0.borrow().inbound.len()
+    }
+
+    /// Every read and write fails with an I/O error from now on.
+    pub fn break_transport(&self) {
+        self.0.borrow_mut().broken = true;
+    }
+
     /// The peer closes: reads fail once the sent bytes are consumed.
     pub fn close_peer(&self) {
         self.0.borrow_mut().peer_closed = true;
@@ -73,6 +91,9 @@ impl Transport for Pipe {
 unsafe impl StreamRecv for Pipe {
     fn recv_into(&mut self, dst: &mut [MaybeUninit<u8>]) -> Result<usize, TransportError> {
         let mut shared = self.0.borrow_mut();
+        if shared.broken {
+            return Err(broken("recv"));
+        }
         if shared.inbound.is_empty() && shared.peer_closed {
             return Err(TransportError::PeerClosed);
         }
@@ -88,6 +109,9 @@ unsafe impl StreamRecv for Pipe {
 impl StreamTrySend for Pipe {
     fn try_send(&mut self, buf: &[u8]) -> Result<usize, TransportError> {
         let mut shared = self.0.borrow_mut();
+        if shared.broken {
+            return Err(broken("send"));
+        }
         let count = buf.len().min(shared.window);
         shared.written.extend_from_slice(&buf[..count]);
         Ok(count)

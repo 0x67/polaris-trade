@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+#![warn(clippy::undocumented_unsafe_blocks)]
 //! `SoupBinTCP` rebroadcast server.
 //!
 //! One upstream `SoupBinTCP` session is stored as it arrives and served to many
