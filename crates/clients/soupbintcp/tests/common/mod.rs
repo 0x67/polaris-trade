@@ -13,7 +13,10 @@ use std::{
     time::Duration,
 };
 
-use client_soupbintcp::{SoupBinClientConfig, SoupBinEvent, SoupBinMessage};
+use client_soupbintcp::{
+    PacketType, SoupBinClientConfig, SoupBinEvent, SoupBinMessage,
+    wire::{self, LoginAccepted, LoginRequest},
+};
 #[cfg(feature = "compressed")]
 use flate2::{Compress, Compression, FlushCompress};
 
@@ -132,34 +135,47 @@ fn run(mut conn: MockConn, script: Vec<Srv>) {
     conn.await_close();
 }
 
-/// One logical packet: `Length[2 BE] + Type[1] + payload`.
+/// One logical packet, through the encoder the client uses.
 ///
 /// # Panics
 ///
-/// When payload does not fit `u16` length.
+/// When `ty` is not a protocol type byte or payload does not fit `u16` length.
 pub fn packet(ty: u8, payload: &[u8]) -> Vec<u8> {
-    let len = u16::try_from(1 + payload.len()).expect("packet fits u16 length");
-    let mut out = len.to_be_bytes().to_vec();
-    out.push(ty);
-    out.extend_from_slice(payload);
+    let ty = PacketType::try_from(ty).expect("protocol packet type");
+    let mut out = Vec::with_capacity(3 + payload.len());
+    wire::encode_packet(&mut out, ty, payload).expect("packet fits u16 length");
     out
 }
 
-/// `Login Accepted`: session left-justified in 10, sequence right-justified in 20.
+/// `Login Accepted` for `session` (up to 10 bytes) and `sequence`.
 pub fn login_accepted(session: &str, sequence: u64) -> Vec<u8> {
-    packet(b'A', format!("{session:<10}{sequence:>20}").as_bytes())
+    let mut id = [b' '; 10];
+    id[..session.len()].copy_from_slice(session.as_bytes());
+
+    let mut out = Vec::new();
+    wire::encode_login_accepted(
+        &mut out,
+        &LoginAccepted {
+            session: id,
+            sequence,
+        },
+    );
+    out
 }
 
 /// Login request [`config`] produces.
 pub fn login_request() -> Vec<u8> {
-    packet(
-        b'L',
-        format!(
-            "{:<6}{:<10}{:<10}{:>20}",
-            "user01", "pass12345", "sess001", 1
-        )
-        .as_bytes(),
-    )
+    let mut out = Vec::new();
+    wire::encode_login_request(
+        &mut out,
+        &LoginRequest {
+            username: "user01",
+            password: "pass12345",
+            requested_session: "sess001",
+            requested_sequence: 1,
+        },
+    );
+    out
 }
 
 /// Config every case starts from: quiet timers, small buffers.

@@ -85,7 +85,7 @@ impl<T: StreamRecv + StreamSend + AsyncReady> SoupBinClient<T> {
     /// client on error, closing socket.
     pub async fn connect(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
         let mut client = Self::new(transport, cfg);
-        client.session.queue_login(Instant::now())?;
+        client.session.queue_login(Instant::now());
         client.write_out().await?;
         client.login().await?;
         Ok(client)

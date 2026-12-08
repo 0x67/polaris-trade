@@ -1,13 +1,14 @@
 //! `SoupBinClientConfig`: login, heartbeat cadence and frame limits.
 //! Durations use `humantime_serde`, so config files write `"30s"`, not nanos.
 
+use core::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 /// Config for one `SoupBinClient` session. Every field defaults, so config
-/// file may omit any subset.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// file may omit any subset. `Debug` prints `[REDACTED]` for the password.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SoupBinClientConfig {
     /// Login user name, up to 6 ASCII bytes.
@@ -37,6 +38,22 @@ pub struct SoupBinClientConfig {
     pub decode_buf_capacity: usize,
 }
 
+impl fmt::Debug for SoupBinClientConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SoupBinClientConfig")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .field("requested_session", &self.requested_session)
+            .field("requested_sequence_number", &self.requested_sequence_number)
+            .field("login_timeout", &self.login_timeout)
+            .field("heartbeat_interval", &self.heartbeat_interval)
+            .field("heartbeat_timeout", &self.heartbeat_timeout)
+            .field("max_frame_size", &self.max_frame_size)
+            .field("decode_buf_capacity", &self.decode_buf_capacity)
+            .finish()
+    }
+}
+
 impl Default for SoupBinClientConfig {
     fn default() -> Self {
         Self {
@@ -50,5 +67,25 @@ impl Default for SoupBinClientConfig {
             max_frame_size: 64 * 1024,
             decode_buf_capacity: 64 * 1024,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_config_debug_redacts_password() {
+        let shown = format!(
+            "{:?}",
+            SoupBinClientConfig {
+                username: "user01".into(),
+                password: "hunter2pw".into(),
+                ..Default::default()
+            }
+        );
+        assert!(shown.contains("user01"), "{shown}");
+        assert!(shown.contains("[REDACTED]"), "{shown}");
+        assert!(!shown.contains("hunter2pw"), "{shown}");
     }
 }
