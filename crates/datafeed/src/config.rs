@@ -2,7 +2,7 @@
 //! (live socket or replay file), and which capture taps are on. Same shape
 //! drives both live and replay deployments; only `SourceConfig` changes.
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf};
 
 use client_soupbintcp::SoupBinClientConfig;
 use serde::{Deserialize, Serialize};
@@ -223,11 +223,22 @@ pub enum MetricsExporterConfig {
     /// OTLP push to a collector `endpoint`. `grpc` picks gRPC transport over
     /// the default HTTP/protobuf. Over HTTP the endpoint is the collector's
     /// base URL (`http://127.0.0.1:4318`) and `/v1/metrics` is appended to it;
-    /// over gRPC it is the collector address (`http://127.0.0.1:4317`).
+    /// over gRPC it is the collector address (`http://127.0.0.1:4317`). An
+    /// `https://` endpoint is checked against the OS certificate store.
     Otlp {
         endpoint: String,
         #[serde(default)]
         grpc: bool,
+        /// Request headers for a collector that wants a credential: header
+        /// name to the name of the environment variable holding its value.
+        /// The value is read at start, so no secret sits in the config file,
+        /// and a variable that is not set fails the start.
+        #[serde(default)]
+        header_env: BTreeMap<String, String>,
+        /// Resource attributes stamped on every exported metric, next to
+        /// `service.name`.
+        #[serde(default)]
+        resource: BTreeMap<String, String>,
     },
 }
 
