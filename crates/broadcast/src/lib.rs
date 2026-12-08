@@ -9,7 +9,7 @@
 //!
 //! | Feature | Enables |
 //! | --- | --- |
-//! | `bin` | [`config`], the YAML config of the `polaris-broadcast` binary |
+//! | `bin` | [`config`] and [`host`]: the YAML config and the socket loop of the standalone server |
 //! | `observability` | the metrics below through `metrics`, behind `transport_core::telemetry::metrics_enabled`, and the upstream client's own |
 //!
 //! | Metric | Kind | Labels |
@@ -30,6 +30,8 @@ mod accounts;
 #[cfg(feature = "bin")]
 pub mod config;
 mod error;
+#[cfg(feature = "bin")]
+pub mod host;
 mod obs;
 mod server;
 mod session;
