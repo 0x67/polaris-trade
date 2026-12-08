@@ -138,4 +138,6 @@ pub enum ConfigError {
     LiveTapDateSet { date: u32 },
     #[error("config requests observability but the crate was built without the `exporter` feature")]
     ObservabilityUnavailable,
+    #[error("observability header {header:?} reads environment variable {var:?}, which is not set")]
+    ObservabilityHeaderEnv { header: String, var: String },
 }
