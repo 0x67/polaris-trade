@@ -1,0 +1,51 @@
+# polaris-broadcast config. It holds the exchange login and every account
+# password, so only the user the server runs as should be able to read it
+# (chmod 600).
+
+upstream:
+  kind: live
+  endpoint: 10.0.0.1:9000
+  login:
+    username: USER01
+    password: change-me
+# A file of messages in place of an exchange:
+# upstream:
+#   kind: replay
+#   path: /data/session.bin
+
+# Clients connect here. Logins and data are not encrypted, so listen on a
+# private network.
+listen: 0.0.0.0:9100
+
+# One entry per consumer. A second login on an account closes its first
+# connection.
+accounts:
+  - username: DESK01
+    password: change-me
+  - username: DESK02
+    password: change-me2
+
+# Every key below is optional. The values shown are the defaults.
+
+# Memory reserved before the first message, for one session. `bytes` counts
+# each message's payload plus 3.
+capacity:
+  messages: 32000000
+  bytes: 1073741824
+# Open connections, logged in or not. Must be above the number of accounts.
+max_connections: 256
+# Server Heartbeat after this long without a write to a client.
+heartbeat_interval: 1s
+# A logged-in client that sent nothing for this long is closed.
+client_timeout: 15s
+# A connection that has not logged in after this long is closed.
+login_timeout: 30s
+# Wait before the next upstream login after End of Session or a rejected
+# session.
+session_retry: 30s
+
+# Metrics. Needs a binary built with `--features exporter`.
+# observability:
+#   exporter:
+#     kind: prometheus
+#     bind: 127.0.0.1:9464

@@ -127,7 +127,7 @@ signal-hook = { version = "0.3", optional = true }
 sha2 = { workspace = true }
 # YAML config loader (maintained serde_yaml fork, same API). Config parse only,
 # not a hot path. Extension picks the parser; JSON still loads.
-serde_norway = "0.9.42"
+serde_norway = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = [
   "rt-multi-thread",

@@ -15,6 +15,14 @@ dist = false
 
 [features]
 default = []
+# The YAML config of the standalone server. A host that embeds the library
+# leaves it off and builds the accounts, limits and upstream config in code.
+bin = [
+  "dep:serde",
+  "dep:serde_norway",
+  "dep:humantime-serde",
+  "dep:polaris-exporter",
+]
 # metrics through the `metrics` crate, recorded while the gate in
 # transport-core is on; also turns on the upstream client's session counters
 observability = [
@@ -30,6 +38,12 @@ observability = [
 # payloads without reading them.
 client-soupbintcp = { workspace = true }
 metrics = { workspace = true, optional = true }
+# the config file: YAML, durations written as "30s", and the `observability`
+# block every polaris binary shares
+serde = { workspace = true, optional = true }
+serde_norway = { workspace = true, optional = true }
+humantime-serde = { workspace = true, optional = true }
+polaris-exporter = { workspace = true, optional = true }
 thiserror = { workspace = true }
 # the stream traits a client session is generic over
 transport-core = { workspace = true }
@@ -46,6 +60,10 @@ metrics-util = { workspace = true }
 [[test]]
 name = "obs"
 required-features = ["observability"]
+
+[[test]]
+name = "config"
+required-features = ["bin"]
 
 # Custom harness (no criterion): the crate gains no dependency.
 # `cargo bench -p polaris-broadcast --bench fanout -- --test` smoke-runs it.

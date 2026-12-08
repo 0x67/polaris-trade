@@ -1827,10 +1827,14 @@ name = "polaris-broadcast"
 version = "0.8.1"
 dependencies = [
  "allocation-counter",
+ "humantime-serde",
  "metrics",
  "metrics-util",
  "polaris-client-soupbintcp",
+ "polaris-exporter",
  "polaris-transport-core",
+ "serde",
+ "serde_norway",
  "thiserror",
  "tracing",
 ]

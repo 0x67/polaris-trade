@@ -9,6 +9,7 @@
 //!
 //! | Feature | Enables |
 //! | --- | --- |
+//! | `bin` | [`config`], the YAML config of the `polaris-broadcast` binary |
 //! | `observability` | the metrics below through `metrics`, behind `transport_core::telemetry::metrics_enabled`, and the upstream client's own |
 //!
 //! | Metric | Kind | Labels |
@@ -26,6 +27,8 @@
 //! closes sets its account's lag to 0. The counters change with their event.
 
 mod accounts;
+#[cfg(feature = "bin")]
+pub mod config;
 mod error;
 mod obs;
 mod server;
