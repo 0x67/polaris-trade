@@ -24,7 +24,8 @@ fn partial_packet_held() {
 
 #[test]
 fn unknown_type_rejected() {
-    let buf = packet(b'?', b"x");
+    // length 2, then a type byte outside the protocol
+    let buf = [0u8, 2, b'?', b'x'];
     match parse_packet(&buf).unwrap_err() {
         SoupBinError::UnknownPacketType(b) => assert_eq!(b, b'?'),
         other => panic!("expected UnknownPacketType, got {other:?}"),

@@ -131,21 +131,20 @@ impl Session {
     /// [`SoupBinError::FrameTooLarge`] when `payload` passes 65534 bytes:
     /// `u16` length prefix counts type byte too.
     pub(crate) fn queue(&mut self, ty: PacketType, payload: &[u8]) -> Result<(), SoupBinError> {
-        let len = u16::try_from(1 + payload.len()).map_err(|_| SoupBinError::FrameTooLarge {
-            size: payload.len(),
-            max: usize::from(u16::MAX) - 1,
-        })?;
-        self.out.extend_from_slice(&len.to_be_bytes());
-        self.out.put_u8(ty as u8);
-        self.out.extend_from_slice(payload);
-        Ok(())
+        wire::encode_packet(&mut self.out, ty, payload)
     }
 
-    pub(crate) fn queue_login(&mut self, now: Instant) -> Result<(), SoupBinError> {
-        let payload = login_request(&self.cfg);
-        self.queue(PacketType::LoginRequest, &payload)?;
+    pub(crate) fn queue_login(&mut self, now: Instant) {
+        wire::encode_login_request(
+            &mut self.out,
+            &wire::LoginRequest {
+                username: &self.cfg.username,
+                password: &self.cfg.password,
+                requested_session: &self.cfg.requested_session,
+                requested_sequence: self.cfg.requested_sequence_number,
+            },
+        );
         self.login_deadline = now + self.cfg.login_timeout;
-        Ok(())
     }
 
     pub(crate) fn queue_heartbeat(&mut self) -> Result<(), SoupBinError> {
@@ -293,8 +292,9 @@ impl Session {
         while let Some((ty, bytes)) = self.take_packet()? {
             match ty {
                 PacketType::LoginAccepted => {
-                    let (session, sequence) = parse_login_accepted(&bytes)?;
-                    parse_ascii_field(&session)?.clone_into(&mut self.assigned_id);
+                    let wire::LoginAccepted { session, sequence } =
+                        wire::parse_login_accepted(&bytes)?;
+                    wire::parse_ascii_field(&session)?.clone_into(&mut self.assigned_id);
                     self.next_expected_sequence = sequence;
                     self.last_recv = now;
                     self.state = ClientState::Streaming;
@@ -390,7 +390,7 @@ impl<T: StreamRecv + StreamTrySend> SoupBinClient<T> {
     pub fn start(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
         let now = Instant::now();
         let mut client = Self::new(transport, cfg);
-        client.session.queue_login(now)?;
+        client.session.queue_login(now);
         client.session.flush(&mut client.transport, now)?;
         Ok(client)
     }
@@ -498,58 +498,6 @@ impl<T: StreamRecv + StreamTrySend> SoupBinClient<T> {
     }
 }
 
-/// Login payload: user (6), password (10), session (10) left-justified,
-/// sequence (20) right-justified, all space padded.
-fn login_request(cfg: &SoupBinClientConfig) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(6 + 10 + 10 + 20);
-    ascii_left_justify(&mut payload, &cfg.username, 6);
-    ascii_left_justify(&mut payload, &cfg.password, 10);
-    ascii_left_justify(&mut payload, &cfg.requested_session, 10);
-    ascii_right_justify(&mut payload, &cfg.requested_sequence_number.to_string(), 20);
-    payload
-}
-
-/// Append `s` left-justified in `width` bytes, space padded, cut when longer.
-fn ascii_left_justify(out: &mut Vec<u8>, s: &str, width: usize) {
-    let bytes = &s.as_bytes()[..s.len().min(width)];
-    out.extend_from_slice(bytes);
-    out.resize(out.len() + width - bytes.len(), b' ');
-}
-
-/// Append `s` right-justified in `width` bytes, space padded, keeping its tail.
-fn ascii_right_justify(out: &mut Vec<u8>, s: &str, width: usize) {
-    let bytes = &s.as_bytes()[s.len().saturating_sub(width)..];
-    out.resize(out.len() + width - bytes.len(), b' ');
-    out.extend_from_slice(bytes);
-}
-
-/// `Login Accepted` payload: session (10) then sequence (20, ASCII).
-fn parse_login_accepted(bytes: &[u8]) -> Result<([u8; 10], u64), SoupBinError> {
-    let short = || {
-        SoupBinError::ProtocolViolation(
-            "login accepted payload shorter than Session+SequenceNumber".into(),
-        )
-    };
-    let (session, rest) = bytes.split_first_chunk::<10>().ok_or_else(short)?;
-    let sequence = rest.get(..20).ok_or_else(short)?;
-    Ok((*session, parse_ascii_numeric(sequence)?))
-}
-
-fn parse_ascii_field(bytes: &[u8]) -> Result<&str, SoupBinError> {
-    std::str::from_utf8(bytes)
-        .map(str::trim)
-        .map_err(|_| SoupBinError::ProtocolViolation("non-ASCII field".into()))
-}
-
-fn parse_ascii_numeric(bytes: &[u8]) -> Result<u64, SoupBinError> {
-    let s = parse_ascii_field(bytes)?;
-    if s.is_empty() {
-        return Ok(0);
-    }
-    s.parse::<u64>()
-        .map_err(|_| SoupBinError::ProtocolViolation(format!("bad numeric field: {s:?}")))
-}
-
 #[cfg(test)]
 mod tests {
     use core::mem::MaybeUninit;
@@ -582,27 +530,6 @@ mod tests {
     }
 
     #[test]
-    fn queue_rejects_payload_past_length_prefix() {
-        let mut session = Session::new(SoupBinClientConfig::default());
-        session.queue(PacketType::ClientHeartbeat, &[]).unwrap();
-        let before = session.out.clone();
-        let max = usize::from(u16::MAX) - 1;
-
-        let result = session.queue(PacketType::UnsequencedData, &vec![7; max + 1]);
-        assert!(
-            matches!(result, Err(SoupBinError::FrameTooLarge { size, max: m }) if size == max + 1 && m == max),
-            "{result:?}"
-        );
-        assert_eq!(session.out, before, "rejected payload must queue nothing");
-
-        // largest payload still fits: length prefix 0xffff counts type byte
-        session
-            .queue(PacketType::UnsequencedData, &vec![7; max])
-            .unwrap();
-        assert_eq!(session.out[before.len()..][..2], [0xff, 0xff]);
-    }
-
-    #[test]
     fn next_deadline_skips_heartbeat_while_writes_queued() {
         let mut session = Session::new(SoupBinClientConfig {
             heartbeat_interval: Duration::from_millis(1),
@@ -632,21 +559,6 @@ mod tests {
         );
         let next = client.poll(late);
         assert!(matches!(next, Err(SoupBinError::EndOfSession)), "{next:?}");
-    }
-
-    #[test]
-    fn login_request_justifies_fields() {
-        let payload = login_request(&SoupBinClientConfig {
-            username: "user01".into(),
-            password: "pass12345".into(),
-            requested_session: "toolongsession".into(),
-            requested_sequence_number: 42,
-            ..Default::default()
-        });
-        let mut expected = b"user01pass12345 toolongses".to_vec();
-        expected.extend_from_slice(&[b' '; 18]);
-        expected.extend_from_slice(b"42");
-        assert_eq!(payload, expected);
     }
 
     // one-landing ingest is uncompressed branch only
