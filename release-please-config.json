@@ -151,6 +151,10 @@
         },
         {
           "type": "generic",
+          "path": "crates/exporter/Cargo.toml"
+        },
+        {
+          "type": "generic",
           "path": "crates/sources/websocket/Cargo.toml"
         }
       ]

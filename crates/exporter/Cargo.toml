@@ -1,0 +1,33 @@
+[package]
+name = "polaris-exporter"
+description = "Metrics exporter config and install shared by the polaris binaries"
+version = "0.8.1" # x-release-please-version
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# The install function and everything it links: the `observability` crate, a
+# tokio runtime for its background tasks and the metrics gate. Off, the crate
+# is the two config types, so a binary parses an `observability` block in
+# every build and refuses it at start when it cannot honor it.
+install = ["dep:observability", "dep:tokio", "dep:transport-core", "dep:thiserror"]
+
+[dependencies]
+serde = { workspace = true }
+
+# recorder and exporter; `metrics-otel` adds the OTLP metrics path next to the
+# default Prometheus one
+observability = { workspace = true, optional = true, features = ["metrics-otel"] }
+# the exporter's background tasks run on a runtime the install owns
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread"] }
+# the metrics gate every polaris crate reads, turned on after the install
+transport-core = { workspace = true, optional = true, features = ["observability"] }
+thiserror = { workspace = true, optional = true }
+
+[lints]
+workspace = true

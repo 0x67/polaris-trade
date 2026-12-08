@@ -1883,10 +1883,10 @@ dependencies = [
  "libloading",
  "metrics",
  "metrics-util",
- "observability",
  "plotters",
  "polaris-client-soupbintcp",
  "polaris-events",
+ "polaris-exporter",
  "polaris-format-mdc",
  "polaris-orderbook",
  "polaris-pipeline",
@@ -1923,6 +1923,17 @@ dependencies = [
 [[package]]
 name = "polaris-events"
 version = "0.8.1"
+
+[[package]]
+name = "polaris-exporter"
+version = "0.8.1"
+dependencies = [
+ "observability",
+ "polaris-transport-core",
+ "serde",
+ "thiserror",
+ "tokio",
+]
 
 [[package]]
 name = "polaris-format-mdc"
