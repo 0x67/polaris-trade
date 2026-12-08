@@ -1828,6 +1828,7 @@ version = "0.8.1"
 dependencies = [
  "allocation-counter",
  "polaris-client-soupbintcp",
+ "polaris-transport-core",
  "thiserror",
  "tracing",
 ]

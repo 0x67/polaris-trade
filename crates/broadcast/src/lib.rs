@@ -8,8 +8,10 @@
 
 mod accounts;
 mod error;
+mod session;
 mod store;
 
 pub use accounts::{Account, AccountId, Accounts};
 pub use error::BroadcastError;
+pub use session::{ClientSession, CloseCause, SessionEvent, SessionLimits};
 pub use store::{Appended, Capacity, SequenceStore};
