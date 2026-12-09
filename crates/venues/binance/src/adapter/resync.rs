@@ -9,7 +9,7 @@
 use md_events::{ControlKind, LevelAction, Price, RecordFlags, Side};
 
 use super::{BinanceAdapter, LevelRow, Stamp};
-use crate::wire::{RestDepth, WsLevel};
+use crate::codec::{RestDepth, WsLevel};
 
 /// Diffs held while waiting for a snapshot. Past this, the oldest drop: a
 /// fresh snapshot joins the newest diffs, and a stale one is refused anyway.

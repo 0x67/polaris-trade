@@ -13,7 +13,7 @@ use md_pipeline::{
 };
 use thiserror::Error;
 
-use crate::wire::{EventKind, QTY_SCALE, RestDepth, WsDepth, WsTrade};
+use crate::codec::{EventKind, QTY_SCALE, RestDepth, WsDepth, WsTrade};
 
 mod resync;
 
