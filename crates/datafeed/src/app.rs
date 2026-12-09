@@ -602,4 +602,41 @@ source:
             "no flag leaves config untouched"
         );
     }
+
+    // The client crate reads the stream, so its build decides: a build that
+    // cannot inflate refuses the config before any connect.
+    #[test]
+    fn zlib_login_follows_the_client_build() {
+        let sources = [
+            r#"{"kind":"live","endpoint":"127.0.0.1:1","soupbin":{"compression":"zlib"}}"#,
+            r#"{"kind":"live-dual","primary_endpoint":"127.0.0.1:1",
+                "secondary_endpoint":"127.0.0.1:2","soupbin":{"compression":"zlib"}}"#,
+        ];
+        for source in sources {
+            let loaded = DatafeedConfig::from_json(
+                &format!(
+                    r#"{{"venue":"nasdaq","venue_id":2,"session_midnight_ns":0,"source":{source}}}"#
+                ),
+                VenueRegistry::default(),
+            );
+
+            if client_soupbintcp::Compression::Zlib.is_available() {
+                let config = loaded.expect("zlib config loads");
+                let (SourceConfig::Live { soupbin, .. } | SourceConfig::LiveDual { soupbin, .. }) =
+                    config.source
+                else {
+                    panic!("live source expected: {source}");
+                };
+                assert_eq!(soupbin.compression, client_soupbintcp::Compression::Zlib);
+            } else {
+                assert!(
+                    matches!(
+                        loaded,
+                        Err(FeedError::Config(ConfigError::CompressionUnavailable))
+                    ),
+                    "{source}: {loaded:?}"
+                );
+            }
+        }
+    }
 }

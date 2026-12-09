@@ -1,8 +1,9 @@
 //! The inflater a session reads a zlib stream through.
 //!
-//! The `compressed` feature decides whether `flate2` is compiled in. The
-//! session's code is the same in both builds: without the feature the type
-//! has no value, so a session never holds one.
+//! The `compressed` feature decides whether `flate2` is compiled in. Without
+//! it the type has no value, so a session never holds one, and the receive
+//! path and both drivers are the same in both builds. Only `Session::new`
+//! picks its `Zlib` arm by feature.
 
 #[cfg(feature = "compressed")]
 pub(crate) use crate::compressed::CompressedReader as Inflater;

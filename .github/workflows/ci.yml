@@ -51,9 +51,11 @@ jobs:
   # polaris-broadcast is built and tested alone because hosts embed it without the feed
   # stack, and the job fails when its dependency tree holds the datafeed,
   # pipeline, order book, record or a venue crate. The tree goes to a file
-  # first, for the reason the datafeed-embedded job gives. The SoupBinTCP
-  # client is tested without `compressed`: every job above builds it with the
-  # feature, and only the build without it refuses a zlib stream.
+  # first, for the reason the datafeed-embedded job gives. The rust-features
+  # list turns on `compressed` for both crates below, so clippy runs here on
+  # the builds without it: polaris-broadcast with `bin`, and the SoupBinTCP
+  # client with `tokio`, whose tests the rust job runs with default features
+  # only.
   member-defaults:
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
@@ -66,6 +68,8 @@ jobs:
         cargo nextest run -p polaris-broadcast --locked
         cargo nextest run -p polaris-broadcast --locked --features bin
         cargo nextest run -p polaris-broadcast --locked --features observability
+        cargo clippy -p polaris-broadcast --locked --all-targets --features bin -- -D warnings
+        cargo clippy -p polaris-client-soupbintcp --locked --all-targets --features tokio -- -D warnings
         cargo nextest run -p polaris-client-soupbintcp --locked --features tokio
         cargo bench -p polaris-broadcast --locked --bench fanout -- --test
         cargo tree -p polaris-broadcast --locked -e normal --prefix none > broadcast-tree.txt

@@ -116,32 +116,17 @@ fn run_script(
             request.requested_sequence,
         ));
 
-        // the exchange's side of the connection; a flush ends a zlib block
+        // the exchange's side of the connection
         let socket = stream.try_clone().expect("second handle");
-        let mut out: Box<dyn Write> = match compression {
-            Compression::Plain => Box::new(socket),
-            Compression::Zlib => Box::new(ZlibEncoder::new(socket, flate2::Compression::fast())),
-        };
-
-        let mut bytes = Vec::new();
-        wire::encode_login_accepted(
-            &mut bytes,
-            &LoginAccepted {
-                session: SESSION,
-                sequence: leg.first,
-            },
-        );
-        out.write_all(&bytes).expect("login accepted");
-        out.flush().expect("login accepted");
-
-        released.recv_timeout(PATIENCE).expect("release");
-        bytes.clear();
-        for sequence in leg.first..=leg.last {
-            wire::encode_packet(&mut bytes, PacketType::SequencedData, &payload(sequence))
-                .expect("packet");
+        match compression {
+            Compression::Plain => send_leg(socket, leg, payload, released),
+            Compression::Zlib => send_leg(
+                ZlibEncoder::new(socket, flate2::Compression::fast()),
+                leg,
+                payload,
+                released,
+            ),
         }
-        out.write_all(&bytes).expect("messages");
-        out.flush().expect("messages");
 
         if index + 1 < legs.len() {
             // Close this side only and read to the server's close below. A
@@ -154,6 +139,30 @@ fn run_script(
         let _ = stream.read_to_end(&mut rest);
     }
     logins
+}
+
+// Login Accepted, then the leg's messages once released. Each flush ends a
+// zlib block, so the client can inflate what was written.
+fn send_leg<W: Write>(mut out: W, leg: &Leg, payload: fn(u64) -> Vec<u8>, released: &Receiver<()>) {
+    let mut bytes = Vec::new();
+    wire::encode_login_accepted(
+        &mut bytes,
+        &LoginAccepted {
+            session: SESSION,
+            sequence: leg.first,
+        },
+    );
+    out.write_all(&bytes).expect("login accepted");
+    out.flush().expect("login accepted");
+
+    released.recv_timeout(PATIENCE).expect("release");
+    bytes.clear();
+    for sequence in leg.first..=leg.last {
+        wire::encode_packet(&mut bytes, PacketType::SequencedData, &payload(sequence))
+            .expect("packet");
+    }
+    out.write_all(&bytes).expect("messages");
+    out.flush().expect("messages");
 }
 
 /// A [`Host`] that runs on its own thread until [`stop`](Self::stop).

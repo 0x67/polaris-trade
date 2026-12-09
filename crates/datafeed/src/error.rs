@@ -138,4 +138,9 @@ pub enum ConfigError {
     LiveTapDateSet { date: u32 },
     #[error("config requests observability but the crate was built without the `exporter` feature")]
     ObservabilityUnavailable,
+    #[error(
+        "source.soupbin.compression is zlib, and the SoupBinTCP client was built without its \
+         `compressed` feature"
+    )]
+    CompressionUnavailable,
 }

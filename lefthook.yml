@@ -81,9 +81,10 @@ pre-push:
       # checked and tested alone because hosts embed it without the rest of the
       # workspace, with `bin` alone for the binary that has no exporter, and with
       # `observability` alone for a host that embeds it and records metrics.
-      # The SoupBinTCP client is tested without `compressed`, the build that
-      # refuses a zlib stream. Same checks as the CI member-defaults job.
-      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin && cargo nextest run -p polaris-broadcast --features observability && cargo nextest run -p polaris-client-soupbintcp --features tokio
+      # The feature list turns on `compressed` for polaris-broadcast and the
+      # SoupBinTCP client, so both are linted here without it, and the client
+      # is tested without it. Same checks as the CI member-defaults job.
+      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin && cargo nextest run -p polaris-broadcast --features observability && cargo clippy -p polaris-broadcast --all-targets --features bin -- -D warnings && cargo clippy -p polaris-client-soupbintcp --all-targets --features tokio -- -D warnings && cargo nextest run -p polaris-client-soupbintcp --features tokio
 
     datafeed-embedded:
       # polaris-datafeed without `bin`, with the C ABI crate that embeds it, as

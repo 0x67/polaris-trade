@@ -91,8 +91,9 @@ Spec documents are not redistributed in this repository.
 ## Building and testing
 
 ```bash
-cargo nextest run -p client-soupbintcp
-cargo nextest run -p client-soupbintcp --features tokio,compressed,observability
+cargo nextest run -p polaris-client-soupbintcp
+cargo nextest run -p polaris-client-soupbintcp --features tokio
+cargo nextest run -p polaris-client-soupbintcp --features tokio,compressed,observability
 ```
 
 One protocol table (login accepted and rejected, login timeout, sequenced data, a burst of about 64 KiB in one server write, heartbeats both ways, heartbeat timeout, partial writes, logout, end of session, peer close) runs through the sync API over `MioTcp` and through the async API over tokio `TcpStream`, against a local mock server. With `compressed` the table runs twice, over the plain and over the zlib stream.

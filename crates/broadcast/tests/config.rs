@@ -131,12 +131,20 @@ accounts:
   - { username: DESK01, password: desk-pass }
 ";
 
-// The upstream key is apart from the listener's: clients stay on plain.
-#[cfg(feature = "compressed")]
+// The SoupBinTCP client reads the upstream, so its build decides, not this
+// crate's feature. The listener stays on plain either way.
 #[test]
-fn zlib_upstream_reaches_the_exchange_login() {
-    let config = BroadcastConfig::from_yaml(ZLIB_UPSTREAM).expect("config");
+fn zlib_upstream_follows_the_client_build() {
+    let loaded = BroadcastConfig::from_yaml(ZLIB_UPSTREAM);
 
+    if !client_soupbintcp::Compression::Zlib.is_available() {
+        assert_eq!(
+            loaded.expect_err("zlib the client cannot read").to_string(),
+            "invalid config: upstream.compression zlib needs a binary built with the `compressed` feature"
+        );
+        return;
+    }
+    let config = loaded.expect("config");
     let Upstream::Live {
         config: upstream, ..
     } = config.upstream
@@ -150,20 +158,6 @@ fn zlib_upstream_reaches_the_exchange_login() {
     assert_eq!(
         config.limits.session.compression,
         polaris_broadcast::Compression::Plain
-    );
-}
-
-// Refused at load: a host that started would fail every exchange login.
-#[cfg(not(feature = "compressed"))]
-#[test]
-fn zlib_upstream_is_refused_without_the_feature() {
-    let error = BroadcastConfig::from_yaml(ZLIB_UPSTREAM)
-        .expect_err("zlib without the feature")
-        .to_string();
-
-    assert_eq!(
-        error,
-        "invalid config: upstream.compression zlib needs a binary built with the `compressed` feature"
     );
 }
 

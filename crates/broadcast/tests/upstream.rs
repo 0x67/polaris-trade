@@ -499,24 +499,29 @@ fn stopped_driver_ignores_the_host() {
     assert_eq!(rig.step(3_600_000), UpstreamStep::Idle);
 }
 
-// Refused before the first dial: every login would fail the same way, and
-// the driver would reconnect without end.
-#[cfg(not(feature = "compressed"))]
+// A client that cannot read zlib is refused before the first dial: every
+// login would fail the same way, and the driver would reconnect without end.
+// The client crate's build decides, not this crate's feature.
 #[test]
-fn zlib_upstream_is_refused_without_the_feature() {
+fn zlib_login_follows_the_client_build() {
     let mut zlib = config();
     zlib.login.compression = client_soupbintcp::Compression::Zlib;
 
-    let refused = SoupBinUpstream::<Pipe>::new(zlib, Instant::now()).err();
-    assert!(
-        matches!(
-            refused,
-            Some(BroadcastError::Wire(
-                client_soupbintcp::SoupBinError::CompressionUnavailable
-            ))
-        ),
-        "{refused:?}"
-    );
+    let built = SoupBinUpstream::<Pipe>::new(zlib, Instant::now());
+    if client_soupbintcp::Compression::Zlib.is_available() {
+        assert!(built.is_ok(), "a client that reads zlib");
+    } else {
+        let refused = built.err();
+        assert!(
+            matches!(
+                refused,
+                Some(BroadcastError::Wire(
+                    client_soupbintcp::SoupBinError::CompressionUnavailable
+                ))
+            ),
+            "{refused:?}"
+        );
+    }
 }
 
 #[test]

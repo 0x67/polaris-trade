@@ -91,7 +91,7 @@ With the `exporter` feature and an `observability` block the server exports:
 | `broadcast.store.sequence` | gauge, newest stored sequence | none |
 | `broadcast.store.bytes` | gauge, bytes stored | none |
 | `broadcast.upstream.reconnects` | counter, upstream dials after the first | none |
-| `broadcast.client.lag` | gauge, stored messages not yet sent to the account | `account` |
+| `broadcast.client.lag` | gauge, stored messages not yet sent to the account. With `compression: zlib` it counts from the messages deflated, up to 32 KiB of them ahead of what the socket took | `account` |
 
 The gauges are set once per heartbeat interval.
 
