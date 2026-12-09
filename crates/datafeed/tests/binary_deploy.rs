@@ -290,19 +290,54 @@ fn binary_sends_metrics_and_logs_to_an_otlp_collector() {
             .any(|body| holds(body, "pipeline.records")),
         "the routed-record counter reaches the collector"
     );
-    assert!(
-        with_logs
-            .bodies("/v1/logs")
-            .iter()
-            .any(|body| holds(body, "feed session closed")),
-        "the session's last log line reaches the collector"
-    );
+    let logs = with_logs.bodies("/v1/logs");
+    for line in ["feed session started", "feed session closed"] {
+        assert!(
+            logs.iter().any(|body| holds(body, line)),
+            "`{line}` reaches the collector"
+        );
+    }
 
     let metrics_only = run("otlp_metrics_only", false);
     assert!(!metrics_only.bodies("/v1/metrics").is_empty());
     assert!(
         metrics_only.bodies("/v1/logs").is_empty(),
         "without `logs` the log lines stay on stdout"
+    );
+}
+
+// @lat: [[tests#Deployed binary#Binary sends the error that ends a run to the collector]]
+#[cfg(feature = "exporter")]
+#[test]
+fn binary_sends_the_error_that_ends_a_run_to_the_otlp_collector() {
+    use support::otlp::{Collector, holds};
+
+    let scratch = Scratch::new("otlp_error");
+    let missing = scratch.0.join("missing.bin");
+    let (config, _) = scratch.config("otlp_error", &missing, json!({}), 1);
+    let collector = Collector::start();
+    edit_config(&config, |config| {
+        config["observability"] = json!({"exporter": {
+            "kind": "otlp",
+            "endpoint": collector.endpoint(),
+            "logs": true,
+        }});
+    });
+
+    let run = binary(&config).output().expect("run datafeed");
+    assert!(!run.status.success(), "a missing replay file fails the run");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(stderr.lines().count(), 1, "one fatal line: {stderr}");
+    let error = stderr
+        .trim_end()
+        .strip_prefix("datafeed: ")
+        .expect("the fatal line names the binary");
+    assert!(
+        collector
+            .bodies("/v1/logs")
+            .iter()
+            .any(|body| holds(body, "feed run failed") && holds(body, error)),
+        "the collector gets the error stderr shows: {error}"
     );
 }
 
