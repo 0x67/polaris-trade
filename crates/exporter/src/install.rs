@@ -3,8 +3,9 @@
 use std::{collections::BTreeMap, io};
 
 use observability::{
-    MetricsConfig, MetricsExporter, ObsConfig, ObsGuard, OtlpConfig, OtlpMetricsConfig,
-    OtlpProtocol, PipelineConfig, PrometheusConfig, PrometheusHistograms,
+    LogSink, LogSinkKind, LoggingConfig, MetricsConfig, MetricsExporter, ObsConfig, ObsGuard,
+    OtlpConfig, OtlpMetricsConfig, OtlpProtocol, PipelineConfig, PrometheusConfig,
+    PrometheusHistograms,
 };
 use tokio::runtime::Runtime;
 
@@ -58,7 +59,8 @@ fn headers_from_env(
 
 /// Install the metrics recorder and exporter, then turn on the runtime gate in
 /// `transport_core::telemetry` that every polaris metric reads. Logs switch to
-/// JSON lines on stdout at `info`.
+/// JSON lines on stdout at `info`; an OTLP exporter with `logs` also sends
+/// them to its collector.
 ///
 /// `default_service_name` is the `service.name` of a config that sets none.
 /// `histogram_bounds` are the bucket bounds, in the unit the binary records,
@@ -80,6 +82,7 @@ pub fn install(
     let runtime = Runtime::new().map_err(InstallError::Runtime)?;
     let entered = runtime.enter();
 
+    let mut logging = LoggingConfig::default();
     let (otlp, exporter) = match &cfg.exporter {
         MetricsExporterConfig::Prometheus { bind } => (
             None,
@@ -94,25 +97,35 @@ pub fn install(
             grpc,
             header_env,
             resource,
-        } => (
-            Some(OtlpConfig {
-                endpoint: endpoint.clone(),
-                protocol: if *grpc {
-                    OtlpProtocol::Grpc
-                } else {
-                    OtlpProtocol::HttpProtobuf
-                },
-                headers: headers_from_env(header_env, |var| std::env::var(var).ok())?,
-                resource: resource.clone(),
-                ..OtlpConfig::default()
-            }),
-            MetricsExporter::Otlp(OtlpMetricsConfig {
-                histogram_bounds: histogram_bounds.to_vec(),
-            }),
-        ),
+            logs,
+        } => {
+            // stdout stays, so the lines are still there on the host
+            if *logs {
+                logging.sinks.push(LogSink {
+                    kind: LogSinkKind::Otlp,
+                    ..LogSink::default()
+                });
+            }
+            (
+                Some(OtlpConfig {
+                    endpoint: endpoint.clone(),
+                    protocol: if *grpc {
+                        OtlpProtocol::Grpc
+                    } else {
+                        OtlpProtocol::HttpProtobuf
+                    },
+                    headers: headers_from_env(header_env, |var| std::env::var(var).ok())?,
+                    resource: resource.clone(),
+                    ..OtlpConfig::default()
+                }),
+                MetricsExporter::Otlp(OtlpMetricsConfig {
+                    histogram_bounds: histogram_bounds.to_vec(),
+                }),
+            )
+        }
     };
 
-    // the default pipeline logs JSON lines on stdout at `info`
+    // the pipeline logs at `info`
     let guard = observability::init(ObsConfig {
         pipeline: PipelineConfig {
             service_name: cfg
@@ -120,6 +133,7 @@ pub fn install(
                 .clone()
                 .unwrap_or_else(|| default_service_name.to_string()),
             otlp,
+            logging: Some(logging),
             ..PipelineConfig::default()
         },
         metrics: Some(MetricsConfig {

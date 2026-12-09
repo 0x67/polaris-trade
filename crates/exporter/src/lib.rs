@@ -58,9 +58,13 @@ pub enum MetricsExporterConfig {
         /// and a variable that is not set fails the start.
         #[serde(default)]
         header_env: BTreeMap<String, String>,
-        /// Resource attributes stamped on every exported metric, next to
-        /// `service.name`.
+        /// Resource attributes stamped on every exported metric and log
+        /// record, next to `service.name`.
         #[serde(default)]
         resource: BTreeMap<String, String>,
+        /// Also send log records to this collector, next to the JSON lines
+        /// on stdout. `false` (default) keeps logs on stdout only.
+        #[serde(default)]
+        logs: bool,
     },
 }

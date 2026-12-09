@@ -59,3 +59,9 @@ compression: plain
 #   exporter:
 #     kind: prometheus
 #     bind: 127.0.0.1:9464
+# Or push them to an OTLP collector, with the log lines too (they still go to
+# stdout); the datafeed example lists every key.
+#   exporter:
+#     kind: otlp
+#     endpoint: http://127.0.0.1:4318
+#     logs: true
