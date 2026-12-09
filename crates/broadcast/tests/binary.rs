@@ -272,7 +272,8 @@ capacity: {{ messages: 20000, bytes: 2000000 }}
 
     // The listener reports a burst once, so after an accept that failed the
     // connections still queued get no report of their own. Out of
-    // descriptors, Linux leaves a connection queued and macOS resets it.
+    // descriptors, Linux leaves a connection queued, and it is served once
+    // descriptors are free. macOS resets it with the failed accept.
     #[test]
     fn no_connection_waits_behind_a_failed_accept() {
         let mut limited = Command::new("sh");
@@ -301,16 +302,21 @@ capacity: {{ messages: 20000, bytes: 2000000 }}
                     assert_eq!(answer[2], b'A', "connection {index}");
                     answered += 1;
                 }
-                // closed by the server or reset by the system
                 Err(err)
-                    if !matches!(
+                    if matches!(
                         err.kind(),
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) => {}
-                Err(err) => panic!("connection {index} was left waiting: {err}"),
+                    ) =>
+                {
+                    panic!("connection {index} was left waiting: {err}")
+                }
+                // reset by the system
+                Err(_) => {}
             }
         }
-        assert!(answered > 0, "no connection was served");
+        if cfg!(target_os = "linux") {
+            assert_eq!(answered, queued.len(), "connections served");
+        }
     }
 
     #[cfg(feature = "exporter")]
