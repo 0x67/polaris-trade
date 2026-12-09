@@ -45,10 +45,15 @@ impl Rig {
 
     /// No upstream session has been accepted yet.
     fn without_upstream() -> Self {
+        Self::with_limits(&SessionLimits::default())
+    }
+
+    /// No upstream session yet, and a session with `limits`.
+    fn with_limits(limits: &SessionLimits) -> Self {
         let (transport, client) = pipe();
         let start = Instant::now();
         Self {
-            session: ClientSession::new(transport, start, &SessionLimits::default()),
+            session: ClientSession::new(transport, start, limits),
             client,
             // room for every test, so appends never reallocate
             store: SequenceStore::with_capacity(Capacity {
@@ -752,4 +757,193 @@ fn new_session_closes_old_clients() {
         "no message of the new session"
     );
     assert!(rig.client.is_dropped());
+}
+
+#[cfg(feature = "compressed")]
+mod zlib {
+    use flate2::{Decompress, FlushDecompress};
+    use polaris_broadcast::Compression;
+
+    use super::*;
+
+    const NOISE_LEN: usize = 1024;
+
+    /// A payload that does not compress.
+    fn noise(sequence: u64) -> Vec<u8> {
+        let mut state = sequence.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        (0..NOISE_LEN)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state.to_le_bytes()[0]
+            })
+            .collect()
+    }
+
+    fn rig(compression: Compression) -> Rig {
+        let mut rig = Rig::with_limits(&SessionLimits {
+            compression,
+            ..SessionLimits::default()
+        });
+        rig.store.start_session(SESSION);
+        rig
+    }
+
+    /// One session from its login to the end of the upstream session, with
+    /// `window` bytes accepted per write. Returns what it wrote in each step.
+    fn script(compression: Compression, window: usize) -> Vec<Vec<u8>> {
+        let mut rig = rig(compression);
+        rig.append(1..=12_000);
+        rig.client.set_window(window);
+
+        // Login Accepted and the replay
+        rig.send_login("DESK01", "secret", "", 1);
+        let mut steps = vec![rig.drain(0)];
+        // a heartbeat
+        steps.push(rig.drain(1000));
+        // the client's own heartbeat, sent plain, keeps it past the 15 s
+        // client timeout
+        rig.send_packet(PacketType::ClientHeartbeat, &[]);
+        steps.push(rig.drain(10_000));
+        // live messages, more than one poll sends
+        for sequence in 12_001..=12_400 {
+            rig.store
+                .append(sequence, &noise(sequence))
+                .expect("append");
+        }
+        steps.push(rig.drain(20_000));
+        // End of Session, then the close
+        rig.store.end_session();
+        steps.push(rig.drain(20_000));
+
+        assert!(rig.client.is_dropped(), "closed after End of Session");
+        steps
+    }
+
+    /// Inflates a session's writes as they arrive, as a client of the
+    /// compressed variant does.
+    fn inflate(stream: &mut Decompress, mut deflated: &[u8]) -> Vec<u8> {
+        let mut inflated = Vec::new();
+        loop {
+            inflated.reserve(64 * 1024);
+            let before = stream.total_in();
+            stream
+                .decompress_vec(deflated, &mut inflated, FlushDecompress::None)
+                .expect("zlib stream");
+            let used = usize::try_from(stream.total_in() - before).expect("within the input");
+            deflated = &deflated[used..];
+
+            // done once the input is used up and the output had room left
+            if deflated.is_empty() && inflated.len() < inflated.capacity() {
+                return inflated;
+            }
+        }
+    }
+
+    #[test]
+    fn zlib_output_inflates_to_plain_output() {
+        for window in [usize::MAX, 7] {
+            let plain = script(Compression::Plain, window);
+            let deflated = script(Compression::Zlib, window);
+
+            // the script did what it says: every message, then End of Session
+            let packets = packets(&plain.concat());
+            let data = packets
+                .iter()
+                .filter(|(ty, _)| *ty == PacketType::SequencedData)
+                .count();
+            assert_eq!(data, 12_400, "window {window}");
+            assert_eq!(
+                packets.last().map(|(ty, _)| *ty),
+                Some(PacketType::EndOfSession)
+            );
+
+            // Every step ends flushed, so the client has all of it before the
+            // next one starts. The client's login and heartbeat were plain.
+            let mut stream = Decompress::new(true);
+            for (step, (plain, deflated)) in plain.iter().zip(&deflated).enumerate() {
+                assert!(
+                    inflate(&mut stream, deflated) == *plain,
+                    "step {step} with window {window}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zlib_reject_is_written_before_the_close() {
+        let mut rig = rig(Compression::Zlib);
+        // a byte per write, so the reject is still in the buffer when its
+        // control packet is gone
+        rig.client.set_window(1);
+        rig.send_login("DESK01", "wrong", "", 1);
+
+        let mut closed = None;
+        for _ in 0..1000 {
+            if let Some(SessionEvent::Closed(cause)) = rig.poll(0) {
+                closed = Some(cause);
+                break;
+            }
+        }
+        assert_eq!(closed, Some(CloseCause::NotAuthorized));
+
+        let written = rig.client.take_written();
+        let reject = inflate(&mut Decompress::new(true), &written);
+        assert_eq!(reject, [0, 2, b'J', b'A']);
+    }
+
+    #[test]
+    fn zlib_replay_is_capped_per_poll() {
+        const CAP: u64 = 256 * 1024;
+        let mut rig = rig(Compression::Zlib);
+        // about 1 MiB
+        for sequence in 1..=1000 {
+            rig.store
+                .append(sequence, &noise(sequence))
+                .expect("append");
+        }
+
+        rig.login(1);
+        assert_eq!(rig.session.offset(), Some(CAP));
+        // the socket took everything, so the session has to say that it
+        // stopped at the cap
+        assert!(rig.session.has_work(&rig.store));
+        rig.poll(1);
+        assert_eq!(rig.session.offset(), Some(2 * CAP));
+
+        rig.drain(2);
+        assert_eq!(rig.session.offset(), Some(rig.store.end_offset()));
+        assert!(!rig.session.has_work(&rig.store));
+    }
+
+    #[test]
+    fn zlib_blocked_client_holds_one_buffer() {
+        let mut rig = rig(Compression::Zlib);
+        rig.append(1..=3);
+        rig.login(1);
+        rig.client.take_written();
+
+        rig.client.set_window(0);
+        for sequence in 4..=1000 {
+            rig.store
+                .append(sequence, &noise(sequence))
+                .expect("append");
+        }
+        // polls across several heartbeat intervals, inside the client timeout
+        let polls = allocation_counter::measure(|| {
+            for ms in (0..10_000).step_by(100) {
+                assert_eq!(rig.poll(ms), None);
+            }
+        });
+        assert_eq!(polls.count_total, 0, "a blocked session allocated");
+        assert!(!rig.session.has_work(&rig.store), "blocked, not busy");
+        assert_eq!(rig.client.take_written(), b"");
+
+        // one refill of 32 KiB is deflated and waits; the rest stays in the
+        // store
+        let sent = rig.session.offset().expect("streaming");
+        let after_login = rig.store.offset_of(4).expect("stored");
+        assert_eq!(sent - after_login, 32 * 1024);
+    }
 }

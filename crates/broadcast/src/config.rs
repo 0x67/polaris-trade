@@ -12,7 +12,8 @@ use polaris_exporter::ObservabilityConfig;
 use serde::Deserialize;
 
 use crate::{
-    Account, Accounts, BroadcastError, Capacity, ServerLimits, SessionLimits, UpstreamConfig,
+    Account, Accounts, BroadcastError, Capacity, Compression, ServerLimits, SessionLimits,
+    UpstreamConfig,
 };
 
 // field widths of a `SoupBinTCP` Login Request
@@ -107,11 +108,24 @@ impl BroadcastConfig {
     /// the wrong type; [`ConfigError::Account`] for an account the server
     /// cannot check a login against; [`ConfigError::Invalid`] for an upstream
     /// list with no account, an upstream whose keys do not fit its kind, an
-    /// upstream login that does not fit a Login Request, a timer of zero, or
-    /// a connection limit that is not above the number of accounts.
+    /// upstream login that does not fit a Login Request, a timer of zero, a
+    /// connection limit that is not above the number of accounts, or
+    /// `compression: zlib` in a build without the `compressed` feature.
     pub fn from_yaml(raw: &str) -> Result<Self, ConfigError> {
         let file: File = serde_norway::from_str(raw)?;
 
+        let compression = match file.compression {
+            None | Some(CompressionEntry::Plain) => Compression::Plain,
+            #[cfg(feature = "compressed")]
+            Some(CompressionEntry::Zlib) => Compression::Zlib,
+            #[cfg(not(feature = "compressed"))]
+            Some(CompressionEntry::Zlib) => {
+                return Err(ConfigError::Invalid {
+                    key: "compression",
+                    reason: "zlib needs a binary built with the `compressed` feature",
+                });
+            }
+        };
         let defaults = ServerLimits::default();
         let limits = ServerLimits {
             max_connections: file.max_connections.unwrap_or(defaults.max_connections),
@@ -122,6 +136,7 @@ impl BroadcastConfig {
                     .unwrap_or(defaults.session.client_timeout),
                 login_timeout: timer("login_timeout", file.login_timeout)?
                     .unwrap_or(defaults.session.login_timeout),
+                compression,
                 ..defaults.session
             },
         };
@@ -250,7 +265,17 @@ struct File {
     login_timeout: Option<Duration>,
     #[serde(default, with = "humantime_serde::option")]
     session_retry: Option<Duration>,
+    compression: Option<CompressionEntry>,
     observability: Option<ObservabilityConfig>,
+}
+
+// Both values parse in every build, so a build without the `compressed`
+// feature can say why it refuses `zlib`.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum CompressionEntry {
+    Plain,
+    Zlib,
 }
 
 // One struct for both kinds, checked in `upstream`. A serde enum tagged by

@@ -3,7 +3,11 @@
 //! A session owns its transport and is advanced by [`ClientSession::poll`],
 //! which never blocks. Plain delivery buffers no data: the store's arena is
 //! the buffer and a session holds a byte offset into it, so a slow client
-//! only has an older offset.
+//! only has an older offset. A session with `Compression::Zlib` deflates
+//! from the same offset into a buffer of its own.
+
+#[cfg(feature = "compressed")]
+mod deflate;
 
 use std::{
     mem,
@@ -27,6 +31,21 @@ const LENGTH_PREFIX: usize = 2;
 // Login Accepted, the longest control packet, is 33 bytes
 const CONTROL_CAPACITY: usize = 64;
 
+/// How a session writes its stream to the client.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Compression {
+    /// `SoupBinTCP` packets as they are.
+    #[default]
+    Plain,
+    /// The compressed variant: everything sent goes through one zlib stream
+    /// per connection, flushed at the end of each write. The client's
+    /// packets are read plain. A session keeps a compressor and a 64 KiB
+    /// buffer, about 380 KiB per connection.
+    #[cfg(feature = "compressed")]
+    Zlib,
+}
+
 /// Timers and limits of one client session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionLimits {
@@ -39,17 +58,20 @@ pub struct SessionLimits {
     /// Largest packet a client may send, in bytes with its length prefix. A
     /// Login Request is 49 bytes.
     pub max_client_packet: usize,
+    /// The stream every client receives.
+    pub compression: Compression,
 }
 
 impl Default for SessionLimits {
     /// Heartbeat every 1 s, client timeout 15 s, login timeout 30 s, client
-    /// packets up to 1024 bytes.
+    /// packets up to 1024 bytes, plain stream.
     fn default() -> Self {
         Self {
             heartbeat_interval: Duration::from_secs(1),
             client_timeout: Duration::from_secs(15),
             login_timeout: Duration::from_secs(30),
             max_client_packet: 1024,
+            compression: Compression::Plain,
         }
     }
 }
@@ -145,6 +167,9 @@ pub struct ClientSession<T> {
     // Login Accepted, Login Rejected, heartbeat or End of Session
     control: Vec<u8>,
     control_sent: usize,
+    // the client's zlib stream, when the limits ask for one
+    #[cfg(feature = "compressed")]
+    deflater: Option<deflate::Deflater>,
     // store epoch at login; an offset is valid for that upstream session only
     epoch: u32,
     // start of the running timeout: accept, the last client bytes after
@@ -167,6 +192,8 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
             inbound: Vec::with_capacity(limits.max_client_packet.max(LENGTH_PREFIX)),
             control: Vec::with_capacity(CONTROL_CAPACITY),
             control_sent: 0,
+            #[cfg(feature = "compressed")]
+            deflater: matches!(limits.compression, Compression::Zlib).then(deflate::Deflater::new),
             epoch: 0,
             idle_since: now,
             last_send: now,
@@ -211,7 +238,7 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         self.queue_idle_packet(now, store);
         self.write_control(now);
         if let State::Closing(cause) = self.state
-            && self.control.is_empty()
+            && self.output_idle()
         {
             self.close(cause);
         }
@@ -261,7 +288,7 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
             State::Streaming { offset } => offset < store.end_offset(),
             _ => false,
         };
-        self.readable || (self.writable && (unsent || !self.control.is_empty()))
+        self.readable || (self.writable && (unsent || !self.output_idle()))
     }
 
     /// When [`poll`](Self::poll) must run next if nothing else wakes the
@@ -282,6 +309,19 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
 
     fn logged_in(&self) -> bool {
         matches!(self.state, State::Waiting { .. } | State::Streaming { .. })
+    }
+
+    // nothing waits for the socket: no control packet and no deflated bytes
+    fn output_idle(&self) -> bool {
+        #[cfg(feature = "compressed")]
+        if self
+            .deflater
+            .as_ref()
+            .is_some_and(|deflater| !deflater.is_empty())
+        {
+            return false;
+        }
+        self.control.is_empty()
     }
 
     fn report_close(&mut self, cause: CloseCause) -> Option<SessionEvent> {
@@ -500,6 +540,10 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
     }
 
     fn write_control(&mut self, now: Instant) {
+        #[cfg(feature = "compressed")]
+        if self.deflater.is_some() {
+            return self.write_control_deflated(now);
+        }
         if self.control.is_empty() || !self.writable {
             return;
         }
@@ -534,6 +578,10 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         let State::Streaming { offset } = self.state else {
             return;
         };
+        #[cfg(feature = "compressed")]
+        if self.deflater.is_some() {
+            return self.write_data_deflated(now, store, offset);
+        }
         // `write_control` ran first: it emptied the control buffer or cleared
         // `writable`, so data never overtakes a control packet
         if !self.writable {
@@ -573,7 +621,7 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
             State::Streaming { offset } => offset >= store.end_offset(),
             _ => false,
         };
-        if !caught_up || !self.control.is_empty() {
+        if !caught_up || !self.output_idle() {
             return;
         }
 
