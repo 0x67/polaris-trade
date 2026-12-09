@@ -254,6 +254,58 @@ fn binary_exits_when_the_metrics_endpoint_cannot_bind() {
     assert!(!out.exists(), "nothing is captured");
 }
 
+// @lat: [[tests#Deployed binary#Binary sends metrics and logs to an OTLP collector]]
+#[cfg(feature = "exporter")]
+#[test]
+fn binary_sends_metrics_and_logs_to_an_otlp_collector() {
+    use support::otlp::{Collector, holds};
+
+    let scratch = Scratch::new("otlp");
+    let dump = scratch.reference_dump();
+    let run = |name: &str, logs: bool| {
+        let collector = Collector::start();
+        let (config, _) = scratch.config(name, &dump, json!({}), 1);
+        edit_config(&config, |config| {
+            config["observability"] = json!({"exporter": {
+                "kind": "otlp",
+                "endpoint": collector.endpoint(),
+                "logs": logs,
+            }});
+        });
+        let run = binary(&config).output().expect("run datafeed");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        collector
+    };
+
+    let with_logs = run("otlp_logs", true);
+    // both exports flush when the binary drops its exporter at exit
+    assert!(
+        with_logs
+            .bodies("/v1/metrics")
+            .iter()
+            .any(|body| holds(body, "pipeline.records")),
+        "the routed-record counter reaches the collector"
+    );
+    assert!(
+        with_logs
+            .bodies("/v1/logs")
+            .iter()
+            .any(|body| holds(body, "feed session closed")),
+        "the session's last log line reaches the collector"
+    );
+
+    let metrics_only = run("otlp_metrics_only", false);
+    assert!(!metrics_only.bodies("/v1/metrics").is_empty());
+    assert!(
+        metrics_only.bodies("/v1/logs").is_empty(),
+        "without `logs` the log lines stay on stdout"
+    );
+}
+
 /// The prefix spans many 64-frame batches, which the reference fixture does
 /// not, so this checks the capture across batch boundaries. Needs
 /// `NASDAQ_ITCH_PREFIX`; see the `seam_parity` module doc.

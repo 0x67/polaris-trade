@@ -8,6 +8,8 @@ pub mod digest;
 #[allow(dead_code)]
 pub mod itch;
 #[allow(dead_code)]
+pub mod otlp;
+#[allow(dead_code)]
 pub mod plugins;
 #[allow(dead_code)]
 pub mod record;
