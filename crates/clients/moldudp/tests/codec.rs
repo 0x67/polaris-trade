@@ -1,7 +1,7 @@
 //! Wire codec: header parse, packet classification, message block iteration,
 //! and zero-alloc guarantee on iterator hot path.
 
-use client_moldudp::{MessageBlockIter, MoldUdpError, PacketKind, parse_header, wire};
+use client_moldudp::{MessageBlockIter, MoldUdpError, PacketKind, codec, parse_header};
 
 fn header_bytes(session: &[u8; 10], sequence: u64, message_count: u16) -> Vec<u8> {
     let mut buf = Vec::with_capacity(20);
@@ -57,11 +57,11 @@ fn block_iter_borrows_slice() {
         let mut iter = MessageBlockIter::new(&body, 2);
         let (offset1, first) = iter.next().unwrap().unwrap();
         assert_eq!(first, b"hi");
-        assert_eq!(offset1, wire::HEADER_LEN + 2); // header + this block's prefix
+        assert_eq!(offset1, codec::HEADER_LEN + 2); // header + this block's prefix
         assert_eq!(first.as_ptr(), body[2..].as_ptr()); // borrowed, not copied
         let (offset2, second) = iter.next().unwrap().unwrap();
         assert_eq!(second, b"bye");
-        assert_eq!(offset2, wire::HEADER_LEN + 2 + 2 + 2); // + first prefix, payload, this prefix
+        assert_eq!(offset2, codec::HEADER_LEN + 2 + 2 + 2); // + first prefix, payload, this prefix
         assert!(iter.next().is_none());
     });
     assert_eq!(info.count_total, 0, "block iteration must not allocate");

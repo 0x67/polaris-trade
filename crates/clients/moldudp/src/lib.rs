@@ -14,6 +14,7 @@
 //! | `observability` | `client.gaps` counter through `metrics`, behind `transport_core::telemetry::metrics_enabled` |
 
 pub mod ab;
+pub mod codec;
 pub mod config;
 pub mod error;
 pub mod event;
@@ -21,9 +22,9 @@ pub mod frame;
 pub mod gap;
 pub mod reassembly;
 pub mod receiver;
-pub mod wire;
 
 pub use ab::{AbArbiter, ArbiterStats, ArbiterVerdict, StreamStats};
+pub use codec::{DownstreamHeader, MessageBlockIter, PacketKind, parse_header};
 pub use config::MoldUdpReceiverConfig;
 pub use error::MoldUdpError;
 pub use event::MoldUdpEvent;
@@ -34,4 +35,3 @@ pub use receiver::{
     AsyncRecovery, MIN_LEG_POOL_CAPACITY, MoldUdpOutcome, MoldUdpReceiver, NoRecovery,
     ReceiverStats, Recovery, Requester,
 };
-pub use wire::{DownstreamHeader, MessageBlockIter, PacketKind, parse_header};

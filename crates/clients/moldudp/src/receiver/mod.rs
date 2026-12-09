@@ -43,11 +43,11 @@ use transport_core::{DatagramRecv, FrameBatch};
 
 use crate::{
     ab::{AbArbiter, ArbiterStats},
+    codec::HEADER_LEN,
     event::MoldUdpEvent,
     frame::{Frame, Held, MessageView, OwnedFrame},
     gap::{GapRequest, GapRequestHandler},
     reassembly::SequenceReassembler,
-    wire::HEADER_LEN,
 };
 
 /// Ring capacity for both sequence reassembler and A/B arbiter window.

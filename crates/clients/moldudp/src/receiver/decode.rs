@@ -8,10 +8,10 @@ use transport_core::DatagramRecv;
 use super::{Backing, Inner, MoldUdpOutcome, ReadyItem, record_gap};
 use crate::{
     ab::ArbiterVerdict,
+    codec::{self, DownstreamHeader, PacketKind},
     error::MoldUdpError,
     event::MoldUdpEvent,
     frame::{Frame, Held, MessageView, OwnedFrame},
-    wire::{self, DownstreamHeader, PacketKind},
 };
 
 impl<T: DatagramRecv> Inner<T> {
@@ -198,7 +198,7 @@ impl<T: DatagramRecv> Inner<T> {
         let Some((stream_id, datagram)) = self.pending_datagrams.pop_front() else {
             return Ok(());
         };
-        let header = wire::parse_header(datagram.as_ref())?;
+        let header = codec::parse_header(datagram.as_ref())?;
         self.accept_header(&header)?;
 
         match header.kind() {
