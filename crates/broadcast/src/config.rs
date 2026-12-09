@@ -106,8 +106,9 @@ impl BroadcastConfig {
     /// [`ConfigError::Parse`] for a missing key, an unknown key or a value of
     /// the wrong type; [`ConfigError::Account`] for an account the server
     /// cannot check a login against; [`ConfigError::Invalid`] for an upstream
-    /// login that does not fit a Login Request, a timer of zero, or a
-    /// connection limit that is not above the number of accounts.
+    /// list with no account, an upstream whose keys do not fit its kind, an
+    /// upstream login that does not fit a Login Request, a timer of zero, or
+    /// a connection limit that is not above the number of accounts.
     pub fn from_yaml(raw: &str) -> Result<Self, ConfigError> {
         let file: File = serde_norway::from_str(raw)?;
 
@@ -124,6 +125,12 @@ impl BroadcastConfig {
                 ..defaults.session
             },
         };
+        if file.accounts.is_empty() {
+            return Err(ConfigError::Invalid {
+                key: "accounts",
+                reason: "needs at least one account",
+            });
+        }
         // the limit is checked before a login, so at the limit a client could
         // not replace its own dead connection
         if limits.max_connections <= file.accounts.len() {
@@ -166,8 +173,34 @@ fn upstream(
     session_retry: Option<Duration>,
 ) -> Result<Upstream, ConfigError> {
     let (endpoint, login) = match entry {
-        UpstreamEntry::Replay { path } => return Ok(Upstream::Replay { path }),
-        UpstreamEntry::Live { endpoint, login } => (endpoint, login),
+        UpstreamEntry {
+            kind: Kind::Replay,
+            endpoint: None,
+            login: None,
+            path: Some(path),
+        } => return Ok(Upstream::Replay { path }),
+        UpstreamEntry {
+            kind: Kind::Live,
+            endpoint: Some(endpoint),
+            login: Some(login),
+            path: None,
+        } => (endpoint, login),
+        UpstreamEntry {
+            kind: Kind::Replay, ..
+        } => {
+            return Err(ConfigError::Invalid {
+                key: "upstream",
+                reason: "of kind replay takes `path` and no other key",
+            });
+        }
+        UpstreamEntry {
+            kind: Kind::Live, ..
+        } => {
+            return Err(ConfigError::Invalid {
+                key: "upstream",
+                reason: "of kind live takes `endpoint` and `login` and no other key",
+            });
+        }
     };
     // the client cuts a longer field to its width, which would log in as
     // someone else
@@ -220,16 +253,23 @@ struct File {
     observability: Option<ObservabilityConfig>,
 }
 
+// One struct for both kinds, checked in `upstream`. A serde enum tagged by
+// `kind` would read the block through a buffer that types every scalar, and
+// its error for an unquoted numeric password would print the number.
 #[derive(Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "kind", deny_unknown_fields)]
-enum UpstreamEntry {
-    Live {
-        endpoint: SocketAddr,
-        login: Credentials,
-    },
-    Replay {
-        path: PathBuf,
-    },
+#[serde(deny_unknown_fields)]
+struct UpstreamEntry {
+    kind: Kind,
+    endpoint: Option<SocketAddr>,
+    login: Option<Credentials>,
+    path: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Kind {
+    Live,
+    Replay,
 }
 
 #[derive(Deserialize)]

@@ -43,6 +43,10 @@ fn example_file_loads_with_the_documented_defaults() {
     assert_eq!(minimal.limits, config.limits);
     assert_eq!(minimal.capacity, config.capacity);
     assert!(config.observability.is_none());
+    let Upstream::Replay { path } = minimal.upstream else {
+        panic!("replay upstream expected");
+    };
+    assert_eq!(path, Path::new("/data/session.bin"));
 }
 
 #[test]
@@ -94,104 +98,156 @@ session_retry: 500ms
     assert_eq!(upstream.session_retry, Duration::from_millis(500));
 }
 
+// YAML types an unquoted scalar; a password is its text either way.
 #[test]
-fn replay_upstream_needs_no_login() {
-    let config = BroadcastConfig::from_yaml(MINIMAL).expect("minimal config");
+fn unquoted_scalar_passwords_load_as_written() {
+    let config = BroadcastConfig::from_yaml(
+        "
+upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: 123456, password: 8675309 } }
+listen: 127.0.0.1:9100
+accounts:
+  - { username: DESK01, password: 0x1F2E }
+  - { username: DESK02, password: true }
+",
+    )
+    .expect("config");
 
-    let Upstream::Replay { path } = config.upstream else {
-        panic!("replay upstream expected");
+    let Upstream::Live {
+        config: upstream, ..
+    } = config.upstream
+    else {
+        panic!("live upstream expected");
     };
-    assert_eq!(path, Path::new("/data/session.bin"));
+    assert_eq!(upstream.login.username, "123456");
+    assert_eq!(upstream.login.password, "8675309");
+    assert!(config.accounts.check("DESK01", "0x1F2E").is_some());
+    assert!(config.accounts.check("DESK02", "true").is_some());
 }
 
-// What the message must name, for an operator who reads only the message.
+const LIVE: &str = "upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass } }";
+const LISTEN: &str = "listen: 127.0.0.1:9100";
+const ACCOUNTS: &str = "accounts: [{ username: DESK01, password: desk-pass }]";
+
+// Each config is refused with a message that has `names` and no password:
+// what the message must say to an operator who reads only the message.
+fn assert_refused(rows: &[(String, &str)]) {
+    for (yaml, names) in rows {
+        let error = BroadcastConfig::from_yaml(yaml)
+            .expect_err(yaml)
+            .to_string();
+
+        assert!(error.contains(names), "{error:?} does not name {names:?}");
+        for password in ["up-pass", "desk-pass", "other-pass", "8675309"] {
+            assert!(!error.contains(password), "{error:?} shows a password");
+        }
+    }
+}
+
 #[test]
 fn invalid_configs_are_refused() {
-    let live = "upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass } }";
-    let listen = "listen: 127.0.0.1:9100";
-    let accounts = "accounts: [{ username: DESK01, password: desk-pass }]";
-    let rows = [
-        (format!("{live}\n{accounts}"), "listen"),
-        (format!("{live}\n{listen}"), "accounts"),
-        (format!("{listen}\n{accounts}"), "upstream"),
+    let with = |line: &str| format!("{LIVE}\n{LISTEN}\n{ACCOUNTS}\n{line}");
+    let accounts = |list: &str| format!("{LIVE}\n{LISTEN}\naccounts: {list}");
+
+    assert_refused(&[
+        (format!("{LIVE}\n{ACCOUNTS}"), "listen"),
+        (format!("{LIVE}\n{LISTEN}"), "accounts"),
+        (format!("{LISTEN}\n{ACCOUNTS}"), "upstream"),
+        (with("listen_backlog: 5"), "listen_backlog"),
         (
-            format!("{live}\n{listen}\n{accounts}\nlisten_backlog: 5"),
-            "listen_backlog",
-        ),
-        (
-            format!(
-                "{live}\n{listen}\naccounts: [{{ username: DESK01, password: desk-pass, role: admin }}]"
-            ),
+            accounts("[{ username: DESK01, password: desk-pass, role: admin }]"),
             "role",
         ),
         (
-            format!(
-                "upstream: {{ kind: live, endpoint: 127.0.0.1:9000, login: {{ username: USER01, password: up-pass }}, tls: true }}\n{listen}\n{accounts}"
+            accounts("[{ username: DESK001, password: desk-pass }]"),
+            "user name is longer than 6 bytes",
+        ),
+        (
+            accounts(
+                "[{ username: DESK01, password: desk-pass }, { username: desk01, password: other-pass }]",
+            ),
+            "user name is already in the list",
+        ),
+        (accounts("[]"), "accounts needs at least one account"),
+        (
+            with("max_connections: 1"),
+            "max_connections must be above the number of accounts",
+        ),
+        (
+            with("heartbeat_interval: 0s"),
+            "heartbeat_interval must be above zero",
+        ),
+        (
+            with("client_timeout: 0s"),
+            "client_timeout must be above zero",
+        ),
+        (
+            with("login_timeout: 0s"),
+            "login_timeout must be above zero",
+        ),
+        (
+            with("session_retry: 0s"),
+            "session_retry must be above zero",
+        ),
+        (with("client_timeout: soon"), "client_timeout"),
+    ]);
+}
+
+#[test]
+fn invalid_upstreams_are_refused() {
+    let upstream = |block: &str| format!("upstream: {block}\n{LISTEN}\n{ACCOUNTS}");
+    let login = |login: &str| {
+        upstream(&format!(
+            "{{ kind: live, endpoint: 127.0.0.1:9000, login: {login} }}"
+        ))
+    };
+
+    assert_refused(&[
+        (upstream("{ kind: pcap, path: /data/a.pcap }"), "pcap"),
+        (
+            upstream(
+                "{ kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass }, tls: true }",
             ),
             "tls",
         ),
         (
-            format!("upstream: {{ kind: pcap, path: /data/a.pcap }}\n{listen}\n{accounts}"),
-            "pcap",
+            upstream("{ kind: live, endpoint: 127.0.0.1:9000 }"),
+            "upstream of kind live takes `endpoint` and `login`",
         ),
         (
-            format!(
-                "upstream: {{ kind: live, endpoint: 127.0.0.1:9000, login: {{ username: USER001, password: up-pass }} }}\n{listen}\n{accounts}"
+            upstream(
+                "{ kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass }, path: /data/a.bin }",
             ),
+            "upstream of kind live takes `endpoint` and `login`",
+        ),
+        (
+            upstream("{ kind: replay, path: /data/a.bin, endpoint: 127.0.0.1:9000 }"),
+            "upstream of kind replay takes `path`",
+        ),
+        (
+            upstream("{ kind: replay }"),
+            "upstream of kind replay takes `path`",
+        ),
+        (
+            login("{ username: USER001, password: up-pass }"),
             "upstream.login.username is longer than 6 bytes",
         ),
         (
-            format!(
-                "upstream: {{ kind: live, endpoint: 127.0.0.1:9000, login: {{ username: USER01, password: up-pass-too-long }} }}\n{listen}\n{accounts}"
-            ),
+            login("{ username: USER01, password: up-pass-too-long }"),
             "upstream.login.password is longer than 10 bytes",
         ),
         (
-            format!("{live}\n{listen}\naccounts: [{{ username: DESK001, password: desk-pass }}]"),
-            "user name is longer than 6 bytes",
+            login("{ username: USER01, password: 86753098675 }"),
+            "upstream.login.password is longer than 10 bytes",
         ),
         (
-            format!(
-                "{live}\n{listen}\naccounts: [{{ username: DESK01, password: desk-pass }}, {{ username: desk01, password: other-pass }}]"
-            ),
-            "user name is already in the list",
+            login("{ username: USER01, password: [up-pass, 8675309] }"),
+            "upstream.login.password",
         ),
         (
-            format!("{live}\n{listen}\n{accounts}\nmax_connections: 1"),
-            "max_connections must be above the number of accounts",
+            login("{ username: USER01, password: { value: up-pass } }"),
+            "upstream.login.password",
         ),
-        (
-            format!("{live}\n{listen}\n{accounts}\nheartbeat_interval: 0s"),
-            "heartbeat_interval must be above zero",
-        ),
-        (
-            format!("{live}\n{listen}\n{accounts}\nclient_timeout: 0s"),
-            "client_timeout must be above zero",
-        ),
-        (
-            format!("{live}\n{listen}\n{accounts}\nlogin_timeout: 0s"),
-            "login_timeout must be above zero",
-        ),
-        (
-            format!("{live}\n{listen}\n{accounts}\nsession_retry: 0s"),
-            "session_retry must be above zero",
-        ),
-        (
-            format!("{live}\n{listen}\n{accounts}\nclient_timeout: soon"),
-            "client_timeout",
-        ),
-    ];
-
-    for (yaml, names) in rows {
-        let error = BroadcastConfig::from_yaml(&yaml)
-            .expect_err(&yaml)
-            .to_string();
-
-        assert!(error.contains(names), "{error:?} does not name {names:?}");
-        for password in ["up-pass", "desk-pass", "other-pass"] {
-            assert!(!error.contains(password), "{error:?} shows a password");
-        }
-    }
+    ]);
 }
 
 #[test]
