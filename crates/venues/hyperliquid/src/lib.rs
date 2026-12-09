@@ -9,7 +9,7 @@
 //! through `f64`.
 
 mod adapter;
-mod wire;
+mod codec;
 
 pub use adapter::{
     Config, HyperliquidAdapter, KIND_ACTIVE_ASSET_CTX, KIND_L2_BOOK, KIND_TRADES, STREAM,
