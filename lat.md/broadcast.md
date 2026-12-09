@@ -94,6 +94,14 @@ Each login is built from the store. With a live session in the store, the login 
 
 Only an upstream End of Session ends the store session. After `UpstreamNotAuthorized`, `UpstreamGap` or a refused append the driver stops and never returns `Dial` again. `attach` and `dial_failed` do nothing unless `Dial` was returned before them, so a host cannot restart a stopped driver by mistake. A new login would repeat the fault, and repeated failed logins at an exchange can lock the account.
 
+## Throughput bench
+
+`benches/fanout.rs` measures the three per-message paths in messages per second, so a later change can be compared with the numbers before it.
+
+It has a custom harness and no bench framework, which keeps the crate's dependency list unchanged. `cargo bench -p polaris-broadcast --bench fanout` runs one million 30-byte messages five times per case and prints the median and the best rate. `-- --test` runs 2,000 messages as a smoke check, which the CI `member-defaults` job runs, and clippy with `--all-targets` compiles the bench on every change.
+
+The cases are a store append, live delivery through [[broadcast#Server]] to 1, 8 and 64 logged-in clients with a poll after every batch of 256 appends, and the replay of the stored session to one late client. Each client is a sink that is never full and copies every write once into its own buffer, as a socket buffer would. No system call is made, so the rates are the library's ceiling in memory and a socket will be slower. Each delivery case asserts the byte count of every client, and the append case the size of the store. Every store is filled once and restarted before it is timed, so the page faults of a fresh arena are not counted as appends.
+
 ## Errors
 
 [[crates/broadcast/src/error.rs#BroadcastError]] is the typed failure of the library entry points and is `#[non_exhaustive]`.
