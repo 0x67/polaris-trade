@@ -94,13 +94,40 @@ Each login is built from the store. With a live session in the store, the login 
 
 Only an upstream End of Session ends the store session. After `UpstreamNotAuthorized`, `UpstreamGap` or a refused append the driver stops and never returns `Dial` again. `attach` and `dial_failed` do nothing unless `Dial` was returned before them, so a host cannot restart a stopped driver by mistake. A new login would repeat the fault, and repeated failed logins at an exchange can lock the account.
 
+## Metrics and logging
+
+With the `observability` feature the library records seven metrics through the `metrics` crate while `transport_core::telemetry::metrics_enabled` is true. It also logs connection and session events through `tracing`, and no event per message.
+
+[[crates/broadcast/src/obs.rs]] has the recording functions. Without the feature each function is empty, so the session, the server and the upstream driver call them with no `cfg`, and the crate has no `metrics` dependency. The feature also turns on the upstream client's `client.sessions` and `client.heartbeats` counters.
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `broadcast.clients` | gauge: open client connections, logged in or not | none |
+| `broadcast.logins` | counter | `outcome`: `accepted`, `not_authorized`, `session_not_available` |
+| `broadcast.disconnects` | counter | `cause`: the [[crates/broadcast/src/session.rs#CloseCause#label]] of the close |
+| `broadcast.store.sequence` | gauge: newest stored sequence | none |
+| `broadcast.store.bytes` | gauge: bytes stored | none |
+| `broadcast.upstream.reconnects` | counter: upstream dials after the first | none |
+| `broadcast.client.lag` | gauge: stored messages not yet sent to the account | `account` |
+
+The counters change with their event, and the client gauge with every accept and close. `Server::poll` sets every gauge once per heartbeat interval, at the first poll after the interval has passed, because setting a gauge per message would cost more than sending the message. The client gauge is set there too, for a gate that is turned on with connections open.
+
+When a connection closes, the server sets its account's lag to 0: a gauge keeps its last value and would show a client that left as still behind. The library counts a rejected login once as a login and once as a disconnect. The two labels are the same unless the transport fails before the reject is written, and the disconnect then has the transport's cause. A replaced connection also sets the account's lag to 0, and the next sample sets it from the new connection.
+
+Log events:
+
+1. The server logs `client logged in` (slot, account, sequence) at `info`. It logs `client disconnected` (slot, account when one logged in, cause) at `warn` for the causes `io`, `protocol`, `client_timeout` and `session_reset`, which are a lost consumer, and at `info` for the others. A binary's default filter is `warn`.
+2. The session logs `client login rejected` (the user name the client sent, reason) at `warn` for a login that is not authorized and at `info` for a session that is not available. That reject is the answer to every client that retries while the upstream has no session yet. The password is never logged.
+3. The upstream driver logs `upstream session started` at `info`, and `upstream connection lost`, `upstream dial failed`, `upstream login could not be sent` and a login accepted at sequence 0 at `warn`. Each later dial is `upstream reconnect` at `debug`, because after End of Session it repeats every 30 s until the next day.
+4. The client crate already logs the upstream login, reject, heartbeat timeout and End of Session, so the driver does not log them again. An error that stops the driver is returned to the host and is not logged here.
+
 ## Throughput bench
 
 `benches/fanout.rs` measures the three per-message paths in messages per second, so a later change can be compared with the numbers before it.
 
 It has a custom harness and no bench framework, which keeps the crate's dependency list unchanged. `cargo bench -p polaris-broadcast --bench fanout` runs one million 30-byte messages five times per case and prints the median and the best rate. `-- --test` runs 2,000 messages as a smoke check, which the CI `member-defaults` job runs, and clippy with `--all-targets` compiles the bench on every change.
 
-The cases are a store append, live delivery through [[broadcast#Server]] to 1, 8 and 64 logged-in clients with a poll after every batch of 256 appends, and the replay of the stored session to one late client. Each client is a sink that is never full and copies every write once into its own buffer, as a socket buffer would. No system call is made, so the rates are the library's ceiling in memory and a socket will be slower. Each delivery case asserts the byte count of every client, and the append case the size of the store. Every store is filled once and restarted before it is timed, so the page faults of a fresh arena are not counted as appends.
+The cases are a store append, live delivery through [[broadcast#Server]] to 1, 8 and 64 logged-in clients with a poll after every batch of 256 appends, and the replay of the stored session to one late client. Each client is a sink that is never full and copies every write once into its own buffer, as a socket buffer would. The bench makes no system call, so the rates are the library's ceiling in memory and a socket will be slower. Each delivery case asserts the byte count of every client, and the append case the size of the store. Every store is filled once and restarted before it is timed, so the page faults of a fresh arena are not counted as appends.
 
 ## Errors
 
@@ -110,7 +137,9 @@ The cases are a store append, live delivery through [[broadcast#Server]] to 1, 8
 
 ## Tests
 
-Unit tests cover the store and the account list. `tests/session.rs` covers the client session, `tests/server.rs` the server and `tests/upstream.rs` the upstream driver. All run with default features, and none opens a socket or starts a runtime.
+Unit tests cover the store and the account list. `tests/session.rs` covers the client session, `tests/server.rs` the server and `tests/upstream.rs` the upstream driver. None opens a socket or starts a runtime.
+
+All of these run with default features. `tests/obs.rs` covers the metrics and needs the `observability` feature.
 
 The session tests run on `tests/support/pipe.rs`, an in-memory transport. Its test end feeds client bytes, sets how many bytes each write accepts and reads what was written, and each test passes the clock to `poll`.
 
@@ -129,3 +158,4 @@ The session tests run on `tests/support/pipe.rs`, an in-memory transport. Its te
 - `tests/session.rs`, timers and close: `heartbeat_after_send_silence`, `login_timeout_closes`, `client_silence_closes`, `client_packet_rows` (one row per packet type, the packet limit and a zero length), `non_login_packet_before_login_closes`, `peer_close_ends_the_session`, `end_of_session_follows_last_message`, `waiting_client_gets_end_of_session`, `new_session_closes_old_clients`, `transport_error_closes_with_io`, `login_restarts_the_timeout`, `partial_packet_counts_as_client_activity`, `rejected_client_that_never_reads_is_closed`, `unread_end_of_session_closes_after_the_client_timeout`, `next_deadline_rows` (login timeout, heartbeat, a full socket with data and with a heartbeat queued, closed).
 - `tests/upstream.rs`, on the same pipe with a scripted exchange: `first_login_requests_sequence_one`, `messages_are_appended_with_their_sequence`, `reconnect_requests_store_position`, `accepted_sequence_rows` (the requested sequence, an earlier one whose repeats are dropped, a later one and a new session past 1 as `UpstreamGap`, sequence 0), `reject_rows` (`A` is fatal, `S` on a blank login, `S` on a login for the stored session followed by a blank login that resumes it), `rejected_session_gives_way_to_the_next_one`, `ended_session_is_not_refilled`, `backoff_doubles_to_the_cap` (also what restarts the schedule), `silent_upstream_reconnects_with_backoff` (login timeout and heartbeat timeout), `login_that_cannot_be_written_backs_off`, `stopped_driver_ignores_the_host`, `session_boundary_reaches_the_store`, `poll_bounds_work_per_call`, `upstream_config_debug_redacts_password`.
 - `tests/server.rs`, on pipes from the same module: `second_login_replaces_first_connection`, `failed_second_login_keeps_first_connection`, `accounts_do_not_replace_each_other`, `closed_connection_does_not_block_its_account`, `replaced_connection_frees_its_slot`, `close_in_the_login_poll_frees_the_slot` (a login and a logout in one read), `blocked_client_does_not_delay_others` (three batches, each delivered in the poll after its append), `session_fault_does_not_fail_poll`, `accept_at_the_limit` (connections before login count, the refused transport is dropped, a freed slot is reused), `poll_reports_pending_work`, `next_deadline_is_earliest`.
+- `tests/obs.rs`, with a recorder local to each test and the server rig from `tests/support/rig.rs`: `gate_off_records_nothing` and `gate_on_records_each_metric` run one script (a connection that never logs in, a client left 40 messages behind, an account that logs in twice and leaves, an unknown user, a login for another session, and an upstream dialled twice) and compare every recorded series; `every_gauge_is_set_once_per_interval` (after the gauges were reset, one poll an interval later sets the client, store and lag gauges); `lag_is_counted_in_messages` (0 at login, unchanged 999 ms later, 40 after one interval, 0 once the client has left).

@@ -15,6 +15,13 @@ dist = false
 
 [features]
 default = []
+# metrics through the `metrics` crate, recorded while the gate in
+# transport-core is on; also turns on the upstream client's session counters
+observability = [
+  "dep:metrics",
+  "transport-core/observability",
+  "client-soupbintcp/observability",
+]
 
 [dependencies]
 # The SoupBinTCP packet codec, and the client for the upstream login. The
@@ -22,15 +29,23 @@ default = []
 # the feed stack (records, pipeline, order book, venues): it forwards message
 # payloads without reading them.
 client-soupbintcp = { workspace = true }
+metrics = { workspace = true, optional = true }
 thiserror = { workspace = true }
 # the stream traits a client session is generic over
 transport-core = { workspace = true }
-# one `warn` when a session outgrows the store's reserved capacity
+# lifecycle events: logins, disconnects, upstream reconnects, store growth
 tracing = { workspace = true }
 
 [dev-dependencies]
 # counts allocations per append in tests/store_alloc.rs
 allocation-counter = { workspace = true }
+# the recorder tests/obs.rs reads the metrics from
+metrics = { workspace = true }
+metrics-util = { workspace = true }
+
+[[test]]
+name = "obs"
+required-features = ["observability"]
 
 # Custom harness (no criterion): the crate gains no dependency.
 # `cargo bench -p polaris-broadcast --bench fanout -- --test` smoke-runs it.

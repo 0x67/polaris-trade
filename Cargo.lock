@@ -1827,6 +1827,8 @@ name = "polaris-broadcast"
 version = "0.8.1"
 dependencies = [
  "allocation-counter",
+ "metrics",
+ "metrics-util",
  "polaris-client-soupbintcp",
  "polaris-transport-core",
  "thiserror",

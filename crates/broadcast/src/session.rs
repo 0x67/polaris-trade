@@ -16,7 +16,7 @@ use client_soupbintcp::{
 };
 use transport_core::{StreamRecv, StreamTrySend, TransportError};
 
-use crate::{AccountId, Accounts, SequenceStore};
+use crate::{AccountId, Accounts, SequenceStore, obs};
 
 // most arena bytes one poll writes, so a client that replays the whole day
 // cannot hold up the live ones
@@ -81,6 +81,26 @@ pub enum CloseCause {
     SessionReset,
     /// The transport failed.
     Io,
+}
+
+impl CloseCause {
+    /// Name of the cause in log lines and in the `cause` metric label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Logout => "logout",
+            Self::Replaced => "replaced",
+            Self::LoginTimeout => "login_timeout",
+            Self::ClientTimeout => "client_timeout",
+            Self::NotAuthorized => "not_authorized",
+            Self::SessionNotAvailable => "session_not_available",
+            Self::Protocol => "protocol",
+            Self::PeerClosed => "peer_closed",
+            Self::EndOfSession => "end_of_session",
+            Self::SessionReset => "session_reset",
+            Self::Io => "io",
+        }
+    }
 }
 
 /// What one [`ClientSession::poll`] call reports.
@@ -423,7 +443,12 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
             return None;
         };
         let Some(account) = accounts.check(login.username, login.password) else {
-            self.reject(RejectReason::NotAuthorized, CloseCause::NotAuthorized, now);
+            self.reject(
+                RejectReason::NotAuthorized,
+                CloseCause::NotAuthorized,
+                login.username,
+                now,
+            );
             return None;
         };
         let session = match store.session() {
@@ -437,6 +462,7 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
                 self.reject(
                     RejectReason::SessionNotAvailable,
                     CloseCause::SessionNotAvailable,
+                    login.username,
                     now,
                 );
                 return None;
@@ -458,10 +484,19 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         Some(SessionEvent::LoggedIn { account, sequence })
     }
 
-    fn reject(&mut self, reason: RejectReason, cause: CloseCause, now: Instant) {
+    fn reject(&mut self, reason: RejectReason, cause: CloseCause, username: &str, now: Instant) {
         wire::encode_login_rejected(&mut self.control, reason);
         self.state = State::Closing(cause);
         self.idle_since = now;
+
+        if cause == CloseCause::NotAuthorized {
+            tracing::warn!(username, reason = cause.label(), "client login rejected");
+        } else {
+            // the usual answer while the upstream has no session yet, once
+            // per client that retries
+            tracing::info!(username, reason = cause.label(), "client login rejected");
+        }
+        obs::login(cause.label());
     }
 
     fn write_control(&mut self, now: Instant) {

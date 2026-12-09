@@ -5,12 +5,15 @@
 //! [`SoupBinUpstream::attach`]. The store is the only state a resume needs,
 //! so a reconnect and a restart of the server take the same path.
 
-use std::time::{Duration, Instant};
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 use client_soupbintcp::{SoupBinClient, SoupBinClientConfig, SoupBinEvent, SoupBinMessage};
 use transport_core::{StreamRecv, StreamTrySend};
 
-use crate::{BroadcastError, SequenceStore};
+use crate::{BroadcastError, SequenceStore, obs};
 
 // most messages one poll handles, so a burst upstream cannot starve delivery
 const MAX_MESSAGES_PER_POLL: usize = 256;
@@ -89,6 +92,8 @@ pub struct SoupBinUpstream<T> {
     // the upstream rejected a login for the stored session: ask for a blank
     // one until a login is accepted
     stored_rejected: bool,
+    // a dial was asked for before: the next one is a reconnect
+    dialed: bool,
 }
 
 impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
@@ -101,6 +106,7 @@ impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
             link: Link::Idle { retry_at: now },
             failures: 0,
             stored_rejected: false,
+            dialed: false,
         }
     }
 
@@ -123,7 +129,10 @@ impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
 
         match SoupBinClient::start(transport, login) {
             Ok(client) => self.link = Link::Connected(client),
-            Err(_) => self.reconnect_later(now),
+            Err(err) => {
+                tracing::warn!(%err, "upstream login could not be sent");
+                self.reconnect_later(now);
+            }
         }
     }
 
@@ -131,6 +140,7 @@ impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
     /// for after the reconnect backoff. No effect without a `Dial` before it.
     pub fn dial_failed(&mut self, now: Instant) {
         if matches!(self.link, Link::Dialing) {
+            tracing::warn!(failures = self.failures, "upstream dial failed");
             self.reconnect_later(now);
         }
     }
@@ -158,6 +168,10 @@ impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
         let client = match &mut self.link {
             Link::Idle { retry_at } if now >= *retry_at => {
                 self.link = Link::Dialing;
+                if mem::replace(&mut self.dialed, true) {
+                    tracing::debug!(failures = self.failures, "upstream reconnect");
+                    obs::upstream_reconnect();
+                }
                 return Ok(UpstreamStep::Dial);
             }
             Link::Idle { .. } | Link::Dialing | Link::Stopped => return Ok(UpstreamStep::Idle),
@@ -180,7 +194,10 @@ impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
                 }
                 Ok(Some(SoupBinMessage::Event(event))) => event,
                 Ok(None) => break Next::Keep,
-                Err(_) => break Next::Reconnect,
+                Err(err) => {
+                    tracing::warn!(%err, "upstream connection lost");
+                    break Next::Reconnect;
+                }
             };
 
             handled += 1;
@@ -243,6 +260,7 @@ impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
 fn accept(store: &mut SequenceStore, session: [u8; 10], sequence: u64) -> Next {
     // sequences start at 1; from 0 every message would be stored one early
     if sequence == 0 {
+        tracing::warn!("upstream accepted the login at sequence 0");
         return Next::Reconnect;
     }
     let resumed = store.session() == Some(&session);
@@ -261,6 +279,10 @@ fn accept(store: &mut SequenceStore, session: [u8; 10], sequence: u64) -> Next {
     }
     if !resumed {
         store.start_session(session);
+        tracing::info!(
+            session = %String::from_utf8_lossy(&session).trim_end(),
+            "upstream session started"
+        );
     }
     Next::Keep
 }
