@@ -76,6 +76,7 @@ jobs:
         cargo check -p polaris-broadcast --locked
         cargo nextest run -p polaris-broadcast --locked
         cargo nextest run -p polaris-broadcast --locked --features bin
+        cargo nextest run -p polaris-broadcast --locked --features observability
         cargo bench -p polaris-broadcast --locked --bench fanout -- --test
         cargo tree -p polaris-broadcast --locked -e normal --prefix none > broadcast-tree.txt
         if grep -E '^polaris-(datafeed|pipeline|orderbook|events|venue-)' broadcast-tree.txt; then echo "polaris-broadcast depends on the feed stack"; exit 1; fi

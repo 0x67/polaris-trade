@@ -19,15 +19,17 @@ cargo build --release -p polaris-broadcast --features bin
 target/release/polaris-broadcast config.yaml
 ```
 
-The server runs until SIGINT or SIGTERM and exits with code 0. It exits with code 1 and one line on stderr when the config is refused, the listen address cannot be bound, the replay file cannot be read, or the exchange refuses the login as not authorized. Code 2 is a wrong command line.
+The server runs until SIGINT or SIGTERM and exits with code 0. It exits with code 1 and one line on stderr when the config is refused, the memory for `capacity` cannot be reserved, the listen address cannot be bound, the replay file cannot be read, or the exchange refuses the login as not authorized. Code 2 is a wrong command line.
+
+Each client connection takes one file descriptor, and the server needs about ten more. Set the process limit (`ulimit -n`) above `max_connections` plus ten: the default limit of 256 on macOS is below the default `max_connections`. Out of descriptors the server logs `accept failed` and tries again every turn of its loop; Linux leaves the waiting connections queued meanwhile and macOS resets them.
 
 Logs go to stderr. `RUST_LOG` sets the filter and the default is `warn`; `RUST_LOG=info` adds logins, disconnects and upstream session changes. With an `observability` block, logs are JSON lines on stdout at `info`.
 
-After a restart the server logs in upstream from sequence 1 and stores the session again. Clients may log in meanwhile. A client that asks for a sequence that is not stored yet is accepted and waits for it.
+After a restart the server logs in upstream from sequence 1 and stores the session again. Until the exchange has accepted that login, a client login is rejected with reason `S` (session not available), and the client tries again. After it, a client that asks for a sequence that is not stored yet is accepted and waits for it.
 
 ## Config
 
-[`config.example.yaml`](config.example.yaml) has every key. An unknown key at any level is an error, and so is a value the server cannot run with.
+[`config.example.yaml`](config.example.yaml) has every key. An unknown key is an error, and so is a value the server cannot run with. The `observability` block is the exception: the exporter ignores keys it does not know. A user name or password is read as its text, quoted or not.
 
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |

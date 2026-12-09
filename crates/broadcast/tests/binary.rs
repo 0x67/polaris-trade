@@ -5,21 +5,11 @@ mod support;
 
 use std::{
     fs,
-    io::Read,
-    net::{SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::{Command, Output},
 };
 
-use support::net::Downstream;
-
 const BINARY: &str = env!("CARGO_BIN_EXE_polaris-broadcast");
-const FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../venues/nasdaq/tests/fixtures/nasdaq_itch_v5_prefix.bin"
-);
 
 fn scratch(name: &str, text: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -54,8 +44,13 @@ listen: 127.0.0.1:0
 accounts: [{ username: DESK01, password: desk-pass }]
 ",
     );
-    let rows: [(&[&Path], i32, &str); 5] = [
+    let rows: [(&[&Path], i32, &str); 6] = [
         (&[], 2, "usage: polaris-broadcast <config.yaml>"),
+        (
+            &[Path::new("--verbose")],
+            2,
+            "usage: polaris-broadcast <config.yaml>",
+        ),
         (
             &[&unknown_key, &unknown_key],
             2,
@@ -94,133 +89,17 @@ fn version_flag_prints_the_package_version() {
     );
 }
 
-// A running server that is killed if the test ends first.
-struct Server {
-    child: Child,
-    addr: SocketAddr,
-}
-
-impl Server {
-    /// Start the binary on a replay of the fixture, with `extra` config lines,
-    /// and wait until it listens.
-    fn start(name: &str, extra: &str) -> Self {
-        // a port that was free a moment ago
-        let addr = TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("free port");
-        let config = scratch(
-            name,
-            &format!(
-                "
-upstream: {{ kind: replay, path: '{FIXTURE}' }}
-listen: {addr}
-accounts: [{{ username: DESK01, password: desk-pass }}]
-capacity: {{ messages: 20000, bytes: 2000000 }}
-{extra}
-"
-            ),
-        );
-        let child = Command::new(BINARY)
-            .arg(config)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start the binary");
-        let mut server = Self { child, addr };
-
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while TcpStream::connect(addr).is_err() {
-            let exited = server.child.try_wait().expect("poll the binary");
-            assert!(exited.is_none(), "the binary exited: {exited:?}");
-            assert!(Instant::now() < deadline, "the binary never listened");
-            thread::sleep(Duration::from_millis(10));
-        }
-        server
-    }
-
-    /// Wait for the exit and return its code with what was printed to stderr.
-    fn exit(mut self) -> (Option<i32>, String) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let status = loop {
-            if let Some(status) = self.child.try_wait().expect("poll the binary") {
-                break status;
-            }
-            assert!(Instant::now() < deadline, "the binary kept running");
-            thread::sleep(Duration::from_millis(10));
-        };
-
-        let mut stderr = String::new();
-        self.child
-            .stderr
-            .take()
-            .expect("piped stderr")
-            .read_to_string(&mut stderr)
-            .expect("stderr");
-        (status.code(), stderr)
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-// Start a replay server with `extra` config lines, read the end of the
-// fixture through it, send `signal` and return the exit code and stderr.
-#[cfg(unix)]
-fn serve_until(name: &str, extra: &str, signal: libc::c_int) -> (Option<i32>, String) {
-    let server = Server::start(name, extra);
-    let mut client = Downstream::login(server.addr, "DESK01", "desk-pass", 14_000, None);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    for expected in 14_000..=14_348 {
-        assert_eq!(client.next_message(deadline).0, expected);
-    }
-
-    let pid = libc::pid_t::try_from(server.child.id()).expect("pid");
-    // SAFETY: `kill` takes a pid and a signal number and touches no memory.
-    let sent = unsafe { libc::kill(pid, signal) };
-    assert_eq!(sent, 0, "signal not delivered");
-    server.exit()
-}
-
-#[cfg(unix)]
-#[test]
-fn replay_serves_a_client_until_a_signal() {
-    for (name, signal) in [
-        ("sigint.yaml", libc::SIGINT),
-        ("sigterm.yaml", libc::SIGTERM),
-    ] {
-        let (code, stderr) = serve_until(name, "", signal);
-
-        assert_eq!(code, Some(0), "{stderr}");
-    }
-}
-
-const OBSERVABILITY: &str = "observability: { exporter: { kind: prometheus, bind: 127.0.0.1:0 } }";
-
-#[cfg(all(unix, feature = "exporter"))]
-#[test]
-fn observability_block_starts_the_exporter() {
-    let (code, stderr) = serve_until("exporter.yaml", OBSERVABILITY, libc::SIGINT);
-
-    assert_eq!(code, Some(0), "{stderr}");
-}
-
 #[cfg(not(feature = "exporter"))]
 #[test]
 fn observability_block_is_refused_without_the_exporter() {
     let config = scratch(
         "no-exporter.yaml",
-        &format!(
-            "
-upstream: {{ kind: replay, path: '{FIXTURE}' }}
+        "
+upstream: { kind: replay, path: /data/session.bin }
 listen: 127.0.0.1:0
-accounts: [{{ username: DESK01, password: desk-pass }}]
-{OBSERVABILITY}
-"
-        ),
+accounts: [{ username: DESK01, password: desk-pass }]
+observability: { exporter: { kind: prometheus, bind: 127.0.0.1:0 } }
+",
     );
 
     let output = run(&[&config]);
@@ -231,4 +110,253 @@ accounts: [{{ username: DESK01, password: desk-pass }}]
         stderr.contains("built without the `exporter` feature"),
         "{stderr}"
     );
+}
+
+// Tests that stop the server with a signal or start it through `sh`.
+#[cfg(unix)]
+mod served {
+    use std::{
+        io::{self, BufRead, BufReader, Read, Write},
+        net::{SocketAddr, TcpStream},
+        process::{Child, Command, Stdio},
+        sync::mpsc::{self, Receiver},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use super::{BINARY, scratch};
+    use crate::support::{net::Downstream, rig::LOGIN_ACCEPTED_LEN, soup::login_request};
+
+    const FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../venues/nasdaq/tests/fixtures/nasdaq_itch_v5_prefix.bin"
+    );
+    // a step that takes longer has failed
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    // A running server that is killed if the test ends first.
+    struct Server {
+        child: Child,
+        addr: SocketAddr,
+        // every line the server prints, from both of its streams
+        log: Receiver<String>,
+    }
+
+    impl Server {
+        /// Start the binary on a replay of the fixture, with `extra` config
+        /// lines, and wait until it listens.
+        fn start(name: &str, extra: &str) -> Self {
+            Self::launch(Command::new(BINARY), name, extra)
+        }
+
+        /// [`start`](Self::start) through `launcher`, which gets the config
+        /// path as its last argument.
+        fn launch(mut launcher: Command, name: &str, extra: &str) -> Self {
+            let config = scratch(
+                name,
+                &format!(
+                    "
+upstream: {{ kind: replay, path: '{FIXTURE}' }}
+listen: 127.0.0.1:0
+accounts: [{{ username: DESK01, password: desk-pass }}]
+capacity: {{ messages: 20000, bytes: 2000000 }}
+{extra}
+"
+                ),
+            );
+            let mut child = launcher
+                .arg(config)
+                .env("RUST_LOG", "info")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("start the binary");
+
+            // text on stderr, or JSON on stdout with an `observability` block
+            let (lines, log) = mpsc::channel();
+            let streams: [Box<dyn Read + Send>; 2] = [
+                Box::new(child.stdout.take().expect("piped stdout")),
+                Box::new(child.stderr.take().expect("piped stderr")),
+            ];
+            for stream in streams {
+                let lines = lines.clone();
+                thread::spawn(move || {
+                    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                        if lines.send(line).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+
+            let mut server = Self {
+                child,
+                addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+                log,
+            };
+            // the port the system picked is in the `listening` event
+            let line = server.wait_for_log("listening");
+            let port = line
+                .split("127.0.0.1:")
+                .nth(1)
+                .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|digits| digits.parse().ok())
+                .unwrap_or_else(|| panic!("no address in {line:?}"));
+            server.addr.set_port(port);
+            server
+        }
+
+        /// The next printed line that contains `text`.
+        fn wait_for_log(&self, text: &str) -> String {
+            let mut seen = Vec::new();
+            loop {
+                match self.log.recv_timeout(PATIENCE) {
+                    Ok(line) if line.contains(text) => return line,
+                    Ok(line) => seen.push(line),
+                    Err(err) => panic!("the binary never printed {text:?} ({err}): {seen:#?}"),
+                }
+            }
+        }
+
+        fn signal(&self, signal: libc::c_int) {
+            let pid = libc::pid_t::try_from(self.child.id()).expect("pid");
+            // SAFETY: `kill` takes a pid and a signal number and touches no
+            // memory.
+            let sent = unsafe { libc::kill(pid, signal) };
+            assert_eq!(sent, 0, "signal not delivered");
+        }
+
+        /// Wait for the exit and return its code with what was printed.
+        fn exit(mut self) -> (Option<i32>, String) {
+            let deadline = Instant::now() + PATIENCE;
+            let status = loop {
+                if let Some(status) = self.child.try_wait().expect("poll the binary") {
+                    break status;
+                }
+                assert!(Instant::now() < deadline, "the binary kept running");
+                thread::sleep(Duration::from_millis(10));
+            };
+
+            // ends when both streams are closed
+            let printed: Vec<String> = self.log.iter().collect();
+            (status.code(), printed.join("\n"))
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[test]
+    fn replay_serves_a_client_until_a_signal() {
+        for (name, signal) in [
+            ("sigint.yaml", libc::SIGINT),
+            ("sigterm.yaml", libc::SIGTERM),
+        ] {
+            let server = Server::start(name, "");
+            let mut client = Downstream::login(server.addr, "DESK01", "desk-pass", 14_000, None);
+            let deadline = Instant::now() + PATIENCE;
+            for expected in 14_000..=14_348 {
+                assert_eq!(client.next_message(deadline).0, expected);
+            }
+
+            server.signal(signal);
+
+            let (code, printed) = server.exit();
+            assert_eq!(code, Some(0), "{printed}");
+        }
+    }
+
+    // The listener reports a burst once, so after an accept that failed the
+    // connections still queued get no report of their own. Out of
+    // descriptors, Linux leaves a connection queued and macOS resets it.
+    #[test]
+    fn no_connection_waits_behind_a_failed_accept() {
+        let mut limited = Command::new("sh");
+        limited.args(["-c", "ulimit -n 40 && exec \"$0\" \"$@\"", BINARY]);
+        let server = Server::launch(limited, "descriptor-limit.yaml", "");
+        // more connections than the server has descriptors for
+        let mut queued: Vec<TcpStream> = (0..60)
+            .map(|_| TcpStream::connect(server.addr).expect("connect"))
+            .collect();
+        server.wait_for_log("accept failed");
+
+        // the server took the oldest ones; closing them frees its descriptors
+        queued.drain(..30);
+
+        let mut answered = 0;
+        for (index, stream) in queued.iter_mut().enumerate() {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("read timeout");
+            let mut answer = [0; LOGIN_ACCEPTED_LEN];
+            let read = stream
+                .write_all(&login_request("DESK01", "desk-pass", "", 0))
+                .and_then(|()| stream.read_exact(&mut answer));
+            match read {
+                Ok(()) => {
+                    assert_eq!(answer[2], b'A', "connection {index}");
+                    answered += 1;
+                }
+                // closed by the server or reset by the system
+                Err(err)
+                    if !matches!(
+                        err.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(err) => panic!("connection {index} was left waiting: {err}"),
+            }
+        }
+        assert!(answered > 0, "no connection was served");
+    }
+
+    #[cfg(feature = "exporter")]
+    #[test]
+    fn observability_block_exports_the_metrics() {
+        use std::net::TcpListener;
+
+        // a port that was free a moment ago
+        let metrics = TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("free port");
+        let server = Server::start(
+            "exporter.yaml",
+            &format!("observability: {{ exporter: {{ kind: prometheus, bind: {metrics} }} }}"),
+        );
+        let _client = Downstream::login(server.addr, "DESK01", "desk-pass", 14_000, None);
+
+        // the exporter may still be starting
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let mut scraped = String::new();
+            if let Ok(mut stream) = TcpStream::connect(metrics) {
+                stream
+                    .write_all(
+                        b"GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                    )
+                    .expect("request");
+                let _ = stream.read_to_string(&mut scraped);
+            }
+            let counted = scraped.lines().any(|line| {
+                line.starts_with("broadcast_logins{")
+                    && line.contains("outcome=\"accepted\"")
+                    && line.ends_with(" 1")
+            });
+            if counted {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no accepted login in {scraped:?}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        server.signal(libc::SIGINT);
+        let (code, printed) = server.exit();
+        assert_eq!(code, Some(0), "{printed}");
+    }
 }

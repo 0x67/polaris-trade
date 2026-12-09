@@ -49,7 +49,7 @@ pub fn main(args: impl Iterator<Item = OsString>) -> ExitCode {
             println!("{}", usage());
             return ExitCode::SUCCESS;
         }
-        [path] => Path::new(path),
+        [path] if !path.as_encoded_bytes().starts_with(b"-") => Path::new(path),
         _ => {
             eprintln!("{}", usage());
             return ExitCode::from(2);
@@ -66,7 +66,7 @@ pub fn main(args: impl Iterator<Item = OsString>) -> ExitCode {
 }
 
 fn usage() -> String {
-    format!("usage: {NAME} <config.yaml>\n       {NAME} --version")
+    format!("usage: {NAME} <config.yaml>\n       {NAME} --version | --help")
 }
 
 fn run(path: &Path) -> Result<(), CliError> {

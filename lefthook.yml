@@ -88,9 +88,10 @@ pre-push:
       # the clippy and nextest commands never build them with default features.
       # A member built alone resolves to its defaults. polaris-broadcast is
       # checked and tested alone because hosts embed it without the rest of the
-      # workspace, and with `bin` alone for the binary that has no exporter.
+      # workspace, with `bin` alone for the binary that has no exporter, and with
+      # `observability` alone for a host that embeds it and records metrics.
       # Same checks as the CI member-defaults job.
-      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin
+      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin && cargo nextest run -p polaris-broadcast --features observability
 
     datafeed-embedded:
       # polaris-datafeed without `bin`, with the C ABI crate that embeds it, as
