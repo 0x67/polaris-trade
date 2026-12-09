@@ -45,6 +45,9 @@ observability = [
 ]
 # the binary with a metrics exporter, so a config's `observability` block works
 exporter = ["bin", "observability", "polaris-exporter/install"]
+# the compressed SoupBinTCP variant toward clients: `Compression::Zlib`, which
+# a config selects with `compression: zlib`
+compressed = ["dep:flate2"]
 
 [dependencies]
 # The SoupBinTCP packet codec, and the client for the upstream login. The
@@ -53,6 +56,8 @@ exporter = ["bin", "observability", "polaris-exporter/install"]
 # payloads without reading them.
 client-soupbintcp = { workspace = true }
 metrics = { workspace = true, optional = true }
+# one zlib stream per client of a compressed listener
+flate2 = { workspace = true, optional = true }
 # the config file: YAML, durations written as "30s", and the `observability`
 # block every polaris binary shares
 serde = { workspace = true, optional = true }

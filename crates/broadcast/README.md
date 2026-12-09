@@ -9,8 +9,9 @@ SoupBinTCP rebroadcast server. It logs in to one upstream SoupBinTCP session, st
 | library | default features | `SequenceStore`, `Server`, `SoupBinUpstream` and `ClientSession`, driven from your own loop over any `transport_core` stream |
 | standalone server | `--features bin` | the `polaris-broadcast` binary, with a YAML config and a mio socket loop |
 | standalone server with metrics | `--features exporter` | the same binary, which also accepts an `observability` block |
+| compressed stream to clients | `--features compressed`, with any of the above | `Compression::Zlib` in the library and `compression: zlib` in the config |
 
-The library depends on the SoupBinTCP client crate, `polaris-transport-core`, `thiserror` and `tracing`. It does not pull in the feed stack (records, pipeline, order book, venues).
+The library depends on the SoupBinTCP client crate, `polaris-transport-core`, `thiserror` and `tracing`, and on `flate2` with the `compressed` feature. It does not pull in the feed stack (records, pipeline, order book, venues).
 
 ## Running the server
 
@@ -45,9 +46,18 @@ After a restart the server logs in upstream from sequence 1 and stores the sessi
 | `client_timeout` | no | `15s` | a logged-in client that sent nothing for this long is closed |
 | `login_timeout` | no | `30s` | a connection that has not logged in after this long is closed |
 | `session_retry` | no | `30s` | wait before the next upstream login after End of Session or a rejected session |
+| `compression` | no | `plain` | `zlib` sends every client the compressed SoupBinTCP variant, see Compressed clients. Needs the `compressed` feature |
 | `observability` | no | | metrics exporter, the same block as `datafeed`. Needs the `exporter` feature |
 
 A replay file is stored once, numbered from 1, and its session ends with the file: a client receives the file's messages and then End of Session.
+
+## Compressed clients
+
+Some consumers are built for the compressed SoupBinTCP variant, in which the server's side of a connection is one zlib stream and the client's side is plain. With `compression: zlib` every client of the listener gets that stream, and a client built for plain SoupBinTCP cannot read it. The server flushes the stream at the end of each write, so a client is never left waiting for bytes the server holds.
+
+The setting is for the listener only. The upstream login reads a plain stream.
+
+Each connection has its own zlib stream, so the server deflates the session once per client, at the fastest level. Plain delivery has no such cost. A compressed connection also takes about 380 KiB of memory for its compressor and its 64 KiB of deflated bytes.
 
 ## Accounts and credentials
 
@@ -66,7 +76,7 @@ The whole session is in memory until the next one starts. Each message takes its
 
 `capacity` is reserved when the server starts. Pages are used only as messages arrive. A value larger than the session costs address space and no resident memory. When a session outgrows the reservation the store grows by copying, which pauses delivery once for the length of the copy and is logged at `warn`. Size `capacity.bytes` to the busiest day you expect, in messages times the mean payload plus 3.
 
-A client adds about 1 KiB of buffers plus its kernel socket buffers. The server does not copy the data per client. A slow client has an older position in the store.
+A client adds about 1 KiB of buffers plus its kernel socket buffers. The server does not copy the data per client. A slow client has an older position in the store. With `compression: zlib` a client adds about 380 KiB more.
 
 ## Metrics
 

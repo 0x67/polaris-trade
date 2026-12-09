@@ -98,6 +98,32 @@ session_retry: 500ms
     assert_eq!(upstream.session_retry, Duration::from_millis(500));
 }
 
+#[cfg(feature = "compressed")]
+#[test]
+fn zlib_compression_reaches_the_sessions() {
+    let config =
+        BroadcastConfig::from_yaml(&format!("{MINIMAL}compression: zlib\n")).expect("config");
+
+    assert_eq!(
+        config.limits.session.compression,
+        polaris_broadcast::Compression::Zlib
+    );
+}
+
+// The key is known to every build, so the message can say what is missing.
+#[cfg(not(feature = "compressed"))]
+#[test]
+fn zlib_compression_is_refused_without_the_feature() {
+    let error = BroadcastConfig::from_yaml(&format!("{MINIMAL}compression: zlib\n"))
+        .expect_err("zlib without the feature")
+        .to_string();
+
+    assert_eq!(
+        error,
+        "invalid config: compression zlib needs a binary built with the `compressed` feature"
+    );
+}
+
 // YAML types an unquoted scalar; a password is its text either way.
 #[test]
 fn unquoted_scalar_passwords_load_as_written() {

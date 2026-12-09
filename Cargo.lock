@@ -1827,6 +1827,7 @@ name = "polaris-broadcast"
 version = "0.8.1"
 dependencies = [
  "allocation-counter",
+ "flate2",
  "humantime-serde",
  "libc",
  "metrics",
