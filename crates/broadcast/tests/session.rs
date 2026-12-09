@@ -63,6 +63,7 @@ impl Rig {
             accounts: Accounts::new(&[Account {
                 username: "DESK01".into(),
                 password: "secret".into(),
+                compression: None,
             }])
             .expect("valid account"),
             start,
@@ -891,6 +892,47 @@ mod zlib {
         let written = rig.client.take_written();
         let reject = inflate(&mut Decompress::new(true), &written);
         assert_eq!(reject, [0, 2, b'J', b'A']);
+    }
+
+    // The account's stream carries its Login Accepted, and a reject once its
+    // password is checked. A login that matches no account is answered in
+    // the listener's.
+    #[test]
+    fn account_stream_takes_the_place_of_the_listener() {
+        use Compression::{Plain, Zlib};
+
+        const ACCEPTED: &[u8] = &[0, 31, b'A'];
+        const UNAVAILABLE: &[u8] = &[0, 2, b'J', b'S'];
+        const UNAUTHORIZED: &[u8] = &[0, 2, b'J', b'A'];
+
+        // listener, account, password, requested session, the stream of the
+        // answer, and how the answer starts
+        for (listener, account, password, session, sent, answer) in [
+            (Plain, Zlib, "secret", "", Zlib, ACCEPTED),
+            (Zlib, Plain, "secret", "", Plain, ACCEPTED),
+            (Plain, Zlib, "secret", "SESSION002", Zlib, UNAVAILABLE),
+            (Plain, Zlib, "wrong", "", Plain, UNAUTHORIZED),
+        ] {
+            let mut rig = rig(listener);
+            rig.accounts = Accounts::new(&[Account {
+                username: "DESK01".into(),
+                password: "secret".into(),
+                compression: Some(account),
+            }])
+            .expect("valid account");
+            rig.send_login("DESK01", password, session, 1);
+
+            let written = rig.drain(0);
+            let read = if sent == Zlib {
+                inflate(&mut Decompress::new(true), &written)
+            } else {
+                written
+            };
+            assert!(
+                read.starts_with(answer),
+                "{listener:?} listener, {account:?} account, password {password}: {read:?}"
+            );
+        }
     }
 
     #[test]

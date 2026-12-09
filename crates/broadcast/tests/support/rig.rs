@@ -32,6 +32,7 @@ impl Rig {
         let account = |username: &str| Account {
             username: username.into(),
             password: "secret".into(),
+            compression: None,
         };
         let accounts = Accounts::new(&[account("DESK01"), account("DESK02")]).expect("accounts");
         let limits = ServerLimits {

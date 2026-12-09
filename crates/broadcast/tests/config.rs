@@ -3,7 +3,7 @@
 use std::{path::Path, time::Duration};
 
 use polaris_broadcast::{
-    Capacity, ServerLimits, SessionLimits,
+    Capacity, Compression, ServerLimits, SessionLimits,
     config::{BroadcastConfig, Upstream},
 };
 
@@ -59,7 +59,7 @@ upstream:
   login: { username: USER01, password: up-pass }
 listen: 127.0.0.1:9100
 accounts:
-  - { username: DESK01, password: desk-pass }
+  - { username: DESK01, password: desk-pass, compression: plain }
 capacity: { messages: 1000, bytes: 64000 }
 max_connections: 8
 heartbeat_interval: 2s
@@ -96,32 +96,62 @@ session_retry: 500ms
         panic!("live upstream expected");
     };
     assert_eq!(upstream.session_retry, Duration::from_millis(500));
+    let desk = config
+        .accounts
+        .check("DESK01", "desk-pass")
+        .expect("account");
+    assert_eq!(config.accounts.compression(desk), Some(Compression::Plain));
 }
 
 #[cfg(feature = "compressed")]
 #[test]
 fn zlib_compression_reaches_the_sessions() {
-    let config =
-        BroadcastConfig::from_yaml(&format!("{MINIMAL}compression: zlib\n")).expect("config");
+    let config = BroadcastConfig::from_yaml(
+        "
+upstream: { kind: replay, path: /data/session.bin }
+listen: 127.0.0.1:9100
+accounts:
+  - { username: DESK01, password: desk-pass }
+  - { username: DESK02, password: desk-pass, compression: zlib }
+compression: zlib
+",
+    )
+    .expect("config");
 
-    assert_eq!(
-        config.limits.session.compression,
-        polaris_broadcast::Compression::Zlib
-    );
+    assert_eq!(config.limits.session.compression, Compression::Zlib);
+    let stream = |username| {
+        let id = config
+            .accounts
+            .check(username, "desk-pass")
+            .expect("account");
+        config.accounts.compression(id)
+    };
+    assert_eq!(stream("DESK01"), None);
+    assert_eq!(stream("DESK02"), Some(Compression::Zlib));
 }
 
-// The key is known to every build, so the message can say what is missing.
+// The keys are known to every build, so the message can say what is missing.
 #[cfg(not(feature = "compressed"))]
 #[test]
 fn zlib_compression_is_refused_without_the_feature() {
-    let error = BroadcastConfig::from_yaml(&format!("{MINIMAL}compression: zlib\n"))
-        .expect_err("zlib without the feature")
-        .to_string();
+    for (raw, key) in [
+        (format!("{MINIMAL}compression: zlib\n"), "compression"),
+        (
+            MINIMAL.replace("desk-pass }", "desk-pass, compression: zlib }"),
+            "accounts.compression",
+        ),
+    ] {
+        let error = BroadcastConfig::from_yaml(&raw)
+            .expect_err("zlib without the feature")
+            .to_string();
 
-    assert_eq!(
-        error,
-        "invalid config: compression zlib needs a binary built with the `compressed` feature"
-    );
+        assert_eq!(
+            error,
+            format!(
+                "invalid config: {key} zlib needs a binary built with the `compressed` feature"
+            )
+        );
+    }
 }
 
 const ZLIB_UPSTREAM: &str = "
@@ -155,10 +185,7 @@ fn zlib_upstream_follows_the_client_build() {
         upstream.login.compression,
         client_soupbintcp::Compression::Zlib
     );
-    assert_eq!(
-        config.limits.session.compression,
-        polaris_broadcast::Compression::Plain
-    );
+    assert_eq!(config.limits.session.compression, Compression::Plain);
 }
 
 // YAML types an unquoted scalar; a password is its text either way.

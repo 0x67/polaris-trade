@@ -91,6 +91,7 @@ fn server(clients: usize, sequence: u64) -> (Server<Sink>, Vec<Rc<Cell<u64>>>) {
         .map(|client| Account {
             username: format!("C{client:05}"),
             password: "secret".into(),
+            compression: None,
         })
         .collect();
     let limits = ServerLimits {
