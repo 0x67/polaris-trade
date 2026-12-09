@@ -197,6 +197,37 @@ fn plain_exchange_to_compressed_client() {
     host.stop().expect("clean stop");
 }
 
+// The server inflates the exchange's stream and deflates the client's with a
+// stream of its own, so the client reads the same messages.
+#[cfg(feature = "compressed")]
+#[test]
+fn compressed_exchange_to_compressed_client() {
+    let exchange = Exchange::start_on(
+        TcpListener::bind("127.0.0.1:0").expect("bind"),
+        Compression::Zlib,
+        vec![leg(1, 5000)],
+        payload,
+    );
+    let upstream = format!(
+        "{{ kind: live, endpoint: '{}', login: {{ username: USER01, password: up-pass }}, compression: zlib }}",
+        exchange.addr
+    );
+    let host = RunningHost::start(&format!("{}compression: zlib\n", config(&upstream)));
+    exchange.release();
+
+    let login = SoupBinClientConfig {
+        username: "DESK01".into(),
+        password: "desk-pass".into(),
+        compression: Compression::Zlib,
+        ..SoupBinClientConfig::default()
+    };
+    let mut client = Downstream::login_as(host.addr, &login, None);
+    client.expect_messages(1..=5000, payload);
+
+    host.stop().expect("clean stop");
+    assert_eq!(exchange.logins(), [(String::new(), 1)]);
+}
+
 #[test]
 fn exchange_that_opens_late_is_dialled_again() {
     // a port nothing listens on yet
