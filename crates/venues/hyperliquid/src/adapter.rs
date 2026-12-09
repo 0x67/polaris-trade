@@ -13,7 +13,7 @@ use md_pipeline::{
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::wire::{
+use crate::codec::{
     Coin, Envelope, EpochNs, QTY_SCALE, Qty, Rate, WireSide, WsActiveAssetCtx, WsBook, WsLevel,
     WsTrade,
 };
