@@ -70,7 +70,9 @@ impl Rig {
     pub fn connect(&mut self, ms: u64) -> (Option<SlotId>, usize) {
         let (transport, client) = pipe();
         self.clients.push(client);
+        let next = self.server.next_slot();
         let slot = self.server.accept(transport, self.at(ms));
+        assert_eq!(slot, next, "`next_slot` is the slot `accept` uses");
         (slot, self.clients.len() - 1)
     }
 

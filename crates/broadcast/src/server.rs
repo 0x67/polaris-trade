@@ -82,24 +82,33 @@ impl<T: StreamRecv + StreamTrySend> Server<T> {
         }
     }
 
-    /// Take a connection accepted at `now`. `None` at the connection limit:
-    /// the transport is dropped unread, which closes it.
-    pub fn accept(&mut self, transport: T, now: Instant) -> Option<SlotId> {
+    /// The slot the next [`accept`](Self::accept) uses, or `None` at the
+    /// connection limit. A host registers a connection for readiness under
+    /// this slot before it hands the connection over.
+    #[must_use]
+    pub fn next_slot(&self) -> Option<SlotId> {
         if self.open() >= self.limits.max_connections {
             return None;
         }
+        Some(SlotId(
+            self.free.last().copied().unwrap_or(self.slots.len()),
+        ))
+    }
+
+    /// Take a connection accepted at `now`. `None` at the connection limit:
+    /// the transport is dropped unread, which closes it.
+    pub fn accept(&mut self, transport: T, now: Instant) -> Option<SlotId> {
+        let SlotId(index) = self.next_slot()?;
         let slot = Some(Slot {
             session: ClientSession::new(transport, now, &self.limits.session),
             account: None,
         });
 
-        let index = if let Some(index) = self.free.pop() {
+        if self.free.pop().is_some() {
             self.slots[index] = slot;
-            index
         } else {
             self.slots.push(slot);
-            self.slots.len() - 1
-        };
+        }
         obs::clients(self.open());
         Some(SlotId(index))
     }

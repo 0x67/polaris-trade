@@ -4,7 +4,7 @@
 //! send to a client is a slice of it with no framing and no copy per message.
 //! A reader keeps a byte offset into the arena as its position.
 
-use std::fmt;
+use std::{collections::TryReserveError, fmt};
 
 use client_soupbintcp::{PacketType, wire};
 
@@ -83,16 +83,32 @@ impl SequenceStore {
     /// When the reservation exceeds what the allocator can give.
     #[must_use]
     pub fn with_capacity(capacity: Capacity) -> Self {
+        Self::try_with_capacity(capacity)
+            .unwrap_or_else(|err| panic!("cannot reserve the store: {err}"))
+    }
+
+    /// [`with_capacity`](Self::with_capacity) for a caller that reports a
+    /// reservation it cannot get, such as one read from a config.
+    ///
+    /// # Errors
+    ///
+    /// When the reservation exceeds what the allocator can give.
+    pub fn try_with_capacity(capacity: Capacity) -> Result<Self, TryReserveError> {
         let entries = capacity.messages.div_ceil(INDEX_STRIDE);
-        Self {
+        let mut arena = Vec::new();
+        arena.try_reserve_exact(saturating_usize(capacity.bytes))?;
+        let mut index = Vec::new();
+        index.try_reserve_exact(saturating_usize(entries))?;
+
+        Ok(Self {
             session: None,
             epoch: 0,
-            arena: Vec::with_capacity(saturating_usize(capacity.bytes)),
-            index: Vec::with_capacity(saturating_usize(entries)),
+            arena,
+            index,
             next_sequence: 1,
             ended: false,
             grew: false,
-        }
+        })
     }
 
     /// Start an empty session under `session`, with the next sequence at 1 and
