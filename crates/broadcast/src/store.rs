@@ -6,7 +6,7 @@
 
 use std::{collections::TryReserveError, fmt};
 
-use client_soupbintcp::{PacketType, wire};
+use client_soupbintcp::{PacketType, codec};
 
 use crate::BroadcastError;
 
@@ -157,7 +157,7 @@ impl SequenceStore {
 
         let offset = self.arena.len();
         let reserved = (self.arena.capacity(), self.index.capacity());
-        wire::encode_packet(&mut self.arena, PacketType::SequencedData, payload)?;
+        codec::encode_packet(&mut self.arena, PacketType::SequencedData, payload)?;
         if (sequence - 1).is_multiple_of(INDEX_STRIDE) {
             self.index.push(offset);
         }

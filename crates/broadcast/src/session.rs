@@ -15,8 +15,9 @@ use std::{
 };
 
 use client_soupbintcp::{
-    PacketType, parse_packet,
-    wire::{self, LoginAccepted, RejectReason},
+    PacketType,
+    codec::{self, LoginAccepted, RejectReason},
+    parse_packet,
 };
 use transport_core::{StreamRecv, StreamTrySend, TransportError};
 
@@ -481,7 +482,7 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         store: &SequenceStore,
         accounts: &Accounts,
     ) -> Option<SessionEvent> {
-        let Ok(login) = wire::parse_login_request(payload) else {
+        let Ok(login) = codec::parse_login_request(payload) else {
             self.close(CloseCause::Protocol);
             return None;
         };
@@ -522,13 +523,13 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         };
         self.epoch = store.epoch();
         self.idle_since = now;
-        wire::encode_login_accepted(&mut self.control, &LoginAccepted { session, sequence });
+        codec::encode_login_accepted(&mut self.control, &LoginAccepted { session, sequence });
 
         Some(SessionEvent::LoggedIn { account, sequence })
     }
 
     fn reject(&mut self, reason: RejectReason, cause: CloseCause, username: &str, now: Instant) {
-        wire::encode_login_rejected(&mut self.control, reason);
+        codec::encode_login_rejected(&mut self.control, reason);
         self.state = State::Closing(cause);
         self.idle_since = now;
 

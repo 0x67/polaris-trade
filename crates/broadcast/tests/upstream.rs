@@ -6,8 +6,9 @@ mod support;
 use std::time::{Duration, Instant};
 
 use client_soupbintcp::{
-    PacketType, SoupBinClientConfig, parse_packet,
-    wire::{self, LoginAccepted, RejectReason},
+    PacketType, SoupBinClientConfig,
+    codec::{self, LoginAccepted, RejectReason},
+    parse_packet,
 };
 use polaris_broadcast::{
     BroadcastError, Capacity, SequenceStore, SoupBinUpstream, UpstreamConfig, UpstreamStep,
@@ -134,13 +135,13 @@ fn payload(sequence: u64) -> Vec<u8> {
 
 fn accepted(session: [u8; 10], sequence: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
-    wire::encode_login_accepted(&mut bytes, &LoginAccepted { session, sequence });
+    codec::encode_login_accepted(&mut bytes, &LoginAccepted { session, sequence });
     bytes
 }
 
 fn rejected(reason: RejectReason) -> Vec<u8> {
     let mut bytes = Vec::new();
-    wire::encode_login_rejected(&mut bytes, reason);
+    codec::encode_login_rejected(&mut bytes, reason);
     bytes
 }
 
@@ -148,7 +149,7 @@ fn rejected(reason: RejectReason) -> Vec<u8> {
 fn data(sequences: impl IntoIterator<Item = u64>) -> Vec<u8> {
     let mut bytes = Vec::new();
     for sequence in sequences {
-        wire::encode_packet(&mut bytes, PacketType::SequencedData, &payload(sequence))
+        codec::encode_packet(&mut bytes, PacketType::SequencedData, &payload(sequence))
             .expect("data packet");
     }
     bytes
@@ -160,7 +161,7 @@ fn login(exchange: &PipeHandle) -> Login {
     let (packet, used) = parse_packet(&written).expect("well-formed").expect("whole");
     assert_eq!(used, written.len(), "one packet");
     assert_eq!(packet.ty, PacketType::LoginRequest);
-    let request = wire::parse_login_request(packet.payload).expect("login request");
+    let request = codec::parse_login_request(packet.payload).expect("login request");
     Login {
         username: request.username.into(),
         password: request.password.into(),
@@ -223,7 +224,7 @@ fn accepted_sequence_rows() {
     exchange.send(&accepted(FIRST_DAY, 90));
     for _ in 90..=100 {
         let mut repeat = Vec::new();
-        wire::encode_packet(&mut repeat, PacketType::SequencedData, b"repeat").unwrap();
+        codec::encode_packet(&mut repeat, PacketType::SequencedData, b"repeat").unwrap();
         exchange.send(&repeat);
     }
     exchange.send(&data(101..=103));

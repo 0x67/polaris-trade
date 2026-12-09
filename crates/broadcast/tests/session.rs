@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use client_soupbintcp::{
     PacketType,
-    wire::{self, LoginAccepted},
+    codec::{self, LoginAccepted},
 };
 use polaris_broadcast::{
     Account, Accounts, Capacity, ClientSession, CloseCause, SequenceStore, SessionEvent,
@@ -110,7 +110,7 @@ impl Rig {
 
     fn send_packet(&self, ty: PacketType, payload: &[u8]) {
         let mut packet = Vec::new();
-        wire::encode_packet(&mut packet, ty, payload).expect("client packet");
+        codec::encode_packet(&mut packet, ty, payload).expect("client packet");
         self.client.send(&packet);
     }
 
@@ -130,7 +130,7 @@ impl Rig {
 fn login_accepted(bytes: &[u8]) -> LoginAccepted {
     let (ty, payload) = &packets(&bytes[..LOGIN_ACCEPTED_LEN])[0];
     assert_eq!(*ty, PacketType::LoginAccepted);
-    wire::parse_login_accepted(payload).expect("login accepted")
+    codec::parse_login_accepted(payload).expect("login accepted")
 }
 
 #[test]
@@ -383,7 +383,7 @@ fn client_silence_closes() {
 fn client_packet_rows() {
     let packet = |ty: PacketType, payload: &[u8]| {
         let mut bytes = Vec::new();
-        wire::encode_packet(&mut bytes, ty, payload).expect("client packet");
+        codec::encode_packet(&mut bytes, ty, payload).expect("client packet");
         bytes
     };
     let second_login = login_request("DESK01", "secret", "", 1);

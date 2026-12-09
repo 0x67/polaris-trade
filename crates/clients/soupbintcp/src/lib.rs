@@ -17,6 +17,7 @@
 //! | `observability` | `client.sessions` and `client.heartbeats` counters through `metrics`, behind `transport_core::telemetry::metrics_enabled` |
 
 pub mod client;
+pub mod codec;
 #[cfg(feature = "compressed")]
 pub mod compressed;
 pub mod config;
@@ -25,13 +26,12 @@ pub mod event;
 pub mod frame;
 mod inflate;
 mod session;
-pub mod wire;
 
 pub use client::{ClientState, SoupBinClient};
+pub use codec::{PacketFrame, PacketType, parse_packet};
 #[cfg(feature = "compressed")]
 pub use compressed::CompressedReader;
 pub use config::{Compression, SoupBinClientConfig};
 pub use error::SoupBinError;
 pub use event::{SoupBinEvent, SoupBinMessage};
 pub use frame::Frame;
-pub use wire::{PacketFrame, PacketType, parse_packet};

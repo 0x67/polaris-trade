@@ -9,11 +9,11 @@ use std::{future::poll_fn, pin::pin, task::Poll, time::Instant};
 use transport_core::{AsyncReady, StreamRecv, StreamSend};
 
 use crate::{
+    codec::PacketType,
     config::SoupBinClientConfig,
     error::SoupBinError,
     event::{SoupBinEvent, SoupBinMessage},
     session::{Login, Session, Streamed},
-    wire::PacketType,
 };
 
 /// Session lifecycle stage. Only `Streaming` yields data.

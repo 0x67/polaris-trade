@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use client_soupbintcp::wire::{self, LoginRequest};
+use client_soupbintcp::codec::{self, LoginRequest};
 use polaris_broadcast::{
     Account, Accounts, Capacity, Readiness, SequenceStore, Server, ServerLimits, SessionLimits,
 };
@@ -103,7 +103,7 @@ fn server(clients: usize, sequence: u64) -> (Server<Sink>, Vec<Rc<Cell<u64>>>) {
     let now = Instant::now();
     for account in &accounts {
         let mut login = Vec::new();
-        wire::encode_login_request(
+        codec::encode_login_request(
             &mut login,
             &LoginRequest {
                 username: &account.username,

@@ -16,7 +16,7 @@ use std::{
 
 use client_soupbintcp::{
     Compression, PacketType, SoupBinClientConfig, SoupBinEvent, SoupBinMessage,
-    wire::{self, LoginAccepted, LoginRequest},
+    codec::{self, LoginAccepted, LoginRequest},
 };
 use flate2::{Compress, FlushCompress};
 
@@ -152,7 +152,7 @@ fn run(mut conn: MockConn, script: Vec<Srv>) {
 pub fn packet(ty: u8, payload: &[u8]) -> Vec<u8> {
     let ty = PacketType::try_from(ty).expect("protocol packet type");
     let mut out = Vec::with_capacity(3 + payload.len());
-    wire::encode_packet(&mut out, ty, payload).expect("packet fits u16 length");
+    codec::encode_packet(&mut out, ty, payload).expect("packet fits u16 length");
     out
 }
 
@@ -162,7 +162,7 @@ pub fn login_accepted(session: &str, sequence: u64) -> Vec<u8> {
     id[..session.len()].copy_from_slice(session.as_bytes());
 
     let mut out = Vec::new();
-    wire::encode_login_accepted(
+    codec::encode_login_accepted(
         &mut out,
         &LoginAccepted {
             session: id,
@@ -175,7 +175,7 @@ pub fn login_accepted(session: &str, sequence: u64) -> Vec<u8> {
 /// Login request [`config`] produces.
 pub fn login_request() -> Vec<u8> {
     let mut out = Vec::new();
-    wire::encode_login_request(
+    codec::encode_login_request(
         &mut out,
         &LoginRequest {
             username: "user01",

@@ -14,12 +14,12 @@ use transport_core::{StreamRecv, StreamTrySend};
 
 use crate::{
     client::{ClientState, SoupBinClient},
+    codec::{self, PacketType},
     config::{Compression, SoupBinClientConfig},
     error::SoupBinError,
     event::{SoupBinEvent, SoupBinMessage},
     frame::Frame,
     inflate::Inflater,
-    wire::{self, PacketType},
 };
 
 /// `protocol` label on every `client.*` metric and log event.
@@ -149,13 +149,13 @@ impl Session {
     /// [`SoupBinError::FrameTooLarge`] when `payload` passes 65534 bytes:
     /// `u16` length prefix counts type byte too.
     pub(crate) fn queue(&mut self, ty: PacketType, payload: &[u8]) -> Result<(), SoupBinError> {
-        wire::encode_packet(&mut self.out, ty, payload)
+        codec::encode_packet(&mut self.out, ty, payload)
     }
 
     pub(crate) fn queue_login(&mut self, now: Instant) {
-        wire::encode_login_request(
+        codec::encode_login_request(
             &mut self.out,
-            &wire::LoginRequest {
+            &codec::LoginRequest {
                 username: &self.cfg.username,
                 password: &self.cfg.password,
                 requested_session: &self.cfg.requested_session,
@@ -292,7 +292,7 @@ impl Session {
                 });
             }
         }
-        let Some((frame, consumed)) = wire::parse_packet(&self.decode_buf)? else {
+        let Some((frame, consumed)) = codec::parse_packet(&self.decode_buf)? else {
             return Ok(None);
         };
         let ty = frame.ty;
@@ -308,9 +308,9 @@ impl Session {
         while let Some((ty, bytes)) = self.take_packet()? {
             match ty {
                 PacketType::LoginAccepted => {
-                    let wire::LoginAccepted { session, sequence } =
-                        wire::parse_login_accepted(&bytes)?;
-                    wire::parse_ascii_field(&session)?.clone_into(&mut self.assigned_id);
+                    let codec::LoginAccepted { session, sequence } =
+                        codec::parse_login_accepted(&bytes)?;
+                    codec::parse_ascii_field(&session)?.clone_into(&mut self.assigned_id);
                     self.next_expected_sequence = sequence;
                     self.last_recv = now;
                     self.state = ClientState::Streaming;
