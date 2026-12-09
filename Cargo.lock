@@ -1828,6 +1828,7 @@ version = "0.8.1"
 dependencies = [
  "allocation-counter",
  "humantime-serde",
+ "libc",
  "metrics",
  "metrics-util",
  "polaris-client-soupbintcp",
@@ -1839,8 +1840,10 @@ dependencies = [
  "polaris-transport-socket",
  "serde",
  "serde_norway",
+ "signal-hook",
  "thiserror",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

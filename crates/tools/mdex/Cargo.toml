@@ -34,7 +34,7 @@ bincode = "1.3"
 # stderr fmt subscriber. Both unconditional: mdex is a plain diagnostic binary,
 # no observability pipeline.
 tracing = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 rstest = "0.26.1"
