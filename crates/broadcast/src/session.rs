@@ -59,7 +59,8 @@ pub struct SessionLimits {
     /// Largest packet a client may send, in bytes with its length prefix. A
     /// Login Request is 49 bytes.
     pub max_client_packet: usize,
-    /// The stream every client receives.
+    /// The stream of a client whose account sets none, and of the Login
+    /// Rejected that answers a login matching no account.
     pub compression: Compression,
 }
 
@@ -169,7 +170,8 @@ pub struct ClientSession<T> {
     // Login Accepted, Login Rejected, heartbeat or End of Session
     control: Vec<u8>,
     control_sent: usize,
-    // the client's zlib stream, when the limits ask for one
+    // the client's zlib stream, from the login on when its account or the
+    // limits ask for one
     #[cfg(feature = "compressed")]
     deflater: Option<deflate::Deflater>,
     // store epoch at login; an offset is valid for that upstream session only
@@ -195,7 +197,7 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
             control: Vec::with_capacity(CONTROL_CAPACITY),
             control_sent: 0,
             #[cfg(feature = "compressed")]
-            deflater: matches!(limits.compression, Compression::Zlib).then(deflate::Deflater::new),
+            deflater: None,
             epoch: 0,
             idle_since: now,
             last_send: now,
@@ -487,6 +489,9 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
             return None;
         };
         let Some(account) = accounts.check(login.username, login.password) else {
+            // A wrong password matches no account either. Answering it in the
+            // account's stream would tell a stranger which user names exist.
+            self.start_stream(self.limits.compression);
             self.reject(
                 RejectReason::NotAuthorized,
                 CloseCause::NotAuthorized,
@@ -495,6 +500,11 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
             );
             return None;
         };
+        self.start_stream(
+            accounts
+                .compression(account)
+                .unwrap_or(self.limits.compression),
+        );
         let session = match store.session() {
             Some(session)
                 if login.requested_session.is_empty()
@@ -526,6 +536,21 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         codec::encode_login_accepted(&mut self.control, &LoginAccepted { session, sequence });
 
         Some(SessionEvent::LoggedIn { account, sequence })
+    }
+
+    // The stream everything is written in from here on. A session writes
+    // nothing before it answers the login, so the client gets no byte outside
+    // it.
+    #[cfg_attr(
+        not(feature = "compressed"),
+        expect(clippy::unused_self, reason = "only a zlib stream keeps state")
+    )]
+    fn start_stream(&mut self, compression: Compression) {
+        match compression {
+            Compression::Plain => {}
+            #[cfg(feature = "compressed")]
+            Compression::Zlib => self.deflater = Some(deflate::Deflater::new()),
+        }
     }
 
     fn reject(&mut self, reason: RejectReason, cause: CloseCause, username: &str, now: Instant) {

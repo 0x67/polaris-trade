@@ -112,23 +112,17 @@ impl BroadcastConfig {
     /// list with no account, an upstream whose keys do not fit its kind, an
     /// upstream login that does not fit a Login Request, a timer of zero, a
     /// connection limit that is not above the number of accounts, or `zlib`
-    /// for either `compression` key in a build without the `compressed`
+    /// for any `compression` key in a build without the `compressed`
     /// feature.
     pub fn from_yaml(raw: &str) -> Result<Self, ConfigError> {
         let file: File = serde_norway::from_str(raw)?;
 
-        let compression = match file.compression {
-            None | Some(Stream::Plain) => Compression::Plain,
-            #[cfg(feature = "compressed")]
-            Some(Stream::Zlib) => Compression::Zlib,
-            #[cfg(not(feature = "compressed"))]
-            Some(Stream::Zlib) => {
-                return Err(ConfigError::Invalid {
-                    key: "compression",
-                    reason: NEEDS_COMPRESSED,
-                });
-            }
-        };
+        let compression = client_stream(file.compression)
+            .map_err(|reason| ConfigError::Invalid {
+                key: "compression",
+                reason,
+            })?
+            .unwrap_or_default();
         let defaults = ServerLimits::default();
         let limits = ServerLimits {
             max_connections: file.max_connections.unwrap_or(defaults.max_connections),
@@ -158,7 +152,11 @@ impl BroadcastConfig {
             });
         }
 
-        let accounts: Vec<Account> = file.accounts.into_iter().map(Account::from).collect();
+        let accounts = file
+            .accounts
+            .into_iter()
+            .map(Account::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
         let capacity = Capacity::default();
         let session_retry = timer("session_retry", file.session_retry)?;
 
@@ -173,6 +171,26 @@ impl BroadcastConfig {
             limits,
             observability: file.observability,
         })
+    }
+}
+
+// The stream a client `compression` key names, or why this build refuses it.
+// `zlib` parses in every build, so the refusal can name the feature.
+#[cfg_attr(
+    feature = "compressed",
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "only a build without `compressed` refuses a value"
+    )
+)]
+fn client_stream(stream: Option<Stream>) -> Result<Option<Compression>, &'static str> {
+    match stream {
+        None => Ok(None),
+        Some(Stream::Plain) => Ok(Some(Compression::Plain)),
+        #[cfg(feature = "compressed")]
+        Some(Stream::Zlib) => Ok(Some(Compression::Zlib)),
+        #[cfg(not(feature = "compressed"))]
+        Some(Stream::Zlib) => Err(NEEDS_COMPRESSED),
     }
 }
 
@@ -267,7 +285,7 @@ fn upstream(
 struct File {
     upstream: UpstreamEntry,
     listen: SocketAddr,
-    accounts: Vec<Credentials>,
+    accounts: Vec<AccountEntry>,
     #[serde(default)]
     capacity: CapacityEntry,
     max_connections: Option<usize>,
@@ -310,12 +328,28 @@ struct Credentials {
     password: String,
 }
 
-impl From<Credentials> for Account {
-    fn from(entry: Credentials) -> Self {
-        Self {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountEntry {
+    username: String,
+    password: String,
+    compression: Option<Stream>,
+}
+
+impl TryFrom<AccountEntry> for Account {
+    type Error = ConfigError;
+
+    fn try_from(entry: AccountEntry) -> Result<Self, ConfigError> {
+        Ok(Self {
             username: entry.username,
             password: entry.password,
-        }
+            compression: client_stream(entry.compression).map_err(|reason| {
+                ConfigError::Invalid {
+                    key: "accounts.compression",
+                    reason,
+                }
+            })?,
+        })
     }
 }
 

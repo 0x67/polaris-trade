@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use crate::BroadcastError;
+use crate::{BroadcastError, Compression};
 
 // field widths of a `SoupBinTCP` Login Request
 const USERNAME_LEN: usize = 6;
@@ -20,6 +20,9 @@ pub struct Account {
     /// Password, at most 10 printable ASCII bytes with no space inside; case
     /// does not matter.
     pub password: String,
+    /// The stream this account's clients receive; `None` takes the
+    /// listener's [`SessionLimits::compression`](crate::SessionLimits).
+    pub compression: Option<Compression>,
 }
 
 impl fmt::Debug for Account {
@@ -27,6 +30,7 @@ impl fmt::Debug for Account {
         f.debug_struct("Account")
             .field("username", &self.username)
             .field("password", &"[REDACTED]")
+            .field("compression", &self.compression)
             .finish()
     }
 }
@@ -40,6 +44,7 @@ struct Entry {
     name: String,
     username: [u8; USERNAME_LEN],
     password: [u8; PASSWORD_LEN],
+    compression: Option<Compression>,
 }
 
 /// The account list, with each field upper-cased and space padded to its
@@ -89,6 +94,7 @@ impl Accounts {
                 name: account.username.trim_matches(' ').to_ascii_uppercase(),
                 username,
                 password,
+                compression: account.compression,
             });
         }
         Ok(Self { entries })
@@ -126,6 +132,16 @@ impl Accounts {
     #[must_use]
     pub fn username(&self, id: AccountId) -> &str {
         &self.entries[usize::from(id.0)].name
+    }
+
+    /// The stream `id` asked for, or `None` for the listener's.
+    ///
+    /// # Panics
+    ///
+    /// When `id` came from another `Accounts` with more entries.
+    #[must_use]
+    pub fn compression(&self, id: AccountId) -> Option<Compression> {
+        self.entries[usize::from(id.0)].compression
     }
 }
 
@@ -175,6 +191,7 @@ mod tests {
         Account {
             username: username.into(),
             password: password.into(),
+            compression: None,
         }
     }
 

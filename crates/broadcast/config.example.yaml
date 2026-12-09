@@ -27,6 +27,9 @@ accounts:
     password: change-me
   - username: DESK02
     password: change-me2
+    # Optional. This account's stream, `plain` or `zlib`, in place of the
+    # `compression` below.
+    # compression: zlib
 
 # Every key below is optional. The values shown are the defaults.
 
@@ -46,8 +49,9 @@ login_timeout: 30s
 # Wait before the next upstream login after End of Session or a rejected
 # session.
 session_retry: 30s
-# What clients receive: `plain`, or `zlib` for clients built for the compressed
-# SoupBinTCP variant. `zlib` needs a binary built with `--features compressed`.
+# What clients receive when their account sets no `compression`: `plain`, or
+# `zlib` for clients built for the compressed SoupBinTCP variant. `zlib` needs a
+# binary built with `--features compressed`.
 compression: plain
 
 # Metrics. Needs a binary built with `--features exporter`.
