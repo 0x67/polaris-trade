@@ -11,7 +11,7 @@
 //! fixed point at `1e-9`, sizes at `1e-8`, and no value passes through `f64`.
 
 mod adapter;
-mod wire;
+mod codec;
 
 pub use adapter::{
     BinanceAdapter, Config, InvalidSymbol, KIND_DEPTH_UPDATE, KIND_SNAPSHOT, KIND_TRADE,
