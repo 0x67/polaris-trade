@@ -61,7 +61,7 @@ The legs can be any `DatagramRecv`: `transport-socket` types on Linux, macOS and
 
 ## Features
 
-- `observability` (off by default): the `client.gaps` counter through the `metrics` crate, recorded while `transport_core::telemetry::metrics_enabled` is on, and `transport-core`'s receive metrics.
+- `observability` (off by default): the `client.gaps` counter through the `metrics` crate, recorded while `transport_core::telemetry::metrics_enabled` is on, and `transport-core`'s receive metrics. `describe_metrics()` gives an installed recorder the counter's unit and description; call it before the first packet.
 
 ## Protocol specification
 

@@ -12,7 +12,7 @@
 //! | `bin` | `config` and `host`: the YAML config and the socket loop of the standalone server |
 //! | `compressed` | the compressed `SoupBinTCP` variant, one zlib stream per connection: `Compression::Zlib` toward clients, and a zlib login in [`UpstreamConfig`] |
 //! | `exporter` | `bin` and `observability`, and a metrics exporter in the binary for a config's `observability` block |
-//! | `observability` | the metrics below through `metrics`, behind `transport_core::telemetry::metrics_enabled`, and the upstream client's own |
+//! | `observability` | the metrics below through `metrics`, behind `transport_core::telemetry::metrics_enabled`, the upstream client's own, and `describe_metrics` for their units |
 //!
 //! | Metric | Kind | Labels |
 //! | --- | --- | --- |
@@ -42,6 +42,8 @@ mod upstream;
 
 pub use accounts::{Account, AccountId, Accounts};
 pub use error::BroadcastError;
+#[cfg(feature = "observability")]
+pub use obs::describe_metrics;
 pub use server::{Readiness, Server, ServerLimits, SlotId};
 pub use session::{ClientSession, CloseCause, Compression, SessionEvent, SessionLimits};
 pub use store::{Appended, Capacity, SequenceStore};

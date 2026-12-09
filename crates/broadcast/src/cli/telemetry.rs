@@ -46,9 +46,7 @@ const HISTOGRAM_BOUNDS: [f64; 1] = [1.0];
 
 #[cfg(feature = "exporter")]
 fn install_exporter(config: &ObservabilityConfig) -> Result<Telemetry, CliError> {
-    Ok(polaris_exporter::install(
-        config,
-        super::NAME,
-        &HISTOGRAM_BOUNDS,
-    )?)
+    let telemetry = polaris_exporter::install(config, super::NAME, &HISTOGRAM_BOUNDS)?;
+    polaris_broadcast::describe_metrics();
+    Ok(telemetry)
 }

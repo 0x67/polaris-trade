@@ -35,4 +35,6 @@ mod wiring;
 
 pub use error::{ConfigError, FeedError};
 pub use feed::{FeedSession, FeedSessionBuilder, SinkSession};
+#[cfg(feature = "observability")]
+pub use obs::describe_metrics;
 pub use record::{MAX_RECORD_LEN, OwnedRecord};

@@ -79,7 +79,7 @@ Receive lands transport bytes straight into the decode buffer's spare capacity t
 
 - `compressed` (off by default): compiles in `flate2`, which a session with `compression: zlib` reads the Nasdaq compressed variant through. The variant is server to client only; client writes stay plain. Each session reads its own setting, so one binary can hold plain and zlib sessions. Without the feature a zlib session fails to start with `SoupBinError::CompressionUnavailable`.
 - `tokio` (off by default): `recv_managed`.
-- `observability` (off by default): `client.sessions` and `client.heartbeats` counters through the `metrics` crate, recorded while `transport_core::telemetry::metrics_enabled` is on.
+- `observability` (off by default): `client.sessions` and `client.heartbeats` counters through the `metrics` crate, recorded while `transport_core::telemetry::metrics_enabled` is on. `describe_metrics()` gives an installed recorder their unit and description; call it before the first session.
 
 ## Protocol specification
 

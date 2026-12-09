@@ -237,7 +237,7 @@ fn session_counters_follow_the_protocol_table() {
     use metrics_util::debugging::DebuggingRecorder;
     use transport_core::telemetry::set_metrics_enabled;
 
-    // `name [labels] Counter(n)` for every series case `name` records, sorted
+    // `name [labels] unit Counter(n)` for every series case `name` records, sorted
     fn counters(name: &str, gate: bool) -> Vec<String> {
         let mut case = common::cases(Compression::Plain)
             .into_iter()
@@ -247,16 +247,19 @@ fn session_counters_follow_the_protocol_table() {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         let server = Server::spawn(std::mem::take(&mut case.server), Compression::Plain);
-        metrics::with_local_recorder(&recorder, || run_sync(&case, server.addr));
+        metrics::with_local_recorder(&recorder, || {
+            client_soupbintcp::describe_metrics();
+            run_sync(&case, server.addr);
+        });
         server.join(case.name);
 
         let mut series: Vec<String> = snapshotter
             .snapshot()
             .into_vec()
             .into_iter()
-            .map(|(key, _, _, value)| {
+            .map(|(key, unit, _, value)| {
                 let labels: Vec<_> = key.key().labels().map(|l| (l.key(), l.value())).collect();
-                format!("{} {labels:?} {value:?}", key.key().name())
+                format!("{} {labels:?} {unit:?} {value:?}", key.key().name())
             })
             .collect();
         series.sort_unstable();
@@ -264,9 +267,12 @@ fn session_counters_follow_the_protocol_table() {
     }
 
     let session = |event: &str| {
-        format!(r#"client.sessions [("protocol", "soupbintcp"), ("event", "{event}")] Counter(1)"#)
+        format!(
+            r#"client.sessions [("protocol", "soupbintcp"), ("event", "{event}")] Some(Count) Counter(1)"#
+        )
     };
-    let heartbeat = r#"client.heartbeats [("protocol", "soupbintcp")] Counter(1)"#.to_owned();
+    let heartbeat =
+        r#"client.heartbeats [("protocol", "soupbintcp")] Some(Count) Counter(1)"#.to_owned();
 
     assert_eq!(
         counters("idle heartbeat both ways", true),

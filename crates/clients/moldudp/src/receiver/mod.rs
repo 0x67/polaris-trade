@@ -66,13 +66,28 @@ pub const MIN_LEG_POOL_CAPACITY: usize = RING_CAPACITY + MAX_INFLIGHT_BURST.get(
 /// least its 2-byte length prefix. Bigger datagram grows it once.
 const BLOCKS_PER_DATAGRAM: usize = (1500 - HEADER_LEN) / 2;
 
+#[cfg(feature = "observability")]
+const GAPS: &str = "client.gaps";
+
+/// Give the installed recorder a unit and a description for `client.gaps`. A
+/// recorder takes them when it first sees the metric, so call this right after
+/// the install, before any traffic.
+#[cfg(feature = "observability")]
+pub fn describe_metrics() {
+    metrics::describe_counter!(
+        GAPS,
+        metrics::Unit::Count,
+        "Sequence gaps reported to the caller"
+    );
+}
+
 /// Record one client-visible gap, once per [`ReadyItem::Gap`] pushed, so
 /// counter matches `GapDetected` results caller observes.
 #[inline]
 fn record_gap() {
     #[cfg(feature = "observability")]
     if transport_core::telemetry::metrics_enabled() {
-        metrics::counter!("client.gaps", "protocol" => "moldudp").increment(1);
+        metrics::counter!(GAPS, "protocol" => "moldudp").increment(1);
     }
 }
 
