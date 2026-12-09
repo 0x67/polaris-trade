@@ -362,6 +362,11 @@ impl FeedSessionBuilder {
             restart: RestartState::default(),
             tap,
         };
+        let source = match &feed {
+            Feed::Replay(_) => "replay",
+            Feed::Live(_) => "live",
+        };
+        tracing::info!(venue = config.venue.name, source, "feed session started");
         Ok(SinkSession {
             config,
             engine,

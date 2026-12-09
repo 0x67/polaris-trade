@@ -72,9 +72,11 @@ The binary installs exactly one `tracing` subscriber at startup; the session cod
 
 A fatal startup error is one stderr line, `<name>: ` and then the error. [[crates/datafeed/src/cli.rs#with_causes]] appends each underlying cause after `: `, skipping any cause the line already shows. The operator then sees why an exporter failed, for example `failed to bind metrics exporter socket: Address already in use (os error 48)`.
 
+`run` prints that line after the exporter guard has dropped, so it never reaches the log pipeline. When an exporter is installed, `run_file` therefore also records an error that ends the run as a `feed run failed` event, with the same text in its `error` field, while the exporter still runs. An OTLP exporter with `logs: true` then sends it to the collector. Without an exporter the fallback subscriber writes to stderr, so the event is skipped there rather than printed twice. Errors from config loading and the install itself come before any subscriber and stay on stderr only.
+
 With an observability config, logs route through the metrics pipeline as machine-scrapeable Json on stdout; otherwise `telemetry::install` installs a stderr `fmt` subscriber honoring `RUST_LOG` (default `warn`). A config that requests observability in a build without the `exporter` feature is a startup error (`observability_config_without_exporter_is_refused`). So is a recorder that fails to install, because the shared install ([[exporter#Install]]) sets `required: true` on it.
 
-Session-end stats log at `info`, forced reconnects and rejected resumes at `warn`, a closing socket error at `error`. Structured fields (`venue`, `stream`, `?stats`, `%err`) stay filterable and become OTLP attributes when the pipeline is on.
+A built session logs `feed session started` at `info` with `venue` and `source` (`replay` or `live`). Session-end stats log at `info`, forced reconnects and rejected resumes at `warn`, a closing socket error at `error`. Structured fields (`venue`, `stream`, `?stats`, `%err`) stay filterable and become OTLP attributes when the pipeline is on.
 
 ## Live and replay IngestSource swap
 

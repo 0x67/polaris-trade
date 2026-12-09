@@ -95,6 +95,15 @@ fn run_file(
 ) -> Result<(), FeedError> {
     let config = load_config(&path, overrides, registry()?)?;
     // Held to the end of the run: dropping it stops the exporter.
-    let _telemetry = telemetry::install(config.observability.as_ref())?;
-    run_config(config, stop)
+    let telemetry = telemetry::install(config.observability.as_ref())?;
+    let outcome = run_config(config, stop);
+    // `run` prints the error on stderr after the exporter has stopped, so a
+    // run with an exporter also records it here. Without one, the fallback
+    // subscriber writes to stderr and would print it twice.
+    if let Err(err) = &outcome
+        && telemetry.is_some()
+    {
+        tracing::error!(error = %with_causes(err), "feed run failed");
+    }
+    outcome
 }

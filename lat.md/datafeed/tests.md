@@ -163,6 +163,18 @@ With the `exporter` feature, a config whose Prometheus `bind` port is already ta
 
 [[crates/datafeed/tests/binary_deploy.rs#binary_exits_when_the_metrics_endpoint_cannot_bind]] holds a `127.0.0.1` listener through the run, then checks that stderr is the whole cause chain, ending in `failed to bind metrics exporter socket:` and the OS error the test gets when it binds the same port, and that nothing is captured. The binary sets `required: true` on the recorder, so a failed install is fatal instead of a logged warning.
 
+### Binary sends metrics and logs to an OTLP collector
+
+With the `exporter` feature, an OTLP exporter with `logs: true` sends both the metrics and the log lines to the collector, and without `logs` it sends the metrics alone.
+
+[[crates/datafeed/tests/binary_deploy.rs#binary_sends_metrics_and_logs_to_an_otlp_collector]] runs the binary twice against [[crates/datafeed/tests/support/otlp.rs#Collector]], a local HTTP server that answers every request with 200 and keeps its path and body. With `logs: true`, a `/v1/metrics` body holds `pipeline.records` and the `/v1/logs` bodies hold `feed session started` and `feed session closed`, the session's first and last log lines; both arrive because the binary flushes its exporter when it drops it at exit. With `logs: false`, metrics arrive and no request goes to `/v1/logs`. Protobuf stores strings as raw bytes, so the test searches the bodies without decoding them.
+
+### Binary sends the error that ends a run to the collector
+
+With the `exporter` feature and `logs: true`, a run that fails after the exporter is installed sends the same error text that it prints on stderr to the collector.
+
+[[crates/datafeed/tests/binary_deploy.rs#binary_sends_the_error_that_ends_a_run_to_the_otlp_collector]] points a replay at a file that does not exist, so the session build fails inside `run_config`. It requires a failed exit, exactly one stderr line starting with `datafeed: `, and a `/v1/logs` body that holds both `feed run failed` and the rest of that line. The stderr line is printed after the exporter has stopped, so only the event the binary records before then can reach the collector.
+
 ## Plugin loading
 
 `tests/plugin.rs` loads real shared libraries, the test plugins under `tests/plugins/`, through a config and through `plugin::load`, on Linux, macOS and Windows.

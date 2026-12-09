@@ -21,8 +21,8 @@ install = ["dep:observability", "dep:tokio", "dep:transport-core", "dep:thiserro
 serde = { workspace = true }
 
 # recorder and exporter; `metrics-otel` adds the OTLP metrics path next to the
-# default Prometheus one
-observability = { workspace = true, optional = true, features = ["metrics-otel"] }
+# default Prometheus one, `otel-logs` the OTLP log sink
+observability = { workspace = true, optional = true, features = ["metrics-otel", "otel-logs"] }
 # the exporter's background tasks run on a runtime the install owns
 tokio = { workspace = true, optional = true, features = ["rt-multi-thread"] }
 # the metrics gate every polaris crate reads, turned on after the install
