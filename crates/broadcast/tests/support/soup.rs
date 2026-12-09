@@ -1,8 +1,9 @@
 //! Packets a test client sends and reads.
 
 use client_soupbintcp::{
-    PacketType, parse_packet,
-    wire::{self, LoginRequest},
+    PacketType,
+    codec::{self, LoginRequest},
+    parse_packet,
 };
 
 /// Payload of message `sequence`: the sequence, then padding whose length
@@ -16,7 +17,7 @@ pub fn payload(sequence: u64) -> Vec<u8> {
 /// A Login Request packet.
 pub fn login_request(username: &str, password: &str, session: &str, sequence: u64) -> Vec<u8> {
     let mut packet = Vec::new();
-    wire::encode_login_request(
+    codec::encode_login_request(
         &mut packet,
         &LoginRequest {
             username,

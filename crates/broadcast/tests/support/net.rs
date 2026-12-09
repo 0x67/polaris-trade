@@ -16,7 +16,7 @@ use std::{
 
 use client_soupbintcp::{
     Compression, PacketType, SoupBinClient, SoupBinClientConfig, SoupBinEvent, SoupBinMessage,
-    wire::{self, LoginAccepted},
+    codec::{self, LoginAccepted},
 };
 use flate2::write::ZlibEncoder;
 use polaris_broadcast::{
@@ -110,7 +110,7 @@ fn run_script(
 
         let mut login = [0; LOGIN_PACKET_LEN];
         stream.read_exact(&mut login).expect("login request");
-        let request = wire::parse_login_request(&login[3..]).expect("login request fields");
+        let request = codec::parse_login_request(&login[3..]).expect("login request fields");
         logins.push((
             request.requested_session.to_owned(),
             request.requested_sequence,
@@ -145,7 +145,7 @@ fn run_script(
 // zlib block, so the client can inflate what was written.
 fn send_leg<W: Write>(mut out: W, leg: &Leg, payload: fn(u64) -> Vec<u8>, released: &Receiver<()>) {
     let mut bytes = Vec::new();
-    wire::encode_login_accepted(
+    codec::encode_login_accepted(
         &mut bytes,
         &LoginAccepted {
             session: SESSION,
@@ -158,7 +158,7 @@ fn send_leg<W: Write>(mut out: W, leg: &Leg, payload: fn(u64) -> Vec<u8>, releas
     released.recv_timeout(PATIENCE).expect("release");
     bytes.clear();
     for sequence in leg.first..=leg.last {
-        wire::encode_packet(&mut bytes, PacketType::SequencedData, &payload(sequence))
+        codec::encode_packet(&mut bytes, PacketType::SequencedData, &payload(sequence))
             .expect("packet");
     }
     out.write_all(&bytes).expect("messages");
