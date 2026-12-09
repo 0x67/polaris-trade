@@ -40,7 +40,8 @@ pub enum BroadcastError {
     /// so a wrong password does not cause repeated failed logins.
     #[error("upstream rejected the login: not authorized")]
     UpstreamNotAuthorized,
-    /// A message that does not fit a `SoupBinTCP` packet.
+    /// A failure of the `SoupBinTCP` client crate: a message that does not
+    /// fit a packet, or an upstream zlib stream that this build cannot read.
     #[error(transparent)]
     Wire(#[from] SoupBinError),
 }

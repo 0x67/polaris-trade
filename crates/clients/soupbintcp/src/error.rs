@@ -45,6 +45,11 @@ pub enum SoupBinError {
     #[error("unknown packet type: 0x{0:02x}")]
     UnknownPacketType(u8),
 
+    /// The config asks for a zlib stream and the crate was built without the
+    /// `compressed` feature.
+    #[error("zlib stream needs the `compressed` feature")]
+    CompressionUnavailable,
+
     /// Session closed: end of session, logout, rejected login or heartbeat timeout.
     #[error("end of session")]
     EndOfSession,

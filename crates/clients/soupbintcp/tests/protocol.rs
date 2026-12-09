@@ -201,21 +201,30 @@ async fn run_async(case: &Case, addr: SocketAddr) {
     }
 }
 
+// Both tables run every stream the build reads, plain and zlib with the
+// `compressed` feature, in one process.
 #[test]
 fn table_over_mio_sync_poll() {
-    for mut case in common::cases() {
-        let server = Server::spawn(std::mem::take(&mut case.server));
-        run_sync(&case, server.addr);
-        server.join(case.name);
+    for &compression in common::streams() {
+        // names the stream when a case fails
+        eprintln!("stream: {compression:?}");
+        for mut case in common::cases(compression) {
+            let server = Server::spawn(std::mem::take(&mut case.server), compression);
+            run_sync(&case, server.addr);
+            server.join(case.name);
+        }
     }
 }
 
 #[tokio::test]
 async fn table_over_tokio_async() {
-    for mut case in common::cases() {
-        let server = Server::spawn(std::mem::take(&mut case.server));
-        run_async(&case, server.addr).await;
-        server.join(case.name);
+    for &compression in common::streams() {
+        eprintln!("stream: {compression:?}");
+        for mut case in common::cases(compression) {
+            let server = Server::spawn(std::mem::take(&mut case.server), compression);
+            run_async(&case, server.addr).await;
+            server.join(case.name);
+        }
     }
 }
 
@@ -224,19 +233,20 @@ async fn table_over_tokio_async() {
 #[cfg(feature = "observability")]
 #[test]
 fn session_counters_follow_the_protocol_table() {
+    use client_soupbintcp::Compression;
     use metrics_util::debugging::DebuggingRecorder;
     use transport_core::telemetry::set_metrics_enabled;
 
     // `name [labels] Counter(n)` for every series case `name` records, sorted
     fn counters(name: &str, gate: bool) -> Vec<String> {
-        let mut case = common::cases()
+        let mut case = common::cases(Compression::Plain)
             .into_iter()
             .find(|c| c.name == name)
             .expect("case in protocol table");
         set_metrics_enabled(gate);
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
-        let server = Server::spawn(std::mem::take(&mut case.server));
+        let server = Server::spawn(std::mem::take(&mut case.server), Compression::Plain);
         metrics::with_local_recorder(&recorder, || run_sync(&case, server.addr));
         server.join(case.name);
 

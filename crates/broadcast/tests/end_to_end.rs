@@ -12,7 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use client_soupbintcp::SoupBinEvent;
+#[cfg(feature = "compressed")]
+use client_soupbintcp::SoupBinClientConfig;
+use client_soupbintcp::{Compression, SoupBinEvent};
 use md_capture::{CaptureMeta, RawWriter};
 use polaris_broadcast::{
     config::BroadcastConfig,
@@ -146,6 +148,55 @@ fn upstream_drop_is_a_pause() {
     );
 }
 
+// The two sides are set apart: the exchange deflates and the client reads
+// plain packets. The second connection has a zlib stream of its own.
+#[cfg(feature = "compressed")]
+#[test]
+fn compressed_exchange_to_plain_client() {
+    let exchange = Exchange::start_on(
+        TcpListener::bind("127.0.0.1:0").expect("bind"),
+        Compression::Zlib,
+        vec![leg(1, 2000), leg(2001, 5000)],
+        payload,
+    );
+    let upstream = format!(
+        "{{ kind: live, endpoint: '{}', login: {{ username: USER01, password: up-pass }}, compression: zlib }}",
+        exchange.addr
+    );
+    let host = RunningHost::start(&config(&upstream));
+    exchange.release();
+
+    let mut client = Downstream::login(host.addr, "DESK01", "desk-pass", 1, None);
+    client.expect_messages(1..=2000, payload);
+    exchange.release();
+    client.expect_messages(2001..=5000, payload);
+
+    host.stop().expect("clean stop");
+    assert_eq!(
+        exchange.logins(),
+        [(String::new(), 1), ("SESSION001".to_owned(), 2001)]
+    );
+}
+
+#[cfg(feature = "compressed")]
+#[test]
+fn plain_exchange_to_compressed_client() {
+    let exchange = Exchange::start(vec![leg(1, 5000)], payload);
+    let host = RunningHost::start(&format!("{}compression: zlib\n", live(&exchange)));
+    exchange.release();
+
+    let login = SoupBinClientConfig {
+        username: "DESK01".into(),
+        password: "desk-pass".into(),
+        compression: Compression::Zlib,
+        ..SoupBinClientConfig::default()
+    };
+    let mut client = Downstream::login_as(host.addr, &login, None);
+    client.expect_messages(1..=5000, payload);
+
+    host.stop().expect("clean stop");
+}
+
 #[test]
 fn exchange_that_opens_late_is_dialled_again() {
     // a port nothing listens on yet
@@ -157,7 +208,7 @@ fn exchange_that_opens_late_is_dialled_again() {
     thread::sleep(Duration::from_millis(250));
 
     let listener = TcpListener::bind(endpoint).expect("the port is still free");
-    let exchange = Exchange::start_on(listener, vec![leg(1, 100)], payload);
+    let exchange = Exchange::start_on(listener, Compression::Plain, vec![leg(1, 100)], payload);
     exchange.release();
     let mut client = Downstream::login(host.addr, "DESK01", "desk-pass", 1, None);
     client.expect_messages(1..=100, payload);

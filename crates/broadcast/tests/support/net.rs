@@ -15,9 +15,10 @@ use std::{
 };
 
 use client_soupbintcp::{
-    PacketType, SoupBinClient, SoupBinClientConfig, SoupBinEvent, SoupBinMessage,
+    Compression, PacketType, SoupBinClient, SoupBinClientConfig, SoupBinEvent, SoupBinMessage,
     wire::{self, LoginAccepted},
 };
+use flate2::write::ZlibEncoder;
 use polaris_broadcast::{
     config::BroadcastConfig,
     host::{Host, HostError},
@@ -55,16 +56,24 @@ impl Exchange {
     pub fn start(legs: Vec<Leg>, payload: fn(u64) -> Vec<u8>) -> Self {
         Self::start_on(
             TcpListener::bind("127.0.0.1:0").expect("bind"),
+            Compression::Plain,
             legs,
             payload,
         )
     }
 
-    /// [`start`](Self::start) on a listener the test bound.
-    pub fn start_on(listener: TcpListener, legs: Vec<Leg>, payload: fn(u64) -> Vec<u8>) -> Self {
+    /// [`start`](Self::start) on a listener the test bound, writing the
+    /// stream `compression` names: for zlib, one stream per connection.
+    pub fn start_on(
+        listener: TcpListener,
+        compression: Compression,
+        legs: Vec<Leg>,
+        payload: fn(u64) -> Vec<u8>,
+    ) -> Self {
         let addr = listener.local_addr().expect("local address");
         let (release, released) = mpsc::channel();
-        let thread = thread::spawn(move || run_script(&listener, &legs, payload, &released));
+        let thread =
+            thread::spawn(move || run_script(&listener, compression, &legs, payload, &released));
         Self {
             addr,
             release,
@@ -86,6 +95,7 @@ impl Exchange {
 
 fn run_script(
     listener: &TcpListener,
+    compression: Compression,
     legs: &[Leg],
     payload: fn(u64) -> Vec<u8>,
     released: &Receiver<()>,
@@ -106,6 +116,13 @@ fn run_script(
             request.requested_sequence,
         ));
 
+        // the exchange's side of the connection; a flush ends a zlib block
+        let socket = stream.try_clone().expect("second handle");
+        let mut out: Box<dyn Write> = match compression {
+            Compression::Plain => Box::new(socket),
+            Compression::Zlib => Box::new(ZlibEncoder::new(socket, flate2::Compression::fast())),
+        };
+
         let mut bytes = Vec::new();
         wire::encode_login_accepted(
             &mut bytes,
@@ -114,7 +131,8 @@ fn run_script(
                 sequence: leg.first,
             },
         );
-        stream.write_all(&bytes).expect("login accepted");
+        out.write_all(&bytes).expect("login accepted");
+        out.flush().expect("login accepted");
 
         released.recv_timeout(PATIENCE).expect("release");
         bytes.clear();
@@ -122,7 +140,8 @@ fn run_script(
             wire::encode_packet(&mut bytes, PacketType::SequencedData, &payload(sequence))
                 .expect("packet");
         }
-        stream.write_all(&bytes).expect("messages");
+        out.write_all(&bytes).expect("messages");
+        out.flush().expect("messages");
 
         if index + 1 < legs.len() {
             // Close this side only and read to the server's close below. A
@@ -210,15 +229,21 @@ impl Downstream {
         sequence: u64,
         recv_buf: Option<u32>,
     ) -> Self {
-        let deadline = Instant::now() + PATIENCE;
-        let mut tcp = TcpConfig::new(addr);
-        tcp.recv_buf = recv_buf.map(|bytes| NonZeroU32::new(bytes).expect("buffer size"));
         let login = SoupBinClientConfig {
             username: username.into(),
             password: password.into(),
             requested_sequence_number: sequence,
             ..SoupBinClientConfig::default()
         };
+        Self::login_as(addr, &login, recv_buf)
+    }
+
+    /// [`login`](Self::login) with the whole client config, for a client
+    /// that reads the zlib stream.
+    pub fn login_as(addr: SocketAddr, login: &SoupBinClientConfig, recv_buf: Option<u32>) -> Self {
+        let deadline = Instant::now() + PATIENCE;
+        let mut tcp = TcpConfig::new(addr);
+        tcp.recv_buf = recv_buf.map(|bytes| NonZeroU32::new(bytes).expect("buffer size"));
 
         loop {
             let transport = MioTcp::connect(&tcp).expect("connect");

@@ -1,5 +1,5 @@
-//! `compressed` feature: inflate cap. Inflate itself and plain upstream run
-//! through protocol table under this feature.
+//! `compressed` feature: inflate cap. Inflate itself runs through protocol
+//! table, which with this feature covers the zlib stream too.
 #![cfg(feature = "compressed")]
 
 use std::io::Write;

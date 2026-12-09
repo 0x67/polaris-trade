@@ -73,6 +73,7 @@ fn test_soupbin_config() -> client_soupbintcp::SoupBinClientConfig {
         heartbeat_timeout: Duration::from_secs(60),
         max_frame_size: 4096,
         decode_buf_capacity: 4096,
+        compression: client_soupbintcp::Compression::Plain,
     }
 }
 

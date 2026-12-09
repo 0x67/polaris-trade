@@ -1,9 +1,10 @@
 //! Local mock `SoupBinTCP` server and protocol case table shared by tests.
 //!
 //! Server runs one scripted connection on std thread with blocking socket, so
-//! same script serves sync client (no runtime) and async client. Server writes
-//! are zlib-framed under `compressed` (one `Compress` state per connection,
-//! matching client's persistent inflate); client writes always arrive plain.
+//! same script serves sync client (no runtime) and async client. For
+//! `Compression::Zlib` server writes are zlib-framed (one `Compress` state per
+//! connection, matching client's persistent inflate); client writes always
+//! arrive plain.
 
 use std::{
     io::{Read, Write},
@@ -14,17 +15,25 @@ use std::{
 };
 
 use client_soupbintcp::{
-    PacketType, SoupBinClientConfig, SoupBinEvent, SoupBinMessage,
+    Compression, PacketType, SoupBinClientConfig, SoupBinEvent, SoupBinMessage,
     wire::{self, LoginAccepted, LoginRequest},
 };
-#[cfg(feature = "compressed")]
-use flate2::{Compress, Compression, FlushCompress};
+use flate2::{Compress, FlushCompress};
+
+/// Streams the client of this build reads: zlib only with `compressed`.
+pub fn streams() -> &'static [Compression] {
+    if cfg!(feature = "compressed") {
+        &[Compression::Plain, Compression::Zlib]
+    } else {
+        &[Compression::Plain]
+    }
+}
 
 /// One server action.
 pub enum Srv {
     /// Read login request and assert it equals [`login_request`].
     Login,
-    /// Write packet bytes (zlib-framed under `compressed`).
+    /// Write packet bytes, zlib-framed on a zlib session.
     Write(Vec<u8>),
     /// Read exactly these bytes from client.
     Expect(Vec<u8>),
@@ -42,21 +51,22 @@ pub struct Server {
 }
 
 impl Server {
-    /// Accept one connection and run `script` on it. Unless script closes,
+    /// Accept one connection and run `script` on it, writing the stream
+    /// `compression` names. Unless script closes,
     /// server then waits for client to close, so it never resets connection
     /// with unread bytes.
     ///
     /// # Panics
     ///
     /// When bind fails.
-    pub fn spawn(script: Vec<Srv>) -> Self {
+    pub fn spawn(script: Vec<Srv>, compression: Compression) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind listener");
         let addr = listener.local_addr().expect("listener addr");
         let handle = thread::spawn(move || {
             let (sock, _) = listener.accept().expect("accept");
             sock.set_read_timeout(Some(Duration::from_secs(5)))
                 .expect("read timeout");
-            run(MockConn::new(sock), script);
+            run(MockConn::new(sock, compression), script);
         });
         Self { addr, handle }
     }
@@ -73,31 +83,30 @@ impl Server {
 
 struct MockConn {
     sock: TcpStream,
-    #[cfg(feature = "compressed")]
-    encoder: Compress,
+    // set on a zlib session
+    encoder: Option<Compress>,
 }
 
 impl MockConn {
-    fn new(sock: TcpStream) -> Self {
+    fn new(sock: TcpStream, compression: Compression) -> Self {
         Self {
             sock,
-            #[cfg(feature = "compressed")]
-            encoder: Compress::new(Compression::default(), true),
+            encoder: (compression == Compression::Zlib)
+                .then(|| Compress::new(flate2::Compression::default(), true)),
         }
     }
 
     fn write(&mut self, plain: &[u8]) {
-        #[cfg(feature = "compressed")]
-        {
-            // compress_vec writes only into reserved capacity, never grows vec
-            let mut out = Vec::with_capacity(plain.len() + 128);
-            self.encoder
-                .compress_vec(plain, &mut out, FlushCompress::Sync)
-                .expect("zlib compress");
-            self.sock.write_all(&out).expect("write compressed");
-        }
-        #[cfg(not(feature = "compressed"))]
-        self.sock.write_all(plain).expect("write plain");
+        let Some(encoder) = &mut self.encoder else {
+            self.sock.write_all(plain).expect("write plain");
+            return;
+        };
+        // compress_vec writes only into reserved capacity, never grows vec
+        let mut out = Vec::with_capacity(plain.len() + 128);
+        encoder
+            .compress_vec(plain, &mut out, FlushCompress::Sync)
+            .expect("zlib compress");
+        self.sock.write_all(&out).expect("write compressed");
     }
 
     fn expect(&mut self, want: &[u8]) {
@@ -190,6 +199,7 @@ pub fn config() -> SoupBinClientConfig {
         heartbeat_timeout: Duration::from_secs(10),
         max_frame_size: 64 * 1024,
         decode_buf_capacity: 4096,
+        compression: Compression::Plain,
     }
 }
 
@@ -271,12 +281,21 @@ const ACCEPTED: Step = Step::Login(LoginWant::Accepted {
     sequence: 1,
 });
 
-/// Protocol table: every case runs through sync `poll` and async API.
+/// Protocol table for a server that writes `compression`: every case runs
+/// through sync `poll` and async API.
+pub fn cases(compression: Compression) -> Vec<Case> {
+    let mut cases = plain_cases();
+    for case in &mut cases {
+        case.cfg.compression = compression;
+    }
+    cases
+}
+
 #[expect(clippy::too_many_lines, reason = "one literal row per protocol case")]
-pub fn cases() -> Vec<Case> {
+fn plain_cases() -> Vec<Case> {
     let big: Vec<Vec<u8>> = (0..12u8).map(|i| vec![i; 60_000]).collect();
     let big_wire: Vec<u8> = big.iter().flat_map(|p| packet(b'U', p)).collect();
-    // ~64 KiB, one write: compressed, one read inflates past `decode_buf_capacity`;
+    // ~64 KiB, one write: on a zlib stream one read inflates past `decode_buf_capacity`;
     // size leaves inflate output pending after staging empties
     let burst: Vec<Vec<u8>> = (0..64u8).map(|i| vec![i; 1000]).collect();
     let burst_wire: Vec<u8> = burst.iter().flat_map(|p| packet(b'S', p)).collect();

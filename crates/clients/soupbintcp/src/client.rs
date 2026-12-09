@@ -39,11 +39,11 @@ pub struct SoupBinClient<T> {
 }
 
 impl<T> SoupBinClient<T> {
-    pub(crate) fn new(transport: T, cfg: SoupBinClientConfig) -> Self {
-        Self {
+    pub(crate) fn new(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
+        Ok(Self {
             transport,
-            session: Session::new(cfg),
-        }
+            session: Session::new(cfg)?,
+        })
     }
 
     /// Sequence server assigns to next `Sequenced Data` packet. Use it as
@@ -81,10 +81,12 @@ impl<T: StreamRecv + StreamSend + AsyncReady> SoupBinClient<T> {
     ///
     /// [`SoupBinError::LoginRejected`] on `Login Rejected`,
     /// [`SoupBinError::LoginTimeout`] with no answer within `login_timeout`,
-    /// [`SoupBinError::Transport`] on stream failure. Transport drops with
-    /// client on error, closing socket.
+    /// [`SoupBinError::Transport`] on stream failure,
+    /// [`SoupBinError::CompressionUnavailable`] for a zlib stream in a build
+    /// without the `compressed` feature. Transport drops with client on
+    /// error, closing socket.
     pub async fn connect(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
-        let mut client = Self::new(transport, cfg);
+        let mut client = Self::new(transport, cfg)?;
         client.session.queue_login(Instant::now());
         client.write_out().await?;
         client.login().await?;
@@ -146,8 +148,8 @@ impl<T: StreamRecv + StreamSend + AsyncReady> SoupBinClient<T> {
         }
     }
 
-    /// Write `payload` as `Unsequenced Data (U)`. Always plain, even under
-    /// `compressed`: upstream never deflates.
+    /// Write `payload` as `Unsequenced Data (U)`. Always plain, also on a
+    /// zlib stream: upstream never deflates.
     ///
     /// # Errors
     ///
@@ -233,7 +235,6 @@ impl<T: StreamRecv + StreamSend + AsyncReady> SoupBinClient<T> {
     /// heartbeat silence is caught by `tick_heartbeat`.
     async fn await_more_bytes(&mut self) -> Result<(), SoupBinError> {
         // staged compressed input needs no new bytes; socket may hold none
-        #[cfg(feature = "compressed")]
         if self.session.staged() {
             self.session.ingest(&mut self.transport, Instant::now())?;
             return Ok(());
@@ -249,7 +250,6 @@ impl<T: StreamRecv + StreamSend + AsyncReady> SoupBinClient<T> {
         &mut self,
         deadline: Instant,
     ) -> Result<(), SoupBinError> {
-        #[cfg(feature = "compressed")]
         if self.session.staged() {
             self.session.ingest(&mut self.transport, Instant::now())?;
             return Ok(());

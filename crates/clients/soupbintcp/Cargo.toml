@@ -41,6 +41,8 @@ allocation-counter = { workspace = true }
 metrics-util = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
+# the mock server deflates its side of a zlib session
+flate2 = { workspace = true }
 
 [lints]
 workspace = true

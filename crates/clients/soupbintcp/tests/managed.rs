@@ -7,19 +7,22 @@ pub mod common;
 
 use std::time::Duration;
 
-use client_soupbintcp::{SoupBinClient, SoupBinClientConfig, SoupBinMessage};
+use client_soupbintcp::{Compression, SoupBinClient, SoupBinClientConfig, SoupBinMessage};
 use common::{Server, Srv, login_accepted, packet};
 use transport_socket::{TcpConfig, tokio::TcpStream};
 
 #[tokio::test]
 async fn recv_managed_sends_heartbeats_then_delivers_data() {
     // no data for longer than heartbeat_interval: client must send `R` unprompted
-    let server = Server::spawn(vec![
-        Srv::Login,
-        Srv::Write(login_accepted("sess001", 1)),
-        Srv::Expect(packet(b'R', &[])),
-        Srv::Write(packet(b'S', b"after-hb")),
-    ]);
+    let server = Server::spawn(
+        vec![
+            Srv::Login,
+            Srv::Write(login_accepted("sess001", 1)),
+            Srv::Expect(packet(b'R', &[])),
+            Srv::Write(packet(b'S', b"after-hb")),
+        ],
+        Compression::Plain,
+    );
     let tcp = TcpStream::connect(&TcpConfig::new(server.addr))
         .await
         .expect("connect");

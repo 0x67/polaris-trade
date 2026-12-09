@@ -124,6 +124,49 @@ fn zlib_compression_is_refused_without_the_feature() {
     );
 }
 
+const ZLIB_UPSTREAM: &str = "
+upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass }, compression: zlib }
+listen: 127.0.0.1:9100
+accounts:
+  - { username: DESK01, password: desk-pass }
+";
+
+// The upstream key is apart from the listener's: clients stay on plain.
+#[cfg(feature = "compressed")]
+#[test]
+fn zlib_upstream_reaches_the_exchange_login() {
+    let config = BroadcastConfig::from_yaml(ZLIB_UPSTREAM).expect("config");
+
+    let Upstream::Live {
+        config: upstream, ..
+    } = config.upstream
+    else {
+        panic!("live upstream expected");
+    };
+    assert_eq!(
+        upstream.login.compression,
+        client_soupbintcp::Compression::Zlib
+    );
+    assert_eq!(
+        config.limits.session.compression,
+        polaris_broadcast::Compression::Plain
+    );
+}
+
+// Refused at load: a host that started would fail every exchange login.
+#[cfg(not(feature = "compressed"))]
+#[test]
+fn zlib_upstream_is_refused_without_the_feature() {
+    let error = BroadcastConfig::from_yaml(ZLIB_UPSTREAM)
+        .expect_err("zlib without the feature")
+        .to_string();
+
+    assert_eq!(
+        error,
+        "invalid config: upstream.compression zlib needs a binary built with the `compressed` feature"
+    );
+}
+
 // YAML types an unquoted scalar; a password is its text either way.
 #[test]
 fn unquoted_scalar_passwords_load_as_written() {
@@ -251,6 +294,10 @@ fn invalid_upstreams_are_refused() {
         ),
         (
             upstream("{ kind: replay }"),
+            "upstream of kind replay takes `path`",
+        ),
+        (
+            upstream("{ kind: replay, path: /data/a.bin, compression: plain }"),
             "upstream of kind replay takes `path`",
         ),
         (

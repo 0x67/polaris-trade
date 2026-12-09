@@ -12,14 +12,13 @@ use std::time::Instant;
 use bytes::{Buf, BufMut, BytesMut};
 use transport_core::{StreamRecv, StreamTrySend};
 
-#[cfg(feature = "compressed")]
-use crate::compressed::CompressedReader;
 use crate::{
     client::{ClientState, SoupBinClient},
-    config::SoupBinClientConfig,
+    config::{Compression, SoupBinClientConfig},
     error::SoupBinError,
     event::{SoupBinEvent, SoupBinMessage},
     frame::Frame,
+    inflate::Inflater,
     wire::{self, PacketType},
 };
 
@@ -61,18 +60,39 @@ pub(crate) struct Session {
     last_send: Instant,
     last_recv: Instant,
     login_deadline: Instant,
-    #[cfg(feature = "compressed")]
-    inflate: CompressedReader,
+    // set for a zlib stream
+    inflate: Option<Inflater>,
     // compressed bytes land here first (inflate needs contiguous input, second
     // copy); unconsumed tail waits for next inflate step
-    #[cfg(feature = "compressed")]
     recv_staging: BytesMut,
 }
 
 impl Session {
-    pub(crate) fn new(cfg: SoupBinClientConfig) -> Self {
+    /// # Errors
+    ///
+    /// [`SoupBinError::CompressionUnavailable`] for a zlib stream in a build
+    /// without the `compressed` feature.
+    #[cfg_attr(
+        feature = "compressed",
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "fails only in a build without the feature"
+        )
+    )]
+    pub(crate) fn new(cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
         let now = Instant::now();
-        Self {
+        let (inflate, recv_staging) = match cfg.compression {
+            Compression::Plain => (None, BytesMut::new()),
+            #[cfg(feature = "compressed")]
+            Compression::Zlib => (
+                Some(Inflater::new(cfg.decode_buf_capacity)),
+                BytesMut::with_capacity(cfg.decode_buf_capacity),
+            ),
+            #[cfg(not(feature = "compressed"))]
+            Compression::Zlib => return Err(SoupBinError::CompressionUnavailable),
+        };
+
+        Ok(Self {
             state: ClientState::Authenticating,
             decode_buf: BytesMut::with_capacity(cfg.decode_buf_capacity),
             last_frame: BytesMut::new(),
@@ -82,12 +102,10 @@ impl Session {
             last_send: now,
             last_recv: now,
             login_deadline: now,
-            #[cfg(feature = "compressed")]
-            inflate: CompressedReader::new(cfg.decode_buf_capacity),
-            #[cfg(feature = "compressed")]
-            recv_staging: BytesMut::with_capacity(cfg.decode_buf_capacity),
+            inflate,
+            recv_staging,
             cfg,
-        }
+        })
     }
 
     pub(crate) fn next_expected_sequence(&self) -> u64 {
@@ -223,9 +241,10 @@ impl Session {
 
     /// Compressed input not yet inflated: next `ingest` reads no socket, so
     /// async driver must not wait on readiness first.
-    #[cfg(feature = "compressed")]
     pub(crate) fn staged(&self) -> bool {
-        !self.recv_staging.is_empty() || self.inflate.capped()
+        self.inflate
+            .as_ref()
+            .is_some_and(|inflate| !self.recv_staging.is_empty() || inflate.capped())
     }
 
     /// Land one `recv_into` chunk or inflate one step; `false` once transport
@@ -239,29 +258,26 @@ impl Session {
         transport: &mut T,
         now: Instant,
     ) -> Result<bool, SoupBinError> {
-        #[cfg(feature = "compressed")]
-        {
-            if !self.staged() {
-                let capacity = self.cfg.decode_buf_capacity;
-                if land(transport, &mut self.recv_staging, capacity)? == 0 {
-                    return Ok(false);
-                }
-                self.last_recv = now;
-            }
-            let (consumed, inflated) = self.inflate.feed(&self.recv_staging)?;
-            self.decode_buf.extend_from_slice(inflated);
-            self.recv_staging.advance(consumed);
-            Ok(true)
-        }
-        #[cfg(not(feature = "compressed"))]
-        {
-            let capacity = self.cfg.decode_buf_capacity;
+        let capacity = self.cfg.decode_buf_capacity;
+        let Some(inflate) = &mut self.inflate else {
             let read = land(transport, &mut self.decode_buf, capacity)? > 0;
             if read {
                 self.last_recv = now;
             }
-            Ok(read)
+            return Ok(read);
+        };
+
+        // read the socket only once staged input and pending output are used up
+        if self.recv_staging.is_empty() && !inflate.capped() {
+            if land(transport, &mut self.recv_staging, capacity)? == 0 {
+                return Ok(false);
+            }
+            self.last_recv = now;
         }
+        let (consumed, inflated) = inflate.feed(&self.recv_staging)?;
+        self.decode_buf.extend_from_slice(inflated);
+        self.recv_staging.advance(consumed);
+        Ok(true)
     }
 
     /// Split next whole packet off decode buffer, guarding `max_frame_size`
@@ -386,10 +402,12 @@ impl<T: StreamRecv + StreamTrySend> SoupBinClient<T> {
     ///
     /// # Errors
     ///
-    /// [`SoupBinError::Transport`] when first write fails.
+    /// [`SoupBinError::Transport`] when first write fails;
+    /// [`SoupBinError::CompressionUnavailable`] for a zlib stream in a build
+    /// without the `compressed` feature.
     pub fn start(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
         let now = Instant::now();
-        let mut client = Self::new(transport, cfg);
+        let mut client = Self::new(transport, cfg)?;
         client.session.queue_login(now);
         client.session.flush(&mut client.transport, now)?;
         Ok(client)
@@ -416,7 +434,7 @@ impl<T: StreamRecv + StreamTrySend> SoupBinClient<T> {
     }
 
     /// Queue `payload` as `Unsequenced Data (U)`, written by later `poll`s.
-    /// Always plain, even under `compressed`.
+    /// Always plain, also on a zlib stream.
     ///
     /// # Errors
     ///
@@ -535,7 +553,8 @@ mod tests {
             heartbeat_interval: Duration::from_millis(1),
             heartbeat_timeout: Duration::from_secs(30),
             ..Default::default()
-        });
+        })
+        .unwrap();
         session.state = ClientState::Streaming;
         // send backpressure: bytes stay queued past heartbeat interval
         session.out.extend_from_slice(b"stuck");
@@ -561,8 +580,21 @@ mod tests {
         assert!(matches!(next, Err(SoupBinError::EndOfSession)), "{next:?}");
     }
 
-    // one-landing ingest is uncompressed branch only
     #[cfg(not(feature = "compressed"))]
+    #[test]
+    fn zlib_without_feature_is_unavailable() {
+        let cfg = SoupBinClientConfig {
+            compression: Compression::Zlib,
+            ..Default::default()
+        };
+        let started = SoupBinClient::start(Stalled, cfg);
+        assert!(
+            matches!(started, Err(SoupBinError::CompressionUnavailable)),
+            "a session that would read the zlib stream as plain packets"
+        );
+    }
+
+    // one-landing ingest of a plain stream
     mod ingest {
         use core::mem::MaybeUninit;
 
@@ -605,7 +637,8 @@ mod tests {
             let mut session = Session::new(SoupBinClientConfig {
                 decode_buf_capacity: 4096,
                 ..Default::default()
-            });
+            })
+            .unwrap();
             // warm to steady state so ingest's own reserve is no-op
             session.decode_buf.reserve(session.cfg.decode_buf_capacity);
 
@@ -628,7 +661,8 @@ mod tests {
             let mut session = Session::new(SoupBinClientConfig {
                 decode_buf_capacity: 64,
                 ..Default::default()
-            });
+            })
+            .unwrap();
 
             for _ in 0..20 {
                 session.ingest(&mut transport, Instant::now()).unwrap();
