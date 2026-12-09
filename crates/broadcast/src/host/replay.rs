@@ -3,13 +3,13 @@
 
 use std::{fs::File, path::PathBuf};
 
-use md_pipeline::{IngestError, IngestFrame, IngestSource};
+use md_pipeline::{IngestError, IngestFrame, IngestSource, StreamId};
 use md_replay::{
     BinaryFileFrame, BinaryFileReplay, CaptureFrame, CaptureReplay, ContainerKind, detect_container,
 };
 
 use super::HostError;
-use crate::{BroadcastError, SequenceStore};
+use crate::SequenceStore;
 
 const SESSION: [u8; 10] = *b"REPLAY    ";
 // messages stored per turn of the loop, so clients are served while a large
@@ -25,6 +25,8 @@ pub(super) struct ReplayFile {
     path: PathBuf,
     // `None` once the file is stored to its end
     frames: Option<Frames>,
+    // stream of the first message
+    stream: Option<StreamId>,
 }
 
 impl ReplayFile {
@@ -58,6 +60,7 @@ impl ReplayFile {
         Ok(Self {
             path,
             frames: Some(frames),
+            stream: None,
         })
     }
 
@@ -66,10 +69,14 @@ impl ReplayFile {
         let Some(frames) = &mut self.frames else {
             return Ok(false);
         };
-        let more = match frames {
-            Frames::Binary(file, batch) => store_batch(file, batch, store)?,
-            Frames::Capture(file, batch) => store_batch(file, batch, store)?,
+        let stored = match frames {
+            Frames::Binary(file, batch) => store_batch(file, batch, store, &mut self.stream),
+            Frames::Capture(file, batch) => store_batch(file, batch, store, &mut self.stream),
         };
+        let more = stored.map_err(|reason| HostError::Replay {
+            path: self.path.clone(),
+            reason,
+        })?;
         if more {
             return Ok(true);
         }
@@ -97,12 +104,14 @@ impl ReplayFile {
     }
 }
 
-// false at the end of the source
+// False at the end of the source. The error says why a message was not
+// stored.
 fn store_batch<S: IngestSource>(
     source: &mut S,
     batch: &mut Vec<S::Frame>,
     store: &mut SequenceStore,
-) -> Result<bool, BroadcastError> {
+    stream: &mut Option<StreamId>,
+) -> Result<bool, String> {
     batch.clear();
     match source.recv_batch(batch, BATCH) {
         Ok(0) | Err(IngestError::Closed) => return Ok(false),
@@ -111,7 +120,13 @@ fn store_batch<S: IngestSource>(
     }
 
     for frame in batch.iter() {
-        store.append(store.next_sequence(), frame.payload())?;
+        // a stream has its own sequence numbers, and the store has one set
+        if *stream.get_or_insert(frame.stream()) != frame.stream() {
+            return Err("the file has more than one stream".into());
+        }
+        store
+            .append(store.next_sequence(), frame.payload())
+            .map_err(|err| err.to_string())?;
     }
     Ok(true)
 }

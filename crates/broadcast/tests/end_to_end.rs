@@ -5,7 +5,7 @@ mod support;
 
 use std::{
     fs,
-    io::{Read, Write},
+    io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     thread,
@@ -13,6 +13,7 @@ use std::{
 };
 
 use client_soupbintcp::SoupBinEvent;
+use md_capture::{CaptureMeta, RawWriter};
 use polaris_broadcast::{
     config::BroadcastConfig,
     host::{Host, HostError},
@@ -70,6 +71,37 @@ fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     fs::write(&path, bytes).expect("scratch file");
     path
+}
+
+// A capture container of `(stream, payload)` rows.
+fn capture(rows: &[(u16, &[u8])]) -> Vec<u8> {
+    let meta = CaptureMeta {
+        venue: 1,
+        date: 20_260_105,
+        schema: 1,
+        feed: 0,
+    };
+    let mut writer = RawWriter::new(Vec::new(), meta).expect("capture header");
+    for (stream, payload) in rows {
+        writer.write_row(*stream, 0, payload).expect("capture row");
+    }
+    writer.finish().expect("capture body")
+}
+
+// Log in on a raw connection and read the Login Accepted.
+fn expect_login_accepted(stream: &mut TcpStream, index: usize) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    stream
+        .write_all(&login_request("DESK01", "desk-pass", "", 0))
+        .expect("login");
+
+    let mut answer = [0; LOGIN_ACCEPTED_LEN];
+    stream
+        .read_exact(&mut answer)
+        .unwrap_or_else(|err| panic!("connection {index} got no answer: {err}"));
+    assert_eq!(answer[2], b'A', "connection {index}");
 }
 
 #[test]
@@ -196,30 +228,80 @@ fn replay_file_reaches_a_client_and_ends() {
 }
 
 #[test]
+fn capture_file_reaches_a_client_and_ends() {
+    let rows: [(u16, &[u8]); 3] = [(7, b"first"), (7, b"second"), (7, b"third")];
+    let host = RunningHost::start(&replay(&scratch("one-stream.mdc", &capture(&rows))));
+
+    let mut client = Downstream::login(host.addr, "DESK01", "desk-pass", 1, None);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    for (expected, (_, payload)) in (1..).zip(rows) {
+        let (sequence, bytes) = client.next_message(deadline);
+        assert_eq!((sequence, bytes.as_slice()), (expected, payload));
+    }
+
+    assert_eq!(client.next_event(deadline), SoupBinEvent::EndOfSession);
+    host.stop().expect("clean stop");
+}
+
+#[test]
 fn burst_of_connections_is_accepted() {
-    let host = RunningHost::start(&replay(Path::new(FIXTURE)));
-    // all connected before the first login, so several wait at the listener
-    // behind one readiness report
+    let (host, release) = RunningHost::bind_held(&replay(Path::new(FIXTURE)));
+    // all queued before the host's first turn, behind one readiness report
     let mut burst: Vec<TcpStream> = (0..32)
         .map(|_| TcpStream::connect(host.addr).expect("connect"))
         .collect();
+    drop(release);
 
     for (index, stream) in burst.iter_mut().enumerate() {
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("read timeout");
-        stream
-            .write_all(&login_request("DESK01", "desk-pass", "", 0))
-            .expect("login");
-
-        let mut answer = [0; LOGIN_ACCEPTED_LEN];
-        stream
-            .read_exact(&mut answer)
-            .unwrap_or_else(|err| panic!("connection {index} got no answer: {err}"));
-        assert_eq!(answer[2], b'A', "connection {index}");
+        expect_login_accepted(stream, index);
     }
 
     host.stop().expect("clean stop");
+}
+
+#[test]
+fn connections_over_the_limit_are_closed() {
+    let yaml = format!("{}max_connections: 2\n", replay(Path::new(FIXTURE)));
+    let (host, release) = RunningHost::bind_held(&yaml);
+    // all queued before the host's first turn, behind one readiness report
+    let mut queued: Vec<TcpStream> = (0..5)
+        .map(|_| TcpStream::connect(host.addr).expect("connect"))
+        .collect();
+    drop(release);
+
+    // the host takes connections in the order they were made
+    for (index, stream) in queued.iter_mut().enumerate().skip(2) {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        match stream.read(&mut [0]) {
+            Ok(0) => {}
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+                ) => {}
+            other => panic!("connection {index} was not closed: {other:?}"),
+        }
+    }
+    expect_login_accepted(&mut queued[0], 0);
+
+    host.stop().expect("clean stop");
+}
+
+#[test]
+fn store_that_cannot_be_reserved_is_refused() {
+    // more than a `Vec` can hold, and more than an address space has
+    for bytes in [u64::MAX, 1 << 60] {
+        let yaml = replay(Path::new(FIXTURE)).replace("20000000", &bytes.to_string());
+        let config = BroadcastConfig::from_yaml(&yaml).expect("config");
+
+        let Err(error) = Host::bind(config) else {
+            panic!("a store of {bytes} bytes was reserved");
+        };
+
+        assert!(matches!(error, HostError::Capacity(_)), "{error:?}");
+    }
 }
 
 #[test]
@@ -250,7 +332,7 @@ fn unusable_replay_files_are_refused() {
 }
 
 #[test]
-fn corrupt_replay_file_ends_the_run() {
+fn unreadable_replay_files_end_the_run() {
     // a gzip header with no deflate stream behind it
     let corrupt = scratch(
         "corrupt.bin.gz",
@@ -258,10 +340,32 @@ fn corrupt_replay_file_ends_the_run() {
             0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff,
         ],
     );
-    let host = RunningHost::start(&replay(&corrupt));
+    let two_streams = scratch(
+        "two-streams.mdc",
+        &capture(&[(1, b"first"), (1, b"second"), (2, b"other")]),
+    );
+    let whole = capture(&[(1, &[7; 4000]), (1, &[9; 4000])]);
+    let cut = scratch("cut.mdc", &whole[..whole.len() - 6]);
+    // one record a byte longer than a Sequenced Data packet carries
+    let mut record = vec![0xff, 0xff];
+    record.resize(2 + 0xffff, b'x');
+    let oversized = scratch("oversized.bin", &record);
 
-    let error = host.join().expect_err("the run ends by itself");
+    for (path, reason) in [
+        (corrupt, ""),
+        (two_streams, "the file has more than one stream"),
+        (cut, "capture io error"),
+        (oversized, "65535"),
+    ] {
+        let host = RunningHost::start(&replay(&path));
 
-    assert!(matches!(error, HostError::Replay { .. }), "{error:?}");
-    assert!(error.to_string().contains("corrupt.bin.gz"), "{error}");
+        let error = host.join().expect_err("the run ends by itself");
+
+        assert!(matches!(error, HostError::Replay { .. }), "{error:?}");
+        let message = error.to_string();
+        assert!(
+            message.contains(&path.display().to_string()) && message.contains(reason),
+            "{message}"
+        );
+    }
 }

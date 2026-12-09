@@ -1832,6 +1832,7 @@ dependencies = [
  "metrics-util",
  "polaris-client-soupbintcp",
  "polaris-exporter",
+ "polaris-format-mdc",
  "polaris-pipeline",
  "polaris-replay",
  "polaris-transport-core",

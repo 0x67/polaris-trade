@@ -65,6 +65,8 @@ allocation-counter = { workspace = true }
 # the recorder tests/obs.rs reads the metrics from
 metrics = { workspace = true }
 metrics-util = { workspace = true }
+# writes the capture containers tests/end_to_end.rs replays
+md-capture = { workspace = true }
 
 [[test]]
 name = "obs"

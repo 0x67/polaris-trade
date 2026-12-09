@@ -3,7 +3,7 @@
 
 use std::{
     io::{Read, Write},
-    net::{SocketAddr, TcpListener},
+    net::{Shutdown, SocketAddr, TcpListener},
     num::NonZeroU32,
     sync::{
         Arc,
@@ -124,11 +124,15 @@ fn run_script(
         }
         stream.write_all(&bytes).expect("messages");
 
-        if index + 1 == legs.len() {
-            // the client's heartbeats, until the server closes
-            let mut rest = Vec::new();
-            let _ = stream.read_to_end(&mut rest);
+        if index + 1 < legs.len() {
+            // Close this side only and read to the server's close below. A
+            // close with the server's heartbeat unread is a reset, which can
+            // drop messages the server has not read yet.
+            let _ = stream.shutdown(Shutdown::Write);
         }
+        // the client's heartbeats, until the server closes
+        let mut rest = Vec::new();
+        let _ = stream.read_to_end(&mut rest);
     }
     logins
 }
@@ -143,9 +147,16 @@ pub struct RunningHost {
 impl RunningHost {
     /// Bind and run the host of the config `yaml`.
     pub fn start(yaml: &str) -> Self {
+        Self::bind_held(yaml).0
+    }
+
+    /// Bind the host of the config `yaml` and run it once the sender is
+    /// dropped, so a test can queue connections before the first turn.
+    pub fn bind_held(yaml: &str) -> (Self, Sender<()>) {
         let config = BroadcastConfig::from_yaml(yaml).expect("config");
         let stop = Arc::new(AtomicBool::new(false));
         let (bound, addr) = mpsc::channel();
+        let (release, held) = mpsc::channel();
 
         let flag = Arc::clone(&stop);
         // a host is built on the thread that runs it: its replay reader does
@@ -153,14 +164,22 @@ impl RunningHost {
         let thread = thread::spawn(move || {
             let mut host = Host::bind(config)?;
             bound.send(host.local_addr()).expect("the test waits");
+            // ends when the sender is dropped
+            let _ = held.recv_timeout(PATIENCE);
             host.run(&flag)
         });
         let addr = addr.recv_timeout(PATIENCE).expect("the host binds");
-        Self { addr, stop, thread }
+        (Self { addr, stop, thread }, release)
     }
 
-    /// What `run` returned once it ended by itself.
+    /// What `run` returned once it ended, by itself or after
+    /// [`stop`](Self::stop).
     pub fn join(self) -> Result<(), HostError> {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.thread.is_finished() {
+            assert!(Instant::now() < deadline, "the host kept running");
+            thread::sleep(Duration::from_millis(5));
+        }
         self.thread.join().expect("host thread")
     }
 

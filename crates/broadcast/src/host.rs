@@ -5,6 +5,7 @@ mod live;
 mod replay;
 
 use std::{
+    collections::TryReserveError,
     net::SocketAddr,
     num::NonZeroUsize,
     path::PathBuf,
@@ -39,11 +40,16 @@ pub enum HostError {
     /// The listen address could not be bound, or the readiness poll failed.
     #[error(transparent)]
     Transport(#[from] TransportError),
+    /// The memory of the config's `capacity` could not be reserved.
+    #[error("cannot reserve the store: {0}")]
+    Capacity(#[from] TryReserveError),
     /// The upstream ended the run: the exchange refused the login as not
     /// authorized, skipped messages, or sent one the store cannot hold.
     #[error("upstream: {0}")]
     Upstream(#[from] BroadcastError),
-    /// The replay file cannot be used.
+    /// The replay file cannot be used: it cannot be opened or read to its
+    /// end, is a container this server does not replay, has more than one
+    /// stream, or has a message the store cannot hold.
     #[error("cannot replay {}: {reason}", path.display())]
     Replay {
         /// The file.
@@ -67,6 +73,8 @@ pub struct Host {
     server: Server<MioTcp>,
     store: SequenceStore,
     source: Source,
+    // the last accept failed with connections still queued
+    accept_retry: bool,
 }
 
 impl Host {
@@ -75,11 +83,12 @@ impl Host {
     ///
     /// # Errors
     ///
+    /// [`HostError::Capacity`] when the store cannot be reserved;
     /// [`HostError::Transport`] when the address cannot be bound;
     /// [`HostError::Replay`] when the replay file cannot be opened or is a
     /// container this server does not replay.
     pub fn bind(config: BroadcastConfig) -> Result<Self, HostError> {
-        let mut store = SequenceStore::with_capacity(config.capacity);
+        let mut store = SequenceStore::try_with_capacity(config.capacity)?;
         let source = match config.upstream {
             Upstream::Live { endpoint, config } => {
                 Source::Live(Box::new(Live::new(endpoint, config, Instant::now())))
@@ -106,6 +115,7 @@ impl Host {
             server: Server::new(config.accounts, config.limits),
             store,
             source,
+            accept_retry: false,
         })
     }
 
@@ -122,7 +132,8 @@ impl Host {
     ///
     /// [`HostError::Upstream`] when the exchange refuses the login as not
     /// authorized, skips messages or sends one the store cannot hold;
-    /// [`HostError::Replay`] when the replay file cannot be read to its end;
+    /// [`HostError::Replay`] when the replay file cannot be read to its end,
+    /// has a second stream or has a message the store cannot hold;
     /// [`HostError::Transport`] when the readiness poll fails.
     pub fn run(&mut self, stop: &AtomicBool) -> Result<(), HostError> {
         let mut reports = Vec::new();
@@ -138,6 +149,9 @@ impl Host {
             self.ready.wait(Some(wait), &mut reports)?;
 
             let now = Instant::now();
+            if self.accept_retry {
+                self.accept_pending(now);
+            }
             self.mark(&reports, now);
             pending = match &mut self.source {
                 Source::Live(live) => live.poll(now, &mut self.store, &mut self.ready)?,
@@ -182,18 +196,28 @@ impl Host {
 
     // the listener reports once per burst of connections, so take them all
     fn accept_pending(&mut self, now: Instant) {
+        let mut refused = 0_usize;
         loop {
             let (stream, peer) = match self.listener.accept() {
                 Ok(Some(accepted)) => accepted,
-                Ok(None) => return,
+                Ok(None) => {
+                    self.accept_retry = false;
+                    break;
+                }
                 Err(err) => {
-                    tracing::warn!(%err, "accept failed");
-                    return;
+                    // No report comes for the connections still queued, so
+                    // `run` tries again each turn. It waits in between: out of
+                    // file descriptors, an accept at once would fail the same.
+                    if !self.accept_retry {
+                        tracing::warn!(%err, "accept failed, trying again each turn");
+                    }
+                    self.accept_retry = true;
+                    break;
                 }
             };
             let Some(slot) = self.server.next_slot() else {
                 // dropping the stream closes it
-                tracing::warn!(%peer, "connection refused at the connection limit");
+                refused += 1;
                 continue;
             };
 
@@ -210,6 +234,10 @@ impl Host {
                 }
                 Err(err) => tracing::warn!(%peer, %err, "client socket setup failed"),
             }
+        }
+
+        if refused > 0 {
+            tracing::warn!(refused, "connections refused at the connection limit");
         }
     }
 }
