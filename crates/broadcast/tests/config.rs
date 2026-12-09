@@ -124,6 +124,43 @@ fn zlib_compression_is_refused_without_the_feature() {
     );
 }
 
+const ZLIB_UPSTREAM: &str = "
+upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass }, compression: zlib }
+listen: 127.0.0.1:9100
+accounts:
+  - { username: DESK01, password: desk-pass }
+";
+
+// The SoupBinTCP client reads the upstream, so its build decides, not this
+// crate's feature. The listener stays on plain either way.
+#[test]
+fn zlib_upstream_follows_the_client_build() {
+    let loaded = BroadcastConfig::from_yaml(ZLIB_UPSTREAM);
+
+    if !client_soupbintcp::Compression::Zlib.is_available() {
+        assert_eq!(
+            loaded.expect_err("zlib the client cannot read").to_string(),
+            "invalid config: upstream.compression zlib needs a binary built with the `compressed` feature"
+        );
+        return;
+    }
+    let config = loaded.expect("config");
+    let Upstream::Live {
+        config: upstream, ..
+    } = config.upstream
+    else {
+        panic!("live upstream expected");
+    };
+    assert_eq!(
+        upstream.login.compression,
+        client_soupbintcp::Compression::Zlib
+    );
+    assert_eq!(
+        config.limits.session.compression,
+        polaris_broadcast::Compression::Plain
+    );
+}
+
 // YAML types an unquoted scalar; a password is its text either way.
 #[test]
 fn unquoted_scalar_passwords_load_as_written() {
@@ -251,6 +288,10 @@ fn invalid_upstreams_are_refused() {
         ),
         (
             upstream("{ kind: replay }"),
+            "upstream of kind replay takes `path`",
+        ),
+        (
+            upstream("{ kind: replay, path: /data/a.bin, compression: plain }"),
             "upstream of kind replay takes `path`",
         ),
         (

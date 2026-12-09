@@ -75,6 +75,10 @@ source:
 #     heartbeat_timeout: 15s
 #     max_frame_size: 65536
 #     decode_buf_capacity: 65536
+#     # `zlib` reads the compressed SoupBinTCP variant. It needs a build whose
+#     # SoupBinTCP client has its `compressed` feature; the released binary is
+#     # built without it and refuses the config.
+#     compression: plain
 
 # Dual-channel SoupBinTCP live (primary + secondary channel):
 # source:
@@ -91,6 +95,7 @@ source:
 #     heartbeat_timeout: 15s
 #     max_frame_size: 65536
 #     decode_buf_capacity: 65536
+#     compression: plain
 
 # ---------------------------------------------------------------------------
 # Output

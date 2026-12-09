@@ -91,7 +91,7 @@ impl Host {
         let mut store = SequenceStore::try_with_capacity(config.capacity)?;
         let source = match config.upstream {
             Upstream::Live { endpoint, config } => {
-                Source::Live(Box::new(Live::new(endpoint, config, Instant::now())))
+                Source::Live(Box::new(Live::new(endpoint, config, Instant::now())?))
             }
             Upstream::Replay { path } => Source::Replay(ReplayFile::open(path, &mut store)?),
         };

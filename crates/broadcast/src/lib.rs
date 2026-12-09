@@ -10,7 +10,7 @@
 //! | Feature | Enables |
 //! | --- | --- |
 //! | `bin` | `config` and `host`: the YAML config and the socket loop of the standalone server |
-//! | `compressed` | `Compression::Zlib`: the compressed `SoupBinTCP` variant toward clients, one zlib stream per connection |
+//! | `compressed` | the compressed `SoupBinTCP` variant, one zlib stream per connection: `Compression::Zlib` toward clients, and a zlib login in [`UpstreamConfig`] |
 //! | `exporter` | `bin` and `observability`, and a metrics exporter in the binary for a config's `observability` block |
 //! | `observability` | the metrics below through `metrics`, behind `transport_core::telemetry::metrics_enabled`, and the upstream client's own |
 //!

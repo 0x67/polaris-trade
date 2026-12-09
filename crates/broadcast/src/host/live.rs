@@ -27,12 +27,16 @@ pub(super) struct Live {
 }
 
 impl Live {
-    pub(super) fn new(endpoint: SocketAddr, config: UpstreamConfig, now: Instant) -> Self {
-        Self {
-            upstream: SoupBinUpstream::new(config, now),
+    pub(super) fn new(
+        endpoint: SocketAddr,
+        config: UpstreamConfig,
+        now: Instant,
+    ) -> Result<Self, BroadcastError> {
+        Ok(Self {
+            upstream: SoupBinUpstream::new(config, now)?,
             endpoint: TcpConfig::new(endpoint),
             dialing: None,
-        }
+        })
     }
 
     pub(super) fn next_deadline(&self) -> Option<Instant> {

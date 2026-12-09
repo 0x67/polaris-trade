@@ -8,6 +8,9 @@ upstream:
   login:
     username: USER01
     password: change-me
+  # Optional. What the exchange sends: `plain`, or `zlib` for the compressed
+  # SoupBinTCP variant, which needs a binary built with `--features compressed`.
+  compression: plain
 # A file of messages in place of an exchange:
 # upstream:
 #   kind: replay

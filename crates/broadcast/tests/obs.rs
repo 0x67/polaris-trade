@@ -80,7 +80,8 @@ fn busy_server() {
         messages: 16,
         bytes: 1024,
     });
-    let mut upstream = SoupBinUpstream::<Pipe>::new(UpstreamConfig::default(), start);
+    let mut upstream =
+        SoupBinUpstream::<Pipe>::new(UpstreamConfig::default(), start).expect("plain upstream");
     assert_eq!(
         upstream.poll(start, &mut store).expect("poll"),
         UpstreamStep::Dial

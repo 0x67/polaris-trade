@@ -6,6 +6,29 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+/// How the server writes its stream to this client. The client's own packets
+/// are plain either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Compression {
+    /// `SoupBinTCP` packets as they are.
+    #[default]
+    Plain,
+    /// The compressed variant: one zlib stream per connection. Needs the
+    /// `compressed` feature; without it the session fails to start with
+    /// [`SoupBinError::CompressionUnavailable`](crate::SoupBinError::CompressionUnavailable).
+    Zlib,
+}
+
+impl Compression {
+    /// Whether this build reads the stream: zlib needs the `compressed`
+    /// feature. A host can refuse a config with this before it connects.
+    #[must_use]
+    pub const fn is_available(self) -> bool {
+        matches!(self, Self::Plain) || cfg!(feature = "compressed")
+    }
+}
+
 /// Config for one `SoupBinClient` session. Every field defaults, so config
 /// file may omit any subset. `Debug` prints `[REDACTED]` for the password.
 #[derive(Clone, Serialize, Deserialize)]
@@ -34,8 +57,11 @@ pub struct SoupBinClientConfig {
 
     /// Max total packet size (2-byte length prefix plus body) before `FrameTooLarge`.
     pub max_frame_size: usize,
-    /// Bytes reserved per receive (and, under `compressed`, inflate cap).
+    /// Bytes reserved per receive, and the most one inflate step produces
+    /// from a zlib stream.
     pub decode_buf_capacity: usize,
+    /// The stream the server sends. Default plain.
+    pub compression: Compression,
 }
 
 impl fmt::Debug for SoupBinClientConfig {
@@ -50,6 +76,7 @@ impl fmt::Debug for SoupBinClientConfig {
             .field("heartbeat_timeout", &self.heartbeat_timeout)
             .field("max_frame_size", &self.max_frame_size)
             .field("decode_buf_capacity", &self.decode_buf_capacity)
+            .field("compression", &self.compression)
             .finish()
     }
 }
@@ -66,6 +93,7 @@ impl Default for SoupBinClientConfig {
             heartbeat_timeout: Duration::from_secs(15),
             max_frame_size: 64 * 1024,
             decode_buf_capacity: 64 * 1024,
+            compression: Compression::Plain,
         }
     }
 }

@@ -45,9 +45,9 @@ observability = [
 ]
 # the binary with a metrics exporter, so a config's `observability` block works
 exporter = ["bin", "observability", "polaris-exporter/install"]
-# the compressed SoupBinTCP variant toward clients: `Compression::Zlib`, which
-# a config selects with `compression: zlib`
-compressed = ["dep:flate2"]
+# the compressed SoupBinTCP variant, toward clients (`Compression::Zlib`, a
+# config's `compression: zlib`) and from the exchange (`upstream.compression`)
+compressed = ["dep:flate2", "client-soupbintcp/compressed"]
 
 [dependencies]
 # The SoupBinTCP packet codec, and the client for the upstream login. The
@@ -84,6 +84,9 @@ allocation-counter = { workspace = true }
 # the recorder tests/obs.rs reads the metrics from
 metrics = { workspace = true }
 metrics-util = { workspace = true }
+# the scripted exchange of tests/end_to_end.rs deflates a zlib session, and
+# tests/session.rs inflates one
+flate2 = { workspace = true }
 # writes the capture containers tests/end_to_end.rs replays
 md-capture = { workspace = true }
 

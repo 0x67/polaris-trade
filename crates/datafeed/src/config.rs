@@ -263,7 +263,16 @@ impl ConfigFile {
     /// Loads the plugin, if any, into `venues` and resolves the venue name
     /// there. A plugin whose venue the config does not select is refused: the
     /// session would otherwise decode the feed with another venue's adapter.
+    /// A live source that asks for a zlib stream the client cannot read is
+    /// refused before anything loads, since every login would fail.
     pub(crate) fn resolve(self, mut venues: VenueRegistry) -> Result<DatafeedConfig, FeedError> {
+        if let SourceConfig::Live { soupbin, .. } | SourceConfig::LiveDual { soupbin, .. } =
+            &self.source
+            && !soupbin.compression.is_available()
+        {
+            return Err(ConfigError::CompressionUnavailable.into());
+        }
+
         if let Some(path) = &self.plugin {
             // SAFETY: the config's author names the library and vouches for it, as the field's
             // doc asks.

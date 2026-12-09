@@ -50,7 +50,7 @@ impl Rig {
     fn new() -> Self {
         let start = Instant::now();
         Self {
-            upstream: SoupBinUpstream::new(config(), start),
+            upstream: SoupBinUpstream::new(config(), start).expect("plain upstream"),
             store: SequenceStore::with_capacity(Capacity {
                 messages: 4096,
                 bytes: 1 << 20,
@@ -497,6 +497,31 @@ fn stopped_driver_ignores_the_host() {
     assert_eq!(exchange.take_written(), b"");
     assert!(exchange.is_dropped());
     assert_eq!(rig.step(3_600_000), UpstreamStep::Idle);
+}
+
+// A client that cannot read zlib is refused before the first dial: every
+// login would fail the same way, and the driver would reconnect without end.
+// The client crate's build decides, not this crate's feature.
+#[test]
+fn zlib_login_follows_the_client_build() {
+    let mut zlib = config();
+    zlib.login.compression = client_soupbintcp::Compression::Zlib;
+
+    let built = SoupBinUpstream::<Pipe>::new(zlib, Instant::now());
+    if client_soupbintcp::Compression::Zlib.is_available() {
+        assert!(built.is_ok(), "a client that reads zlib");
+    } else {
+        let refused = built.err();
+        assert!(
+            matches!(
+                refused,
+                Some(BroadcastError::Wire(
+                    client_soupbintcp::SoupBinError::CompressionUnavailable
+                ))
+            ),
+            "{refused:?}"
+        );
+    }
 }
 
 #[test]

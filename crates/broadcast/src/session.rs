@@ -145,7 +145,8 @@ enum State {
     AwaitingLogin,
     // logged in, asked for a sequence the store has not reached
     Waiting { sequence: u64 },
-    // logged in; `offset` is the next arena byte to send
+    // logged in; `offset` is the next arena byte to send, or on a zlib stream
+    // the next one to deflate
     Streaming { offset: u64 },
     // Login Rejected or End of Session is queued; close once it is written
     Closing(CloseCause),
@@ -265,7 +266,9 @@ impl<T: StreamRecv + StreamTrySend> ClientSession<T> {
         matches!(self.state, State::Closed(_))
     }
 
-    /// Arena offset of the next byte to send; `None` unless streaming.
+    /// Arena offset of the next byte to send; `None` unless streaming. On a
+    /// zlib stream it is the next byte to deflate, up to one 32 KiB refill
+    /// ahead of what the socket has taken.
     #[must_use]
     pub fn offset(&self) -> Option<u64> {
         match self.state {

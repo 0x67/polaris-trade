@@ -99,7 +99,7 @@ The adapter cases build a `NasdaqAdapter` and feed it in-test add and delete mes
 
 The other cases do not build an adapter and read frames off the source: `rejected_resume_falls_back_to_sequence_one`, `mixed_dual_resume_reconnects_both_legs_at_sequence_one`, and `dual_legs_tag_frames_with_caller_stream_ids`, which passes stream ids other than 0 and 1 to catch a hardcoded tag. They are the integration coverage of [[session#Restart and resume seam]] for a dual source.
 
-These cases need a client built without `compressed`, because the mock writes plain packets ([[soupbintcp#Tests#Compressed build]]). Its config sets a 30 s heartbeat interval and a 60 s timeout, which keeps heartbeats out of sessions this short. The client crate tests the timeout that closes a session ([[soupbintcp#Tests]]); the datafeed does not have a test that waits for one.
+The mock writes plain packets, and the client config asks for the plain stream ([[soupbintcp#Compression]]). It also sets a 30 s heartbeat interval and a 60 s timeout, which keeps heartbeats out of sessions this short. The client crate tests the timeout that closes a session ([[soupbintcp#Tests]]); the datafeed does not have a test that waits for one.
 
 ## Replay session
 

@@ -24,15 +24,14 @@ jobs:
 
   # same workspace with every host-buildable feature on. list matches
   # lefthook.yml verbatim; driver-dpdk stays out, macOS/Windows have no libdpdk.
-  # the polaris-replay gzip backends are checked one at a time in replay-gzip,
-  # and polaris-client-soupbintcp/compressed in soupbintcp-compressed.
+  # the polaris-replay gzip backends are checked one at a time in replay-gzip.
   rust-features:
     uses: 0x67/ci/.github/workflows/rust-ci.yml@main
     with:
       concurrency-key: features
       # same split as the rust job above
       os-matrix: ${{ github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]' }}
-      workspace-args: --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/exporter,polaris-broadcast/compressed
+      workspace-args: --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-client-soupbintcp/compressed,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-broadcast/exporter,polaris-broadcast/compressed
 
   # opt-in gzip backends for the replay path; the default miniz backend is
   # built by the workspace jobs above. zlib-ng needs cmake and a C compiler.
@@ -43,18 +42,6 @@ jobs:
         cargo check -p polaris-replay --locked --no-default-features --features zlib-rs
         cargo check -p polaris-replay --locked --no-default-features --features zlib-ng
 
-  # compressed SoupBinTCP client, checked apart from the workspace list: the
-  # feature is a compile-time switch that makes every dependent client inflate
-  # the server stream, so it cannot share a build with members that speak the
-  # plain stream.
-  soupbintcp-compressed:
-    uses: 0x67/ci/.github/workflows/rust-features.yml@main
-    with:
-      install-nextest: true
-      extra-commands: |
-        cargo clippy -p polaris-client-soupbintcp --all-targets --locked --features tokio,compressed,observability -- -D warnings
-        cargo nextest run -p polaris-client-soupbintcp --locked --features tokio,compressed,observability
-
   # each of these members alone with default features, one per command.
   # No job above builds the first three that way. The rust-features list turns
   # on features of all three. In the rust job feature unification turns on
@@ -64,7 +51,11 @@ jobs:
   # polaris-broadcast is built and tested alone because hosts embed it without the feed
   # stack, and the job fails when its dependency tree holds the datafeed,
   # pipeline, order book, record or a venue crate. The tree goes to a file
-  # first, for the reason the datafeed-embedded job gives.
+  # first, for the reason the datafeed-embedded job gives. The rust-features
+  # list turns on `compressed` for both crates below, so clippy runs here on
+  # the builds without it: polaris-broadcast with `bin`, and the SoupBinTCP
+  # client with `tokio`, whose tests the rust job runs with default features
+  # only.
   member-defaults:
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
@@ -77,6 +68,9 @@ jobs:
         cargo nextest run -p polaris-broadcast --locked
         cargo nextest run -p polaris-broadcast --locked --features bin
         cargo nextest run -p polaris-broadcast --locked --features observability
+        cargo clippy -p polaris-broadcast --locked --all-targets --features bin -- -D warnings
+        cargo clippy -p polaris-client-soupbintcp --locked --all-targets --features tokio -- -D warnings
+        cargo nextest run -p polaris-client-soupbintcp --locked --features tokio
         cargo bench -p polaris-broadcast --locked --bench fanout -- --test
         cargo tree -p polaris-broadcast --locked -e normal --prefix none > broadcast-tree.txt
         if grep -E '^polaris-(datafeed|pipeline|orderbook|events|venue-)' broadcast-tree.txt; then echo "polaris-broadcast depends on the feed stack"; exit 1; fi

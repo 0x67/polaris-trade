@@ -10,7 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use client_soupbintcp::{SoupBinClient, SoupBinClientConfig, SoupBinEvent, SoupBinMessage};
+use client_soupbintcp::{
+    SoupBinClient, SoupBinClientConfig, SoupBinError, SoupBinEvent, SoupBinMessage,
+};
 use transport_core::{StreamRecv, StreamTrySend};
 
 use crate::{BroadcastError, SequenceStore, obs};
@@ -25,8 +27,9 @@ const REJECT_NOT_AUTHORIZED: u8 = b'A';
 /// How the server logs in upstream.
 #[derive(Clone, Debug)]
 pub struct UpstreamConfig {
-    /// Exchange credentials, timeouts and buffer sizes. The requested session
-    /// and sequence are set per login from the store.
+    /// Exchange credentials, timeouts, buffer sizes and whether the exchange
+    /// sends the zlib stream. The requested session and sequence are set per
+    /// login from the store.
     pub login: SoupBinClientConfig,
     /// Wait before the next login after End of Session, after a Login
     /// Rejected `S`, and after a login accepted under a session the store has
@@ -99,15 +102,24 @@ pub struct SoupBinUpstream<T> {
 impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
     /// Driver whose first [`poll`](Self::poll) at or after `now` asks for a
     /// dial.
-    #[must_use]
-    pub fn new(config: UpstreamConfig, now: Instant) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// [`BroadcastError::Wire`] with `CompressionUnavailable` when the login
+    /// asks for a zlib stream and the client crate was built without its
+    /// `compressed` feature. Every dial would fail the same way.
+    pub fn new(config: UpstreamConfig, now: Instant) -> Result<Self, BroadcastError> {
+        if !config.login.compression.is_available() {
+            return Err(SoupBinError::CompressionUnavailable.into());
+        }
+
+        Ok(Self {
             config,
             link: Link::Idle { retry_at: now },
             failures: 0,
             stored_rejected: false,
             dialed: false,
-        }
+        })
     }
 
     /// The host connected after a [`UpstreamStep::Dial`]. Sends the login:

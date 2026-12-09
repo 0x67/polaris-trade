@@ -7,7 +7,8 @@ use std::{
     time::Duration,
 };
 
-use client_soupbintcp::SoupBinClientConfig;
+// the client's enum has both values in every build, so it reads both keys
+use client_soupbintcp::{Compression as Stream, SoupBinClientConfig};
 use polaris_exporter::ObservabilityConfig;
 use serde::Deserialize;
 
@@ -19,6 +20,7 @@ use crate::{
 // field widths of a `SoupBinTCP` Login Request
 const USERNAME_LEN: usize = 6;
 const PASSWORD_LEN: usize = 10;
+const NEEDS_COMPRESSED: &str = "zlib needs a binary built with the `compressed` feature";
 
 /// Why a config was refused. No message contains a password.
 #[derive(Debug, thiserror::Error)]
@@ -109,20 +111,21 @@ impl BroadcastConfig {
     /// cannot check a login against; [`ConfigError::Invalid`] for an upstream
     /// list with no account, an upstream whose keys do not fit its kind, an
     /// upstream login that does not fit a Login Request, a timer of zero, a
-    /// connection limit that is not above the number of accounts, or
-    /// `compression: zlib` in a build without the `compressed` feature.
+    /// connection limit that is not above the number of accounts, or `zlib`
+    /// for either `compression` key in a build without the `compressed`
+    /// feature.
     pub fn from_yaml(raw: &str) -> Result<Self, ConfigError> {
         let file: File = serde_norway::from_str(raw)?;
 
         let compression = match file.compression {
-            None | Some(CompressionEntry::Plain) => Compression::Plain,
+            None | Some(Stream::Plain) => Compression::Plain,
             #[cfg(feature = "compressed")]
-            Some(CompressionEntry::Zlib) => Compression::Zlib,
+            Some(Stream::Zlib) => Compression::Zlib,
             #[cfg(not(feature = "compressed"))]
-            Some(CompressionEntry::Zlib) => {
+            Some(Stream::Zlib) => {
                 return Err(ConfigError::Invalid {
                     key: "compression",
-                    reason: "zlib needs a binary built with the `compressed` feature",
+                    reason: NEEDS_COMPRESSED,
                 });
             }
         };
@@ -187,19 +190,21 @@ fn upstream(
     entry: UpstreamEntry,
     session_retry: Option<Duration>,
 ) -> Result<Upstream, ConfigError> {
-    let (endpoint, login) = match entry {
+    let (endpoint, login, compression) = match entry {
         UpstreamEntry {
             kind: Kind::Replay,
             endpoint: None,
             login: None,
             path: Some(path),
+            compression: None,
         } => return Ok(Upstream::Replay { path }),
         UpstreamEntry {
             kind: Kind::Live,
             endpoint: Some(endpoint),
             login: Some(login),
             path: None,
-        } => (endpoint, login),
+            compression,
+        } => (endpoint, login, compression.unwrap_or_default()),
         UpstreamEntry {
             kind: Kind::Replay, ..
         } => {
@@ -213,7 +218,7 @@ fn upstream(
         } => {
             return Err(ConfigError::Invalid {
                 key: "upstream",
-                reason: "of kind live takes `endpoint` and `login` and no other key",
+                reason: "of kind live takes `endpoint` and `login`, optionally `compression`, and no `path`",
             });
         }
     };
@@ -232,6 +237,14 @@ fn upstream(
         });
     }
 
+    // asked of the client crate, which reads the stream
+    if !compression.is_available() {
+        return Err(ConfigError::Invalid {
+            key: "upstream.compression",
+            reason: NEEDS_COMPRESSED,
+        });
+    }
+
     let defaults = UpstreamConfig::default();
     Ok(Upstream::Live {
         endpoint,
@@ -239,6 +252,7 @@ fn upstream(
             login: SoupBinClientConfig {
                 username: login.username,
                 password: login.password,
+                compression,
                 ..defaults.login
             },
             session_retry: session_retry.unwrap_or(defaults.session_retry),
@@ -265,17 +279,8 @@ struct File {
     login_timeout: Option<Duration>,
     #[serde(default, with = "humantime_serde::option")]
     session_retry: Option<Duration>,
-    compression: Option<CompressionEntry>,
+    compression: Option<Stream>,
     observability: Option<ObservabilityConfig>,
-}
-
-// Both values parse in every build, so a build without the `compressed`
-// feature can say why it refuses `zlib`.
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum CompressionEntry {
-    Plain,
-    Zlib,
 }
 
 // One struct for both kinds, checked in `upstream`. A serde enum tagged by
@@ -288,6 +293,7 @@ struct UpstreamEntry {
     endpoint: Option<SocketAddr>,
     login: Option<Credentials>,
     path: Option<PathBuf>,
+    compression: Option<Stream>,
 }
 
 #[derive(Deserialize)]

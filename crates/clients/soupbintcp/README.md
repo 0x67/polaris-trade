@@ -1,6 +1,6 @@
 # client-soupbintcp
 
-SoupBinTCP 3.0 client: login handshake, sequenced and unsequenced framing, heartbeats both ways, and an optional compressed variant, over any stream transport, with or without an async runtime.
+SoupBinTCP 3.0 client: login handshake, sequenced and unsequenced framing, heartbeats both ways, and the compressed variant as a setting of each session, over any stream transport, with or without an async runtime.
 
 ## What it is
 
@@ -67,7 +67,7 @@ loop {
 }
 ```
 
-`SoupBinClientConfig` is serde (JSON or TOML) and every field defaults: login `username`, `password`, `requested_session` (empty joins the current one) and `requested_sequence_number` (1 replays from the start, 0 starts at the newest message; on reconnect pass `next_expected_sequence()`), `login_timeout` (30 s), `heartbeat_interval` (1 s), `heartbeat_timeout` (15 s), `max_frame_size` and `decode_buf_capacity` (64 KiB each). Durations are humantime strings such as `"30s"`.
+`SoupBinClientConfig` is serde (JSON or TOML) and every field defaults: login `username`, `password`, `requested_session` (empty joins the current one) and `requested_sequence_number` (1 replays from the start, 0 starts at the newest message; on reconnect pass `next_expected_sequence()`), `login_timeout` (30 s), `heartbeat_interval` (1 s), `heartbeat_timeout` (15 s), `max_frame_size` and `decode_buf_capacity` (64 KiB each), and `compression` (`plain`, or `zlib` when the server sends the compressed variant). Durations are humantime strings such as `"30s"`.
 
 The client needs no privilege and makes no socket call of its own; it runs wherever its transport does (`transport-socket` covers Linux, macOS and Windows).
 
@@ -77,7 +77,7 @@ Receive lands transport bytes straight into the decode buffer's spare capacity t
 
 ## Features
 
-- `compressed` (off by default): Nasdaq compressed variant, via `flate2`. Server to client only; client writes stay plain.
+- `compressed` (off by default): compiles in `flate2`, which a session with `compression: zlib` reads the Nasdaq compressed variant through. The variant is server to client only; client writes stay plain. Each session reads its own setting, so one binary can hold plain and zlib sessions. Without the feature a zlib session fails to start with `SoupBinError::CompressionUnavailable`.
 - `tokio` (off by default): `recv_managed`.
 - `observability` (off by default): `client.sessions` and `client.heartbeats` counters through the `metrics` crate, recorded while `transport_core::telemetry::metrics_enabled` is on.
 
@@ -91,11 +91,12 @@ Spec documents are not redistributed in this repository.
 ## Building and testing
 
 ```bash
-cargo nextest run -p client-soupbintcp
-cargo nextest run -p client-soupbintcp --features tokio,compressed,observability
+cargo nextest run -p polaris-client-soupbintcp
+cargo nextest run -p polaris-client-soupbintcp --features tokio
+cargo nextest run -p polaris-client-soupbintcp --features tokio,compressed,observability
 ```
 
-One protocol table (login accepted and rejected, login timeout, sequenced data, a burst of about 64 KiB in one server write, heartbeats both ways, heartbeat timeout, partial writes, logout, end of session, peer close) runs through the sync API over `MioTcp` and through the async API over tokio `TcpStream`, against a local mock server.
+One protocol table (login accepted and rejected, login timeout, sequenced data, a burst of about 64 KiB in one server write, heartbeats both ways, heartbeat timeout, partial writes, logout, end of session, peer close) runs through the sync API over `MioTcp` and through the async API over tokio `TcpStream`, against a local mock server. With `compressed` the table runs twice, over the plain and over the zlib stream.
 
 ## Logging
 
