@@ -3,11 +3,11 @@
 //! Reject path must return structured [`client_moldudp::MoldUdpError`], never
 //! panic. Accept path: walk terminates, every block stays inside datagram.
 
-use client_moldudp::wire::{self, HEADER_LEN};
+use client_moldudp::codec::{self, HEADER_LEN};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let Ok(header) = wire::parse_header(data) else {
+    let Ok(header) = codec::parse_header(data) else {
         // structured reject; panic would abort fuzzer here
         return;
     };
