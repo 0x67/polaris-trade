@@ -8,7 +8,8 @@
 //!
 //! The receive path emits three counters, all labelled `backend`:
 //! [`metric::RECV_PACKETS`], [`metric::RECV_BYTES`], and [`metric::RECV_DROPS`],
-//! which also carries `reason` (see [`DropReason::label`]). The same gate covers
+//! which also carries `reason` (see [`DropReason::label`]), and
+//! [`describe_metrics`] gives a recorder their units. The same gate covers
 //! the clients' `client.sessions`, `client.heartbeats` and `client.gaps` and the
 //! datafeed pipeline metrics.
 
@@ -38,6 +39,21 @@ pub mod metric {
     pub const RECV_BYTES: &str = "transport.recv.bytes";
     /// Frames lost before reaching caller, labels `backend` and `reason`. Monotonic counter.
     pub const RECV_DROPS: &str = "transport.recv.drops";
+}
+
+/// Give the installed recorder a unit and a description for each receive
+/// metric. A recorder takes them when it first sees the metric, so call this
+/// right after the install, before any traffic.
+pub fn describe_metrics() {
+    use metrics::{Unit, describe_counter};
+
+    describe_counter!(metric::RECV_PACKETS, Unit::Count, "Frames received");
+    describe_counter!(metric::RECV_BYTES, Unit::Bytes, "Bytes received");
+    describe_counter!(
+        metric::RECV_DROPS,
+        Unit::Count,
+        "Frames lost before they reached the caller"
+    );
 }
 
 /// Why receive path lost frames: `reason` label of [`metric::RECV_DROPS`].
@@ -92,6 +108,7 @@ pub fn record_drops(backend: &'static str, reason: DropReason, delta: u64) {
 // nextest running each test in its own process.
 #[cfg(test)]
 mod tests {
+    use metrics::Unit;
     use metrics_util::debugging::DebuggingRecorder;
 
     use super::*;
@@ -138,6 +155,34 @@ mod tests {
                 r#"transport.recv.bytes [("backend", "mock")] Counter(192)"#,
                 r#"transport.recv.drops [("backend", "mock"), ("reason", "decap_filtered")] Counter(2)"#,
                 r#"transport.recv.packets [("backend", "mock")] Counter(3)"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn every_receive_metric_is_described() {
+        set_metrics_enabled(true);
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+
+        metrics::with_local_recorder(&recorder, || {
+            describe_metrics();
+            record_recv_burst("mock", 3, 192);
+            record_drops("mock", DropReason::NoBuffer, 2);
+        });
+        let mut units: Vec<_> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .map(|(key, unit, text, _)| (key.key().name().to_owned(), unit, text.is_some()))
+            .collect();
+        units.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            units,
+            [
+                ("transport.recv.bytes".to_owned(), Some(Unit::Bytes), true),
+                ("transport.recv.drops".to_owned(), Some(Unit::Count), true),
+                ("transport.recv.packets".to_owned(), Some(Unit::Count), true),
             ]
         );
     }

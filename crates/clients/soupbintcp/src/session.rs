@@ -38,9 +38,29 @@ pub(crate) enum Streamed {
 }
 
 #[cfg(feature = "observability")]
+const SESSIONS: &str = "client.sessions";
+#[cfg(feature = "observability")]
+const HEARTBEATS: &str = "client.heartbeats";
+
+/// Give the installed recorder a unit and a description for each client
+/// metric. A recorder takes them when it first sees the metric, so call this
+/// right after the install, before any session starts.
+#[cfg(feature = "observability")]
+pub fn describe_metrics() {
+    use metrics::{Unit, describe_counter};
+
+    describe_counter!(
+        SESSIONS,
+        Unit::Count,
+        "Session events: login, logout and end of session"
+    );
+    describe_counter!(HEARTBEATS, Unit::Count, "Heartbeats sent");
+}
+
+#[cfg(feature = "observability")]
 fn record_session(event: &'static str) {
     if transport_core::telemetry::metrics_enabled() {
-        metrics::counter!("client.sessions", "protocol" => PROTOCOL, "event" => event).increment(1);
+        metrics::counter!(SESSIONS, "protocol" => PROTOCOL, "event" => event).increment(1);
     }
 }
 
@@ -170,7 +190,7 @@ impl Session {
         // counter only: per-heartbeat log would flood
         #[cfg(feature = "observability")]
         if transport_core::telemetry::metrics_enabled() {
-            metrics::counter!("client.heartbeats", "protocol" => PROTOCOL).increment(1);
+            metrics::counter!(HEARTBEATS, "protocol" => PROTOCOL).increment(1);
         }
         Ok(())
     }

@@ -14,7 +14,7 @@
 //! | --- | --- |
 //! | `compressed` | `flate2`, which a session with [`Compression::Zlib`] reads the server stream through |
 //! | `tokio` | `SoupBinClient::recv_managed`, heartbeats driven by tokio timer |
-//! | `observability` | `client.sessions` and `client.heartbeats` counters through `metrics`, behind `transport_core::telemetry::metrics_enabled` |
+//! | `observability` | `client.sessions` and `client.heartbeats` counters through `metrics`, behind `transport_core::telemetry::metrics_enabled`, and `describe_metrics` for their units |
 
 pub mod client;
 pub mod codec;
@@ -35,3 +35,5 @@ pub use config::{Compression, SoupBinClientConfig};
 pub use error::SoupBinError;
 pub use event::{SoupBinEvent, SoupBinMessage};
 pub use frame::Frame;
+#[cfg(feature = "observability")]
+pub use session::describe_metrics;

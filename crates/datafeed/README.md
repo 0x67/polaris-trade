@@ -65,13 +65,17 @@ A host written in C, or in a language that calls C, links the C ABI in
 
 Build with `default-features = false, features = ["observability"]`. That
 compiles in the stage timers and the client and transport metrics, which emit
-through the `metrics` crate and link no exporter. Install your recorder, then
-turn the metrics on:
+through the `metrics` crate and link no exporter. Install your recorder, give
+it the unit and description of every metric, then turn the metrics on:
 
 ```rust,ignore
 metrics::set_global_recorder(my_recorder)?;
+datafeed::describe_metrics();
 transport_core::telemetry::set_metrics_enabled(true);
 ```
+
+A recorder takes a metric's unit when it first sees the metric, so
+`describe_metrics` goes before the session starts.
 
 Until that call, every timer and counter returns after one atomic load.
 

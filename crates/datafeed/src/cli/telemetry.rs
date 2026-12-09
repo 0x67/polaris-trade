@@ -56,14 +56,13 @@ const HISTOGRAM_BOUNDS_SECONDS: [f64; 10] = [
 ];
 
 /// Install the shared exporter with this binary's service name and stage
-/// timer bounds. A recorder that fails to install fails the run.
+/// timer bounds, then describe every metric. A recorder that fails to install
+/// fails the run.
 #[cfg(feature = "exporter")]
 fn install_exporter(cfg: &ObservabilityConfig) -> Result<Telemetry, FeedError> {
-    Ok(polaris_exporter::install(
-        cfg,
-        SERVICE_NAME,
-        &HISTOGRAM_BOUNDS_SECONDS,
-    )?)
+    let telemetry = polaris_exporter::install(cfg, SERVICE_NAME, &HISTOGRAM_BOUNDS_SECONDS)?;
+    crate::describe_metrics();
+    Ok(telemetry)
 }
 
 #[cfg(all(test, not(feature = "exporter")))]

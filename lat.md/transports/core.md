@@ -54,6 +54,8 @@ Behind the `observability` feature, [[crates/transports/core/src/telemetry.rs#re
 
 The gate is [[crates/transports/core/src/telemetry.rs#metrics_enabled]], one relaxed load of a process-wide `AtomicBool` that starts off. Every polaris crate that emits metrics reads it. A binary or host that installs a `metrics` recorder calls [[crates/transports/core/src/telemetry.rs#set_metrics_enabled]] with `true` after the install.
 
+[[crates/transports/core/src/telemetry.rs#describe_metrics]] gives the installed recorder a unit and a description for each receive metric: a count for packets and drops, bytes for `transport.recv.bytes`. A recorder takes them when it first sees a metric, so the call goes right after the install, before any traffic. Without it an OTLP backend shows the metrics with no unit. `every_receive_metric_is_described` checks the unit of every series the two record functions produce.
+
 [[crates/transports/core/src/telemetry.rs#record_drops]] reports increases of a backend's drop counters under reason labels (`no_buffer`, `nic_missed`, `truncated`, `decap_filtered`), read at a bounded interval, never per packet. Metric names live here once, so backends never drift.
 
 ## Conformance suite

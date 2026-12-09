@@ -136,6 +136,40 @@ fn gate_on_records_each_metric() {
 }
 
 #[test]
+fn every_metric_is_described() {
+    let _turn = GATE.lock().unwrap_or_else(PoisonError::into_inner);
+    set_metrics_enabled(true);
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+
+    metrics::with_local_recorder(&recorder, || {
+        polaris_broadcast::describe_metrics();
+        busy_server();
+    });
+    let mut units: Vec<String> = snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .map(|(key, unit, text, _)| format!("{} {unit:?} {}", key.key().name(), text.is_some()))
+        .collect();
+    units.sort_unstable();
+    units.dedup();
+
+    assert_eq!(
+        units,
+        [
+            "broadcast.client.lag Some(Count) true",
+            "broadcast.clients Some(Count) true",
+            "broadcast.disconnects Some(Count) true",
+            "broadcast.logins Some(Count) true",
+            "broadcast.store.bytes Some(Bytes) true",
+            "broadcast.store.sequence Some(Count) true",
+            "broadcast.upstream.reconnects Some(Count) true",
+        ]
+    );
+}
+
+#[test]
 fn every_gauge_is_set_once_per_interval() {
     let series = record(true, |series| {
         let mut rig = Rig::new(8, 10);

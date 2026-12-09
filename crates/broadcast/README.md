@@ -104,7 +104,10 @@ With the `exporter` feature and an `observability` block the server exports:
 | `broadcast.upstream.reconnects` | counter, upstream dials after the first | none |
 | `broadcast.client.lag` | gauge, stored messages not yet sent to the account. On a zlib stream it counts from the messages deflated, up to 32 KiB of them ahead of what the socket took | `account` |
 
-The gauges are set once per heartbeat interval.
+The gauges are set once per heartbeat interval. The binary describes every
+metric with its unit (bytes for `broadcast.store.bytes`, a count for the rest)
+right after the exporter comes up. A host with its own recorder calls
+`polaris_broadcast::describe_metrics()` after installing it.
 
 ## Tests
 

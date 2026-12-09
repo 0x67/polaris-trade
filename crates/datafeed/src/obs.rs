@@ -73,6 +73,40 @@ mod imp {
             metrics::counter!(super::THROUGHPUT).increment(n);
         }
     }
+
+    /// Give the installed recorder a unit and a description for every metric a
+    /// feed session records: the pipeline's, the transport's and the
+    /// `SoupBinTCP` client's. A recorder takes them when it first sees the
+    /// metric, so call this right after the install, before the session starts.
+    pub fn describe_metrics() {
+        use metrics::{Unit, describe_counter, describe_histogram};
+
+        use super::{STAGE_BOOK_APPLY, STAGE_BOOK_DERIVE, STAGE_EGRESS, STAGE_FEED, THROUGHPUT};
+
+        describe_histogram!(
+            STAGE_FEED,
+            Unit::Seconds,
+            "Feed stage time per frame: wire parse and normalization"
+        );
+        describe_histogram!(
+            STAGE_BOOK_APPLY,
+            Unit::Seconds,
+            "Book apply time per order segment"
+        );
+        describe_histogram!(
+            STAGE_BOOK_DERIVE,
+            Unit::Seconds,
+            "Book derive time per order segment: one depth and top-of-book read"
+        );
+        describe_histogram!(
+            STAGE_EGRESS,
+            Unit::Seconds,
+            "Egress stage time: header stamp and publish"
+        );
+        describe_counter!(THROUGHPUT, Unit::Count, "Records routed");
+        transport_core::telemetry::describe_metrics();
+        client_soupbintcp::describe_metrics();
+    }
 }
 
 #[cfg(not(feature = "observability"))]
@@ -91,6 +125,8 @@ mod imp {
     pub fn record_records(_n: u64) {}
 }
 
+#[cfg(feature = "observability")]
+pub use imp::describe_metrics;
 pub use imp::{record_records, stage_timer};
 
 // The gate is process-wide and these tests set it both ways, so they rely on
@@ -99,6 +135,7 @@ pub use imp::{record_records, stage_timer};
 mod tests {
     use std::{thread, time::Duration};
 
+    use metrics::Unit;
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
     use transport_core::telemetry::set_metrics_enabled;
 
@@ -140,6 +177,44 @@ mod tests {
         assert!(
             (0.002..1.0).contains(&seconds),
             "a 2 ms stage records {seconds} s"
+        );
+    }
+
+    #[test]
+    fn every_pipeline_metric_is_described() {
+        set_metrics_enabled(true);
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+
+        metrics::with_local_recorder(&recorder, || {
+            describe_metrics();
+            for stage in [
+                STAGE_FEED,
+                STAGE_BOOK_APPLY,
+                STAGE_BOOK_DERIVE,
+                STAGE_EGRESS,
+            ] {
+                drop(stage_timer(stage));
+            }
+            record_records(5);
+        });
+        let mut units: Vec<_> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .map(|(key, unit, text, _)| (key.key().name().to_owned(), unit, text.is_some()))
+            .collect();
+        units.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let seconds = |name: &str| (name.to_owned(), Some(Unit::Seconds), true);
+        assert_eq!(
+            units,
+            [
+                seconds(STAGE_BOOK_APPLY),
+                seconds(STAGE_BOOK_DERIVE),
+                seconds(STAGE_EGRESS),
+                seconds(STAGE_FEED),
+                (THROUGHPUT.to_owned(), Some(Unit::Count), true),
+            ]
         );
     }
 }

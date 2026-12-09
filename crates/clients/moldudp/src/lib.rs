@@ -11,7 +11,7 @@
 //!
 //! | Feature | Enables |
 //! | --- | --- |
-//! | `observability` | `client.gaps` counter through `metrics`, behind `transport_core::telemetry::metrics_enabled` |
+//! | `observability` | `client.gaps` counter through `metrics`, behind `transport_core::telemetry::metrics_enabled`, and `describe_metrics` for its unit |
 
 pub mod ab;
 pub mod codec;
@@ -31,6 +31,8 @@ pub use event::MoldUdpEvent;
 pub use frame::{Frame, MessageView, OwnedFrame};
 pub use gap::{GapRequest, GapRequestEmitter, GapRequestHandler};
 pub use reassembly::{DrainCursor, SequenceReassembler, Slot};
+#[cfg(feature = "observability")]
+pub use receiver::describe_metrics;
 pub use receiver::{
     AsyncRecovery, MIN_LEG_POOL_CAPACITY, MoldUdpOutcome, MoldUdpReceiver, NoRecovery,
     ReceiverStats, Recovery, Requester,
