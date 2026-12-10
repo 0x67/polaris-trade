@@ -40,5 +40,7 @@ Each kind of document has one file, and the others link to it. `CONTRIBUTING.md`
 - `crates/<crate>/README.md`: what the crate is and how to use it. Its title is the package name, and the generic sections are named `Usage`, `Features`, `Configuration`, `Platform and privileges`, `Testing` and `License`, with `License` last.
 - `BENCHMARKS.md` at the root: measured results and how they were taken. `crates/datafeed/BENCHMARKS.md`: how to run the datafeed benches, compare with the baseline and refresh it.
 - `crates/datafeed/docs/testing.md`: the ignored datafeed tests that need local captures or a reference order book.
-- `CONTRIBUTING.md`: toolchain, git hooks, checks, commit and release rules.
+- `crates/formats/mdc/docs/format.md` and `crates/formats/pbn/docs/format.md`: the byte layout and version rules of MDC1 and PBN1, for someone writing another reader. [[formats]] has the design reasons.
+- The `Venues and protocols` table in the root `README.md`: each venue, its protocol, what its crate has, and whether the `datafeed` binary runs it.
+- `CONTRIBUTING.md`: toolchain, git hooks, checks, commit and release rules. `SECURITY.md`: vulnerability reports go through GitHub private reporting, and only the latest release gets fixes.
 - `lat.md/`: architecture and design decisions. API details stay in rustdoc.

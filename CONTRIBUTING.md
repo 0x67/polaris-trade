@@ -50,7 +50,10 @@ release-please keeps one version for the whole workspace. It opens a release PR 
 | measured results and how they were taken | `BENCHMARKS.md` |
 | how to run a crate's benches and refresh its baseline | `crates/<crate>/BENCHMARKS.md` |
 | long test procedures, such as runs that need local data | `crates/<crate>/docs/testing.md` |
+| byte layout and version rules of a file or stream format | `crates/formats/<format>/docs/format.md` |
+| supported venues and protocols | the `Venues and protocols` table in `README.md` |
 | toolchain, hooks, checks, commit and release rules | this file |
+| how to report a vulnerability | `SECURITY.md` |
 | architecture and design decisions | `lat.md/` |
 | API details | rustdoc comments in the source |
 

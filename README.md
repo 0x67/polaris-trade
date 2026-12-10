@@ -37,8 +37,8 @@ The twenty-six members share one version, and a release tags the repository `vX.
 | `crates/pipeline` | `polaris-pipeline` | Ingest/output traits, egress sequencing, instrument identity, versioned config, coverage |
 | `crates/orderbook` | `polaris-orderbook` | Venue-agnostic orderbook engine, venue policy hooks, and derived-view computation |
 | `crates/replay` | `polaris-replay` | Replay containers (DBN, pcap, venue dumps) and the replay driver |
-| `crates/formats/mdc` | `polaris-format-mdc` | DBN-framed zstd writers and readers for raw and normalized streams |
-| `crates/formats/pbn` | `polaris-format-pbn` | Polaris Binary eNcoding: self-describing wire/file format for normalized market-data records |
+| [`crates/formats/mdc`](crates/formats/mdc/README.md) | `polaris-format-mdc` | MDC1 capture container: length-framed zstd writers and readers for raw venue frames |
+| [`crates/formats/pbn`](crates/formats/pbn/README.md) | `polaris-format-pbn` | Polaris Binary eNcoding: self-describing wire/file format for normalized market-data records |
 | `crates/venues/nasdaq` | `polaris-venue-nasdaq` | NASDAQ venue crate: generated wire-parse code for NASDAQ feed protocols |
 | `crates/venues/sgx` | `polaris-venue-sgx` | SGX venue crate: generated wire-parse code for SGX feed protocols |
 | `crates/venues/binance` | `polaris-venue-binance` | Binance Spot venue crate: websocket JSON adapter with depth snapshot resync |
@@ -49,6 +49,18 @@ The twenty-six members share one version, and a release tags the repository `vX.
 | `crates/tools/mdex` | `polaris-mdex` | Offline diagnostic and replay explorer for pbn market-data files |
 
 The codegen input schemas are under `schemas/`.
+
+## Venues and protocols
+
+| Venue | Protocol | Crate | What the crate has | In the `datafeed` binary |
+| --- | --- | --- | --- | --- |
+| NASDAQ | TotalView-ITCH 5.0 | `polaris-venue-nasdaq` | generated parser for all 23 message kinds, and an adapter to normalized records behind the `adapter` feature | built in. Replay runs; live is rejected until the MoldUDP subscription exists |
+| NASDAQ | OUCH 5.0 | `polaris-venue-nasdaq` | generated parser for the 25 order-entry message kinds | not used |
+| SGX | Titan ITCH 2.5, with the GLIMPSE end-of-snapshot message | `polaris-venue-sgx` | generated parser for 14 message kinds, no adapter | not used |
+| Binance Spot | websocket JSON depth and trades, REST depth snapshot | `polaris-venue-binance` | adapter to normalized records, with snapshot resync | not built in |
+| Hyperliquid perpetuals | websocket JSON `trades`, `l2Book` and `activeAssetCtx` | `polaris-venue-hyperliquid` | adapter to normalized records | not built in |
+
+The session protocols are separate crates: `polaris-client-moldudp` for MoldUDP64 and `polaris-client-soupbintcp` for SoupBinTCP 3.0. A venue outside this table joins a `datafeed` binary as a [plugin](crates/plugin/README.md).
 
 ## Performance
 
@@ -65,8 +77,10 @@ On an Apple M4 Pro the `datafeed` session replays the first 100,000,000 messages
 | Crate READMEs, linked in the table above | what a crate is, how to use it, its features, config and platform notes |
 | [API reference](https://0x67.github.io/polaris-trade/) | workspace rustdoc, published on each release |
 | [BENCHMARKS.md](BENCHMARKS.md) | measured results and how they were taken |
+| [MDC1](crates/formats/mdc/docs/format.md) and [PBN1](crates/formats/pbn/docs/format.md) format pages | byte layout of the raw capture container and of the normalized record stream |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | toolchain, git hooks, checks, commit and release conventions |
 | [CHANGELOG.md](CHANGELOG.md) | changes per release |
+| [SECURITY.md](SECURITY.md) | how to report a vulnerability, and which versions get fixes |
 | `lat.md/` | architecture and design notes, one page per crate |
 
 ## License
