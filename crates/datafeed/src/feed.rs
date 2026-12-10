@@ -16,6 +16,7 @@ use md_pipeline::{DynAdapter, EgressClock, EgressSequencer, IngestSource, Output
 use crate::{
     FeedError, app,
     config::{DatafeedConfig, SinkKind, SourceConfig, TapConfig, default_resolution_tokens},
+    iteration,
     live::LiveFeed,
     record::{OwnedRecord, RecordQueue},
     replay::{ReplayFeed, ReplayInput},
@@ -186,6 +187,7 @@ impl FeedSession {
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            iteration: 0,
             order_capacity: 0,
             observability: None,
         })
@@ -279,6 +281,15 @@ impl FeedSessionBuilder {
         self
     }
 
+    /// Iteration of the venue's document, an id from
+    /// [`VenueDescriptor::iterations`]. `0` resolves it: from the capture
+    /// header on MDC1 replay, else the venue's newest. A live source refuses
+    /// any other value.
+    pub fn iteration(mut self, iteration: u8) -> Self {
+        self.config.iteration = iteration;
+        self
+    }
+
     /// Raw capture tap settings. The default writes no capture.
     pub fn taps(mut self, taps: TapConfig) -> Self {
         self.config.taps = taps;
@@ -332,6 +343,9 @@ impl FeedSessionBuilder {
     pub fn build_with_sink<S: OutputSink>(self, sink: S) -> Result<SinkSession<S>, FeedError> {
         let FeedSessionBuilder { mut config, stop } = self;
         app::reconcile_replay_capture(&mut config)?;
+        if !matches!(config.source, SourceConfig::Replay { .. }) {
+            config.iteration = iteration::live(config.venue, config.iteration)?;
+        }
         let tap = wiring::build_tap(&config)?;
         let feed = match &config.source {
             SourceConfig::Live { .. } | SourceConfig::LiveDual { .. } => {

@@ -9,7 +9,7 @@ use md_replay::{ContainerKind, PacingScheduleError};
 
 use crate::{
     config::ResolutionParseError, plugin::PluginLoadError, session::SessionError,
-    source::SourceError, tap::CaptureTapError,
+    source::SourceError, tap::CaptureTapError, venue::Iteration,
 };
 
 /// Failure of a feed run, from config load to session end.
@@ -73,6 +73,30 @@ pub enum ConfigError {
     DuplicateVenue { name: &'static str },
     #[error("venue {name:?} lists no document iteration")]
     VenueWithoutIterations { name: &'static str },
+    #[error(
+        "config iteration {iteration} is not an iteration of venue {venue:?}; it has {}",
+        list_iterations(known)
+    )]
+    IterationUnknown {
+        venue: &'static str,
+        iteration: u8,
+        known: &'static [Iteration],
+    },
+    #[error(
+        "the capture is tagged with iteration {iteration}, which venue {venue:?} does not have; \
+         the newest this build knows is {} (document {})",
+        newest.id, newest.doc_version
+    )]
+    CaptureIterationUnknown {
+        venue: &'static str,
+        iteration: u8,
+        newest: Iteration,
+    },
+    #[error(
+        "iteration {iteration} is set on a live source; leave it unset, a live session always \
+         runs under the venue's newest iteration"
+    )]
+    LiveIterationSet { iteration: u8 },
     #[error(
         "config venue {venue:?} is not {declared:?}, the venue of its plugin {}",
         path.display()
@@ -145,4 +169,14 @@ pub enum ConfigError {
          `compressed` feature"
     )]
     CompressionUnavailable,
+}
+
+/// every id of a venue's table with its document version, for the error an
+/// operator reads to pick a valid `iteration`.
+fn list_iterations(known: &[Iteration]) -> String {
+    known
+        .iter()
+        .map(|iteration| format!("{} (document {})", iteration.id, iteration.doc_version))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

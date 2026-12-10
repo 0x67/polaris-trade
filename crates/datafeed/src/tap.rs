@@ -719,6 +719,7 @@ mod tests {
                 partition: "1d".to_string(),
             },
             ohlcv_resolutions: crate::config::default_resolution_tokens(),
+            iteration: 0,
             order_capacity: 0,
             observability: None,
         };

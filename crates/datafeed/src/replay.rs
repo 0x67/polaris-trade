@@ -402,6 +402,7 @@ mod tests {
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            iteration: 0,
             order_capacity: 0,
             observability: None,
         }

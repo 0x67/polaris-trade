@@ -11,7 +11,7 @@ use md_pipeline::BundledTzdb;
 use crate::{
     ConfigError, FeedError, FeedSessionBuilder,
     config::{ConfigFile, DatafeedConfig, ResolutionParseError, SourceConfig, resolve_resolutions},
-    replay,
+    iteration, replay,
     session_window::civil_date,
     venue::{VenueDescriptor, VenueRegistry},
     wiring,
@@ -133,13 +133,14 @@ pub fn run_config(config: DatafeedConfig, stop: Arc<AtomicBool>) -> Result<(), F
 }
 
 /// On MDC1 replay the capture carries its own venue, date, and feed; reconcile
-/// the config against that header before the tap stamps output with it. Any
-/// other source or container is left as it is.
+/// the config against that header before the tap stamps output with it. Every
+/// replay then gets its iteration, from the header when the container has one
+/// (see [`iteration::replay`]). A live source is left as it is.
 pub(crate) fn reconcile_replay_capture(config: &mut DatafeedConfig) -> Result<(), ConfigError> {
-    let capture_meta = match &config.source {
-        SourceConfig::Replay { path, .. } => replay::peek_capture_meta(path),
-        _ => None,
+    let SourceConfig::Replay { path, .. } = &config.source else {
+        return Ok(());
     };
+    let capture_meta = replay::peek_capture_meta(path);
     if let Some(meta) = capture_meta {
         reconcile_capture_meta(config, meta.venue, meta.date, meta.feed)?;
         // header feed is authoritative when set; a legacy (0) capture has none,
@@ -150,6 +151,9 @@ pub(crate) fn reconcile_replay_capture(config: &mut DatafeedConfig) -> Result<()
             check_replay_path_feed(path, config.venue)?;
         }
     }
+
+    let (tag, date) = capture_meta.map_or((0, 0), |meta| (meta.iteration, meta.date));
+    config.iteration = iteration::replay(config.venue, config.iteration, tag, date)?;
     Ok(())
 }
 
@@ -292,6 +296,7 @@ mod tests {
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            iteration: 0,
             order_capacity: 0,
             observability: None,
         }
@@ -549,6 +554,7 @@ source:
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            iteration: 0,
             order_capacity: 0,
             observability: None,
         };

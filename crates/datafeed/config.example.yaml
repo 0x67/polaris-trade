@@ -137,6 +137,15 @@ taps:
   # Omit for 1d.
   partition: 1d
 
+# Iteration of the venue's document: which revision of the message types,
+# field values and layouts the session runs under, as an id of the venue's
+# table. Omit (0) to resolve it. A replay takes the tag in an MDC1 capture
+# header, then the iteration in effect on the capture's date, then the venue's
+# newest. A live source always takes the newest and refuses this key. Set it on
+# a replay whose capture has a wrong or missing tag and date; an id the venue
+# does not have fails at startup with the list of ids it has.
+# iteration: 5
+
 # OHLCV bar bucket widths as duration tokens; resolved to nanoseconds. Defaults
 # to the seven sub-day intervals. `--ohlcv-resolutions=1s,5m,1h` overrides at
 # startup. Day-scale widths (`1d`) parse but anchor to UTC midnight, not the
