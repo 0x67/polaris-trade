@@ -175,6 +175,12 @@ With the `exporter` feature and `logs: true`, a run that fails after the exporte
 
 [[crates/datafeed/tests/binary_deploy.rs#binary_sends_the_error_that_ends_a_run_to_the_otlp_collector]] points a replay at a file that does not exist, so the session build fails inside `run_config`. It requires a failed exit, exactly one stderr line starting with `datafeed: `, and a `/v1/logs` body that holds both `feed run failed` and the rest of that line. The stderr line is printed after the exporter has stopped, so only the event the binary records before then can reach the collector.
 
+### Binary refuses OTLP headers from the environment unless told to merge
+
+With the `exporter` feature and `OTEL_EXPORTER_OTLP_HEADERS` set, an OTLP exporter fails the start by default and runs with `env_headers: merge`.
+
+[[crates/datafeed/tests/binary_deploy.rs#binary_refuses_otlp_headers_from_the_environment_unless_told_to_merge]] sets the variable on the child process only. The default run must fail with a stderr chain that names the variable and leaves its value out, and capture nothing. The second run sets `env_headers: merge`, `temporality: delta` and `export_interval: 10s`. It must succeed and push metrics, so a value one of these keys does not take fails the test.
+
 ## Plugin loading
 
 `tests/plugin.rs` loads real shared libraries, the test plugins under `tests/plugins/`, through a config and through `plugin::load`, on Linux, macOS and Windows.

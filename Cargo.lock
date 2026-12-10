@@ -1582,8 +1582,8 @@ dependencies = [
 
 [[package]]
 name = "observability"
-version = "0.6.0"
-source = "git+https://github.com/0x67/observability?tag=observability-v0.6.0#aabd93ab51c9b8b443e56375f9bace0fc0ad8ce5"
+version = "0.8.0"
+source = "git+https://github.com/0x67/observability?tag=observability-v0.8.0#5972e9a0fd8753dc4a4a3617372380a15a45b3a0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -1613,8 +1613,8 @@ dependencies = [
 
 [[package]]
 name = "observability-core"
-version = "0.4.1"
-source = "git+https://github.com/0x67/observability?tag=observability-v0.6.0#aabd93ab51c9b8b443e56375f9bace0fc0ad8ce5"
+version = "0.5.1"
+source = "git+https://github.com/0x67/observability?tag=observability-v0.8.0#5972e9a0fd8753dc4a4a3617372380a15a45b3a0"
 dependencies = [
  "hdrhistogram",
  "metrics",
@@ -1966,6 +1966,7 @@ version = "0.8.1"
 name = "polaris-exporter"
 version = "0.8.1"
 dependencies = [
+ "humantime-serde",
  "observability",
  "polaris-transport-core",
  "serde",
