@@ -316,3 +316,158 @@ fn shared_byte_is_rejected_even_when_ranges_are_disjoint() {
         "{err:?}"
     );
 }
+
+/// kind `Price` on byte `Q` with a 5-byte and a 9-byte layout, each given a
+/// name and a range line such as `until: 4`.
+fn two_layouts(old: (&str, &str), new: (&str, &str)) -> String {
+    format!(
+        "  - name: Price\n    byte: \"Q\"\n    layouts:\n      - name: {}\n        {}\n        byte_len: 5\n        fields:\n          - {{ name: px, width: 4, class: u32 }}\n      - name: {}\n        {}\n        byte_len: 9\n        fields:\n          - {{ name: px, width: 8, class: u64 }}\n",
+        old.0, old.1, new.0, new.1
+    )
+}
+
+// Emitters walk one form: a kind written with `fields` is one layout under the
+// kind's name, and a kind with `layouts` yields each of them.
+#[test]
+fn layouts_parse_and_resolve() {
+    let kinds = format!(
+        "{}{PLAIN_KIND}",
+        two_layouts(("PriceShort", "until: 4"), ("Price", "since: 5"))
+    );
+    let schema = schema(THREE, &kinds).expect("valid schema");
+
+    let shapes = |kind: &Kind| -> Vec<String> {
+        kind.layouts_resolved()
+            .iter()
+            .map(|l| {
+                format!(
+                    "{} {:?}..{:?} len {} fields {}",
+                    l.name,
+                    l.range.since,
+                    l.range.until,
+                    l.byte_len,
+                    l.fields.len()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        shapes(&schema.kinds[0]),
+        [
+            "PriceShort None..Some(4) len 5 fields 1",
+            "Price Some(5)..None len 9 fields 1"
+        ]
+    );
+    assert_eq!(shapes(&schema.kinds[1]), ["Case None..None len 2 fields 1"]);
+}
+
+#[test]
+fn variable_kind_resolves_to_no_layout() {
+    let kind = "  - name: Blob\n    byte: \"B\"\n    variable: true\n";
+    let schema = schema(THREE, kind).expect("valid schema");
+    assert!(schema.kinds[0].layouts_resolved().is_empty());
+}
+
+#[test]
+fn rejects_overlapping_layouts() {
+    let kinds = two_layouts(("PriceShort", "until: 5"), ("Price", "since: 5"));
+    match schema(THREE, &kinds) {
+        Err(SchemaError::LayoutOverlap {
+            kind,
+            layouts,
+            iteration,
+        }) => {
+            assert_eq!(
+                (kind.as_str(), layouts.as_str(), iteration),
+                ("Price", "PriceShort, Price", 5)
+            );
+        }
+        other => panic!("expected LayoutOverlap, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_layout_gap() {
+    let kinds = two_layouts(("PriceShort", "until: 4"), ("Price", "since: 7"));
+    let err = schema(THREE, &kinds).expect_err("iteration 5 has no layout");
+    assert!(
+        matches!(&err, SchemaError::LayoutGap { kind, iteration: 5 } if kind == "Price"),
+        "{err:?}"
+    );
+}
+
+fn layout_invalid(iterations: &str, kinds: &str) -> String {
+    match schema(iterations, kinds) {
+        Err(SchemaError::LayoutInvalid { kind, detail }) => {
+            assert_eq!(kind, "Price");
+            detail
+        }
+        other => panic!("expected LayoutInvalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_newest_layout_with_other_name() {
+    let kinds = two_layouts(("Price", "until: 4"), ("PriceLong", "since: 5"));
+    let detail = layout_invalid(THREE, &kinds);
+    assert!(
+        detail.contains("PriceLong") && detail.contains("must be named Price"),
+        "{detail}"
+    );
+}
+
+// The kind ends at 4, so a layout that starts at 5 can never be selected.
+#[test]
+fn rejects_layout_outside_the_kind_range() {
+    let kinds = two_layouts(("Price", "until: 4"), ("PriceLong", "since: 5"))
+        .replace("    byte: \"Q\"\n", "    byte: \"Q\"\n    until: 4\n");
+    let detail = layout_invalid(THREE, &kinds);
+    assert!(detail.contains("PriceLong covers no iteration"), "{detail}");
+}
+
+#[test]
+fn rejects_layouts_beside_fields() {
+    let kinds = two_layouts(("PriceShort", "until: 4"), ("Price", "since: 5"))
+        .replace("    layouts:\n", "    byte_len: 9\n    layouts:\n");
+    assert!(layout_invalid(THREE, &kinds).contains("never both"));
+}
+
+#[test]
+fn rejects_layouts_without_iterations() {
+    let kinds = "  - name: Price\n    byte: \"Q\"\n    layouts:\n      - name: Price\n        byte_len: 5\n        fields:\n          - { name: px, width: 4, class: u32 }\n";
+    assert!(layout_invalid("", kinds).contains("declare iterations"));
+}
+
+// A layout name becomes a view type and a visitor method beside the kinds', so
+// it obeys the same uniqueness rule.
+#[test]
+fn rejects_layout_name_taken_by_a_kind() {
+    let kinds = format!(
+        "  - name: PriceShort\n    byte: \"S\"\n    variable: true\n{}",
+        two_layouts(("PriceShort", "until: 4"), ("Price", "since: 5"))
+    );
+    let err = schema(THREE, &kinds).expect_err("name collision");
+    assert!(
+        matches!(&err, SchemaError::BadName { kind, detail } if kind == "PriceShort" && detail == "duplicate kind name"),
+        "{err:?}"
+    );
+}
+
+// Each layout is checked by the same width rules as a plain kind, and the
+// message says which layout failed.
+#[test]
+fn layout_fields_pass_the_width_rules() {
+    let kinds = two_layouts(("PriceShort", "until: 4"), ("Price", "since: 5"))
+        .replace("byte_len: 5", "byte_len: 6");
+    match schema(THREE, &kinds) {
+        Err(SchemaError::WidthSum {
+            kind,
+            declared,
+            derived,
+        }) => assert_eq!(
+            (kind.as_str(), declared, derived),
+            ("Price layout PriceShort", 6, 5)
+        ),
+        other => panic!("expected WidthSum, got {other:?}"),
+    }
+}

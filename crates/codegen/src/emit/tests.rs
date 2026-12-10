@@ -43,6 +43,7 @@ fn fixed_kind(name: &str, byte: u8, byte_len: u16, fields: Vec<Field>) -> Kind {
         byte_len: Some(byte_len),
         variable: false,
         range: IterationRange::default(),
+        layouts: Vec::new(),
         defect: None,
         doc: None,
         direction: None,
@@ -59,6 +60,7 @@ fn variable_kind(name: &str, byte: u8) -> Kind {
         byte_len: None,
         variable: true,
         range: IterationRange::default(),
+        layouts: Vec::new(),
         defect: None,
         doc: None,
         direction: None,
@@ -271,6 +273,43 @@ fn le_schema_unimplemented() {
     );
     let err = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap_err();
     assert!(matches!(err, SchemaError::LeUnimplemented));
+}
+
+// The emitters read `fields` and `byte_len`, which a kind with layouts leaves
+// empty, so generating one would write a zero-length view without an error.
+#[test]
+fn kind_with_layouts_is_refused() {
+    let yaml = r#"
+venue: toyv
+protocol: toyp
+doc_version: "2.0"
+endianness: be
+iterations:
+  - { id: 1, doc_version: "1.0" }
+  - { id: 2, doc_version: "2.0" }
+kinds:
+  - name: Price
+    byte: "Q"
+    layouts:
+      - name: PriceShort
+        until: 1
+        byte_len: 5
+        fields:
+          - { name: px, width: 4, class: u32 }
+      - name: Price
+        since: 2
+        byte_len: 9
+        fields:
+          - { name: px, width: 8, class: u64 }
+"#;
+    let schema: SchemaFile = serde_yaml_ng::from_str(yaml).expect("fixture parses");
+    schema.validate().expect("fixture is a valid schema");
+
+    let err = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap_err();
+    assert!(
+        matches!(&err, SchemaError::LayoutInvalid { kind, .. } if kind == "Price"),
+        "{err:?}"
+    );
 }
 
 #[test]

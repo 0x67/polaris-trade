@@ -10,7 +10,7 @@ use thiserror::Error;
 
 mod iteration;
 
-pub use iteration::{CodeLiteral, CodeValue, IterationDecl, IterationRange, WireValue};
+pub use iteration::{CodeLiteral, CodeValue, IterationDecl, IterationRange, Layout, WireValue};
 
 /// Byte order a schema declares for its numeric fields.
 ///
@@ -117,6 +117,29 @@ pub struct Kind {
     /// dual-form wire: venue may omit the appendage length field entirely.
     #[serde(default)]
     pub appendage_optional: bool,
+    /// one fixed layout per iteration range, for a kind whose fields changed
+    /// between iterations; replaces `fields` and `byte_len`. empty = one layout.
+    #[serde(default)]
+    pub layouts: Vec<Layout>,
+}
+
+impl Kind {
+    /// the kind's fixed layouts in file order. A kind written with `fields` and
+    /// `byte_len` is one layout named after the kind; a variable kind has none.
+    pub fn layouts_resolved(&self) -> Vec<Layout> {
+        if !self.layouts.is_empty() {
+            return self.layouts.clone();
+        }
+        let Some(byte_len) = self.byte_len else {
+            return Vec::new();
+        };
+        vec![Layout {
+            name: self.name.clone(),
+            range: IterationRange::default(),
+            byte_len,
+            fields: self.fields.clone(),
+        }]
+    }
 }
 
 /// Root of one (venue, protocol, major) YAML schema file.
@@ -217,6 +240,19 @@ pub enum SchemaError {
         detail: String,
     },
 
+    #[error("kind {kind}: {detail}")]
+    LayoutInvalid { kind: String, detail: String },
+
+    #[error("kind {kind}: layouts {layouts} both cover iteration {iteration}")]
+    LayoutOverlap {
+        kind: String,
+        layouts: String,
+        iteration: u8,
+    },
+
+    #[error("kind {kind}: no layout covers iteration {iteration}")]
+    LayoutGap { kind: String, iteration: u8 },
+
     #[error(
         "kind {kind} field {field}: values {values} share a wire value or a name in iteration {iteration}"
     )]
@@ -299,6 +335,38 @@ fn is_snake_ident(s: &str) -> bool {
         _ => return false,
     }
     chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// a kind or layout name is PascalCase, new to the file, and maps to a visitor
+/// method that is neither a keyword nor already taken.
+fn claim_type_name(
+    name: &str,
+    names: &mut HashSet<String>,
+    methods: &mut HashMap<String, String>,
+) -> Result<(), SchemaError> {
+    let bad_name = |detail: String| SchemaError::BadName {
+        kind: name.to_string(),
+        detail,
+    };
+    if !is_pascal_case(name) {
+        return Err(bad_name("kind name must be PascalCase: first char uppercase, rest ascii alphanumeric, no underscore".to_string()));
+    }
+    if !names.insert(name.to_string()) {
+        return Err(bad_name("duplicate kind name".to_string()));
+    }
+
+    let method = visitor_method(name);
+    if RUST_KEYWORDS.contains(&method.as_str()) {
+        return Err(bad_name(format!(
+            "derived visitor method/module name `{method}` is a Rust keyword"
+        )));
+    }
+    if let Some(other) = methods.insert(method.clone(), name.to_string()) {
+        return Err(bad_name(format!(
+            "visitor method `{method}` collides with kind {other}"
+        )));
+    }
+    Ok(())
 }
 
 /// YAML spelling of a `Direction`, for error messages naming a directional byte collision.
@@ -484,18 +552,7 @@ impl SchemaFile {
         let mut referenced_tags: HashSet<String> = HashSet::new();
 
         for kind in &self.kinds {
-            if !is_pascal_case(&kind.name) {
-                return Err(SchemaError::BadName {
-                    kind: kind.name.clone(),
-                    detail: "kind name must be PascalCase: first char uppercase, rest ascii alphanumeric, no underscore".to_string(),
-                });
-            }
-            if !seen_kind_names.insert(kind.name.clone()) {
-                return Err(SchemaError::BadName {
-                    kind: kind.name.clone(),
-                    detail: "duplicate kind name".to_string(),
-                });
-            }
+            claim_type_name(&kind.name, &mut seen_kind_names, &mut seen_visitor_methods)?;
 
             if let Some(doc) = &kind.doc
                 && let Some(token) = banned_doc_token(doc)
@@ -510,22 +567,6 @@ impl SchemaFile {
             iteration::validate_range(&self.iterations, kind.range, || {
                 format!("kind {}", kind.name)
             })?;
-
-            let method = visitor_method(&kind.name);
-            if RUST_KEYWORDS.contains(&method.as_str()) {
-                return Err(SchemaError::BadName {
-                    kind: kind.name.clone(),
-                    detail: format!(
-                        "derived visitor method/module name `{method}` is a Rust keyword"
-                    ),
-                });
-            }
-            if let Some(other) = seen_visitor_methods.insert(method.clone(), kind.name.clone()) {
-                return Err(SchemaError::BadName {
-                    kind: kind.name.clone(),
-                    detail: format!("visitor method `{method}` collides with kind {other}"),
-                });
-            }
 
             if !kind.appendage.is_empty() {
                 if !any_direction {
@@ -579,7 +620,7 @@ impl SchemaFile {
             seen_bytes.insert(byte_key, kind.name.clone());
 
             if kind.variable {
-                if kind.byte_len.is_some() || !kind.fields.is_empty() {
+                if kind.byte_len.is_some() || !kind.fields.is_empty() || !kind.layouts.is_empty() {
                     return Err(SchemaError::VariableConflict {
                         kind: kind.name.clone(),
                     });
@@ -587,80 +628,28 @@ impl SchemaFile {
                 continue;
             }
 
-            let Some(byte_len) = kind.byte_len else {
-                return Err(SchemaError::VariableConflict {
-                    kind: kind.name.clone(),
-                });
-            };
-            // appendage-only kinds are legal: type byte + synthesized length field +
-            // TLV tail, no fixed rows (NASDAQ OUCH AccountQueryRequest is 3 bytes)
-            if kind.fields.is_empty() && kind.appendage.is_empty() {
-                return Err(SchemaError::VariableConflict {
-                    kind: kind.name.clone(),
-                });
-            }
-
-            let mut seen_field_names: HashSet<String> = HashSet::new();
-            let mut derived: u32 = 1; // type byte prefix
-            for field in &kind.fields {
-                if !is_snake_ident(&field.name) {
-                    return Err(SchemaError::BadName {
-                        kind: kind.name.clone(),
-                        detail: format!(
-                            "field {} is not a valid snake_case identifier",
-                            field.name
-                        ),
-                    });
-                }
-                if !seen_field_names.insert(field.name.clone()) {
-                    return Err(SchemaError::BadName {
-                        kind: kind.name.clone(),
-                        detail: format!("duplicate field name {}", field.name),
-                    });
-                }
-
-                if let Some(doc) = &field.doc
-                    && let Some(token) = banned_doc_token(doc)
+            if kind.layouts.is_empty() {
+                // appendage-only kinds are legal: type byte + synthesized length field +
+                // TLV tail, no fixed rows (NASDAQ OUCH AccountQueryRequest is 3 bytes)
+                if kind.byte_len.is_none() || (kind.fields.is_empty() && kind.appendage.is_empty())
                 {
-                    return Err(SchemaError::DocBannedToken {
+                    return Err(SchemaError::VariableConflict {
                         kind: kind.name.clone(),
-                        field: Some(field.name.clone()),
-                        token,
                     });
                 }
-
-                match field.class.fixed_width() {
-                    Some(expected) if field.width != expected => {
-                        return Err(SchemaError::ClassWidth {
-                            kind: kind.name.clone(),
-                            field: field.name.clone(),
-                        });
-                    }
-                    None if field.width == 0 => {
-                        return Err(SchemaError::ClassWidth {
-                            kind: kind.name.clone(),
-                            field: field.name.clone(),
-                        });
-                    }
-                    _ => {}
+            } else {
+                iteration::validate_layouts(self, kind)?;
+                // the newest layout has the kind's name, which is already claimed
+                for layout in kind.layouts.iter().filter(|l| l.name != kind.name) {
+                    claim_type_name(
+                        &layout.name,
+                        &mut seen_kind_names,
+                        &mut seen_visitor_methods,
+                    )?;
                 }
-
-                iteration::validate_values(self, kind, field)?;
-
-                derived += u32::from(field.width);
             }
-            // 2-byte appendage length field is synthesized by the generator, never
-            // listed in `fields`, so its width is added here, not walked above.
-            if !kind.appendage.is_empty() {
-                derived += 2;
-            }
-
-            if derived != u32::from(byte_len) {
-                return Err(SchemaError::WidthSum {
-                    kind: kind.name.clone(),
-                    declared: u32::from(byte_len),
-                    derived,
-                });
+            for layout in kind.layouts_resolved() {
+                self.validate_layout_fields(kind, &layout)?;
             }
         }
 
@@ -673,6 +662,72 @@ impl SchemaFile {
             }
         }
 
+        Ok(())
+    }
+
+    /// field rules of one fixed layout of `kind`: names, docs, class widths,
+    /// values, and the declared length against the sum of the widths.
+    fn validate_layout_fields(&self, kind: &Kind, layout: &Layout) -> Result<(), SchemaError> {
+        let label = if layout.name == kind.name {
+            kind.name.clone()
+        } else {
+            format!("{} layout {}", kind.name, layout.name)
+        };
+        let mut seen_field_names: HashSet<&str> = HashSet::new();
+        let mut derived: u32 = 1; // type byte prefix
+
+        for field in &layout.fields {
+            if !is_snake_ident(&field.name) {
+                return Err(SchemaError::BadName {
+                    kind: label.clone(),
+                    detail: format!("field {} is not a valid snake_case identifier", field.name),
+                });
+            }
+            if !seen_field_names.insert(&field.name) {
+                return Err(SchemaError::BadName {
+                    kind: label.clone(),
+                    detail: format!("duplicate field name {}", field.name),
+                });
+            }
+
+            if let Some(doc) = &field.doc
+                && let Some(token) = banned_doc_token(doc)
+            {
+                return Err(SchemaError::DocBannedToken {
+                    kind: label.clone(),
+                    field: Some(field.name.clone()),
+                    token,
+                });
+            }
+
+            let width_fits = match field.class.fixed_width() {
+                Some(expected) => field.width == expected,
+                None => field.width != 0,
+            };
+            if !width_fits {
+                return Err(SchemaError::ClassWidth {
+                    kind: label.clone(),
+                    field: field.name.clone(),
+                });
+            }
+
+            iteration::validate_values(self, &label, field)?;
+
+            derived += u32::from(field.width);
+        }
+        // 2-byte appendage length field is synthesized by the generator, never
+        // listed in `fields`, so its width is added here, not walked above.
+        if !kind.appendage.is_empty() {
+            derived += 2;
+        }
+
+        if derived != u32::from(layout.byte_len) {
+            return Err(SchemaError::WidthSum {
+                kind: label.clone(),
+                declared: u32::from(layout.byte_len),
+                derived,
+            });
+        }
         Ok(())
     }
 }

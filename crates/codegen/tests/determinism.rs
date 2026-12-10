@@ -22,6 +22,7 @@ fn toy_schema() -> SchemaFile {
                 byte_len: Some(9),
                 variable: false,
                 range: IterationRange::default(),
+                layouts: Vec::new(),
                 defect: None,
                 doc: None,
                 fields: vec![
@@ -57,6 +58,7 @@ fn toy_schema() -> SchemaFile {
                 byte_len: None,
                 variable: true,
                 range: IterationRange::default(),
+                layouts: Vec::new(),
                 defect: None,
                 doc: None,
                 fields: Vec::new(),
