@@ -177,6 +177,7 @@ fn capture_ending_on_an_undeclared_stream(name: &str) -> std::path::PathBuf {
         date: 20260521,
         schema: 1,
         feed: proto_nasdaq::FEED_NASDAQ,
+        iteration: md_capture::ITERATION_UNSPECIFIED,
     };
     let open = NASDAQ
         .session

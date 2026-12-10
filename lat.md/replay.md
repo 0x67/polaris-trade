@@ -4,7 +4,7 @@ The `polaris-replay` crate turns captured or vendor-distributed byte streams int
 
 ## Shared raw container (capture)
 
-[[crates/replay/src/capture.rs#CaptureReplay]] reads the raw container polaris-format-mdc writes: a 16-byte uncompressed header (`MDC1` magic, venue, date, schema, feed) then a zstd body of `(stream, ts_recv, len, payload)` rows.
+[[crates/replay/src/capture.rs#CaptureReplay]] reads the raw container polaris-format-mdc writes: a 16-byte uncompressed header (`MDC1` magic, venue, date, schema, feed, iteration) then a zstd body of `(stream, ts_recv, len, payload)` rows.
 
 Rows stream through [[crates/formats/mdc/src/raw.rs#RawReader]], one row per frame, so a full-day capture never sits decompressed in memory and the row length cap applies. A read that fails (a row cut short, a zstd body cut mid-frame or corrupt, an oversized length) ends the replay as `Closed` after the rows before it, and the cause stays on `error()` for the caller to fail on.
 

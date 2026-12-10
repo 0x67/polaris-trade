@@ -477,6 +477,7 @@ mod tests {
             date: 20260521,
             schema: 1,
             feed: md_capture::FEED_UNSPECIFIED,
+            iteration: md_capture::ITERATION_UNSPECIFIED,
         }
     }
 

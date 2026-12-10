@@ -161,6 +161,7 @@ fn stop_flag_drains_then_finishes() {
         date: 20260521,
         schema: 1,
         feed: md_capture::FEED_UNSPECIFIED,
+        iteration: md_capture::ITERATION_UNSPECIFIED,
     };
     let mut tap = MdCaptureTap::new(raw.clone(), &NASDAQ, meta, 24 * HOUR);
     let mut state = SessionState::default();

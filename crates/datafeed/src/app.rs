@@ -140,11 +140,11 @@ pub(crate) fn reconcile_replay_capture(config: &mut DatafeedConfig) -> Result<()
         SourceConfig::Replay { path, .. } => replay::peek_capture_meta(path),
         _ => None,
     };
-    if let Some((venue, date, feed)) = capture_meta {
-        reconcile_capture_meta(config, venue, date, feed)?;
+    if let Some(meta) = capture_meta {
+        reconcile_capture_meta(config, meta.venue, meta.date, meta.feed)?;
         // header feed is authoritative when set; a legacy (0) capture has none,
         // so it falls back to the best-effort filename check.
-        if feed == md_capture::FEED_UNSPECIFIED
+        if meta.feed == md_capture::FEED_UNSPECIFIED
             && let SourceConfig::Replay { path, .. } = &config.source
         {
             check_replay_path_feed(path, config.venue)?;

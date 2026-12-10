@@ -2,7 +2,7 @@
 //!
 //! Length-framed zstd for raw venue frames, tapped before the adapter. Every
 //! container starts with a 16-byte uncompressed header (magic, venue, date,
-//! schema, feed), then a zstd-compressed body. See [[raw]] for the row layout.
+//! schema, feed, iteration), then a zstd-compressed body. See [[raw]] for the row layout.
 
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
@@ -17,6 +17,11 @@ pub const MAGIC: [u8; 4] = *b"MDC1";
 
 /// Legacy capture, written before the feed byte existed. Unchecked.
 pub const FEED_UNSPECIFIED: u8 = 0;
+
+/// Capture that does not record the document revision it was written under:
+/// one written before the iteration byte existed, or by a writer that does not
+/// know it. A reader picks the revision another way.
+pub const ITERATION_UNSPECIFIED: u8 = 0;
 
 /// Container header size in bytes, written uncompressed before the zstd body.
 pub const HEADER_LEN: usize = 16;
@@ -40,6 +45,11 @@ pub struct CaptureMeta {
     /// renumbered. Raw `u8`, not an enum: a header read from disk must never
     /// fail to parse on an id assigned after the reader was built.
     pub feed: u8,
+    /// Document revision of the venue protocol the body was written under,
+    /// stamped at header byte 14: the `id` of a `proto_common::Iteration` in the
+    /// venue's own table. Opaque here, as `feed` is. `0` is
+    /// [`ITERATION_UNSPECIFIED`].
+    pub iteration: u8,
 }
 
 /// Capture read/write failure. `Io` wraps the underlying writer/reader error
@@ -60,7 +70,7 @@ pub enum CaptureError {
 }
 
 /// Write the 16-byte uncompressed container header: magic, venue, date,
-/// schema, zero kind, feed, then 2 zero pad bytes.
+/// schema, zero kind, feed, iteration, then 1 zero pad byte.
 pub(crate) fn write_header<W: Write>(w: &mut W, meta: CaptureMeta) -> Result<(), CaptureError> {
     let mut buf = [0u8; HEADER_LEN];
     buf[0..4].copy_from_slice(&MAGIC);
@@ -70,6 +80,7 @@ pub(crate) fn write_header<W: Write>(w: &mut W, meta: CaptureMeta) -> Result<(),
     // buf[12] is the retired body-kind byte, always 0. Reserved, not reused:
     // a future body kind can claim it without moving any other field.
     buf[13] = meta.feed;
+    buf[14] = meta.iteration;
     w.write_all(&buf)?;
     Ok(())
 }
@@ -93,6 +104,7 @@ pub fn read_header<R: Read>(r: &mut R) -> Result<CaptureMeta, CaptureError> {
         date: u32::from_le_bytes(buf[6..10].try_into().expect("4-byte slice")),
         schema: u16::from_le_bytes(buf[10..12].try_into().expect("2-byte slice")),
         feed: buf[13],
+        iteration: buf[14],
     })
 }
 
@@ -123,8 +135,9 @@ mod tests {
     use super::*;
 
     // The 16-byte header is the container's routing prefix; a reader must
-    // recover the exact venue/date/schema/feed a writer stamped, and the feed
-    // byte must land at index 13 so the on-disk layout stays pinned.
+    // recover the exact venue/date/schema/feed/iteration a writer stamped, and
+    // the feed and iteration bytes must land at index 13 and 14 so the on-disk
+    // layout stays pinned.
     #[test]
     fn header_round_trips() {
         let meta = CaptureMeta {
@@ -132,23 +145,27 @@ mod tests {
             date: 20260712,
             schema: 1,
             feed: 2,
+            iteration: 7,
         };
         let mut buf = Vec::new();
         write_header(&mut buf, meta).expect("write header");
         assert_eq!(buf.len(), HEADER_LEN);
         assert_eq!(buf[12], 0, "retired kind byte stays zero");
         assert_eq!(buf[13], 2, "feed byte at index 13");
+        assert_eq!(buf[14], 7, "iteration byte at index 14");
+        assert_eq!(buf[15], 0, "last pad byte stays zero");
 
         let mut cursor = Cursor::new(buf);
         let read_back = read_header(&mut cursor).expect("read header");
         assert_eq!(read_back, meta);
     }
 
-    // A capture written before the feed byte existed leaves a zero pad at index
-    // 13; it must read back as UNSPECIFIED, not a wrong feed, so legacy files
-    // stay valid and fall through to the caller's own venue check.
+    // A capture written before the feed and iteration bytes existed leaves zero
+    // pad at index 13 and 14; both must read back as UNSPECIFIED, not a wrong
+    // feed or revision, so legacy files stay valid and fall through to the
+    // caller's own venue check and revision lookup.
     #[test]
-    fn legacy_pad_reads_unspecified_feed() {
+    fn legacy_pad_reads_unspecified_feed_and_iteration() {
         let mut buf = vec![0u8; HEADER_LEN];
         buf[0..4].copy_from_slice(&MAGIC);
         buf[4..6].copy_from_slice(&7u16.to_le_bytes());
@@ -158,6 +175,7 @@ mod tests {
         let mut cursor = Cursor::new(buf);
         let meta = read_header(&mut cursor).expect("read legacy header");
         assert_eq!(meta.feed, FEED_UNSPECIFIED);
+        assert_eq!(meta.iteration, ITERATION_UNSPECIFIED);
     }
 
     // An id the container has never heard of must still parse: the feed byte
@@ -170,6 +188,7 @@ mod tests {
             date: 20260712,
             schema: 1,
             feed: 200,
+            iteration: ITERATION_UNSPECIFIED,
         };
         let mut buf = Vec::new();
         write_header(&mut buf, meta).expect("write header");
