@@ -2,6 +2,72 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.9.0](https://github.com/0x67/polaris-trade/compare/v0.8.1...v0.9.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **exporter:** move to observability v0.8.0 and add otlp push settings ([#74](https://github.com/0x67/polaris-trade/issues/74))
+* **moldudp:** rename the wire module to codec ([#63](https://github.com/0x67/polaris-trade/issues/63))
+* **soupbintcp:** rename the wire module to codec ([#62](https://github.com/0x67/polaris-trade/issues/62))
+* **soupbintcp:** choose the compressed stream per session at run time ([#61](https://github.com/0x67/polaris-trade/issues/61))
+* **exporter:** move the metrics exporter into a shared crate ([#47](https://github.com/0x67/polaris-trade/issues/47))
+
+### Features
+
+* **broadcast:** add the polaris-broadcast binary ([#59](https://github.com/0x67/polaris-trade/issues/59)) ([bcc06eb](https://github.com/0x67/polaris-trade/commit/bcc06eb356800e07088272e2ef88d7815c97d53e))
+* **broadcast:** add the polaris-broadcast crate ([#48](https://github.com/0x67/polaris-trade/issues/48)) ([53b9973](https://github.com/0x67/polaris-trade/commit/53b9973cbac107eb4af2eebbe4ed9fe8ba80b024))
+* **broadcast:** add the socket loop of the standalone server ([#58](https://github.com/0x67/polaris-trade/issues/58)) ([96d67d8](https://github.com/0x67/polaris-trade/commit/96d67d81359de067e07f6c62b918a7bd9e56dca1))
+* **broadcast:** add the yaml config of the standalone server ([#57](https://github.com/0x67/polaris-trade/issues/57)) ([c86e133](https://github.com/0x67/polaris-trade/commit/c86e133f8bee7b24edec7090cf0fe054dfc0b4d8))
+* **broadcast:** add the zlib stream toward clients ([#60](https://github.com/0x67/polaris-trade/issues/60)) ([f022810](https://github.com/0x67/polaris-trade/commit/f0228100b2de8a09073c89be93385c405b3377ce))
+* **broadcast:** check downstream logins against local accounts ([#51](https://github.com/0x67/polaris-trade/issues/51)) ([5109000](https://github.com/0x67/polaris-trade/commit/5109000bd15a4c52a74310538215b48519f85720))
+* **broadcast:** choose the client stream per account ([#68](https://github.com/0x67/polaris-trade/issues/68)) ([37f35fb](https://github.com/0x67/polaris-trade/commit/37f35fb4e4bea789f264c5a06022c3fa98973ab2))
+* **broadcast:** fill the store from one upstream login ([#53](https://github.com/0x67/polaris-trade/issues/53)) ([54f7a0f](https://github.com/0x67/polaris-trade/commit/54f7a0fc8dfcbf89a72f6aa87adae53c5df45fc5))
+* **broadcast:** record metrics and log connection events ([#56](https://github.com/0x67/polaris-trade/issues/56)) ([30d141c](https://github.com/0x67/polaris-trade/commit/30d141cde13724a858a6741e0dffc1d5d2b7fc02))
+* **broadcast:** serve many clients from one store ([#54](https://github.com/0x67/polaris-trade/issues/54)) ([ad28b39](https://github.com/0x67/polaris-trade/commit/ad28b39ab71cf40cb29e9fcf988d525864936f12))
+* **broadcast:** serve one downstream client from the store ([#52](https://github.com/0x67/polaris-trade/issues/52)) ([6c77596](https://github.com/0x67/polaris-trade/commit/6c77596e80815481ede008c5e62d89e3fd8e5201))
+* **broadcast:** store an upstream session for replay from any sequence ([#49](https://github.com/0x67/polaris-trade/issues/49)) ([c2c206b](https://github.com/0x67/polaris-trade/commit/c2c206b8806b04128d1f61d4e8dca024f3da8a3f))
+* **datafeed:** send otlp headers from env vars and resource attributes ([#44](https://github.com/0x67/polaris-trade/issues/44)) ([c46a798](https://github.com/0x67/polaris-trade/commit/c46a798fc31f013e265056d2ade16c507a2575aa))
+* **exporter:** move to observability v0.8.0 and add otlp push settings ([#74](https://github.com/0x67/polaris-trade/issues/74)) ([9d04f8e](https://github.com/0x67/polaris-trade/commit/9d04f8ea2912c05e4884d3314e266ab9b04f6a59))
+* **exporter:** send log lines to the otlp collector when asked ([#70](https://github.com/0x67/polaris-trade/issues/70)) ([2c8d60f](https://github.com/0x67/polaris-trade/commit/2c8d60f4a86f2f09d756435f3ca70d779b71edd5))
+* **metrics:** give every metric a unit and a description ([#69](https://github.com/0x67/polaris-trade/issues/69)) ([06b54b7](https://github.com/0x67/polaris-trade/commit/06b54b74c8dfc2cf6e393b7be05104b8c2e6098b))
+* **soupbintcp:** choose the compressed stream per session at run time ([#61](https://github.com/0x67/polaris-trade/issues/61)) ([f7ce917](https://github.com/0x67/polaris-trade/commit/f7ce91704c40ae492d0db9c48e97f1424b951199))
+* **soupbintcp:** share packet encoders and login codec with servers ([#45](https://github.com/0x67/polaris-trade/issues/45)) ([b1834d4](https://github.com/0x67/polaris-trade/commit/b1834d4355137c56b0a09f4e8aa034ddad72d540))
+* **transport-socket:** build tcp streams from accepted connections ([#46](https://github.com/0x67/polaris-trade/issues/46)) ([66bce4a](https://github.com/0x67/polaris-trade/commit/66bce4a0d9cad5a1fcb83c6aca48b91e7771d286))
+
+
+### Bug fixes
+
+* **datafeed:** log the error that ends a run before the exporter stops ([#71](https://github.com/0x67/polaris-trade/issues/71)) ([a4b57b6](https://github.com/0x67/polaris-trade/commit/a4b57b637c30ad0f79d1cde12bff360a3aa9da39))
+* **deps:** bump serde_json to 1.0.157 for three advisories ([#75](https://github.com/0x67/polaris-trade/issues/75)) ([b051c07](https://github.com/0x67/polaris-trade/commit/b051c07a49d3afdd1f0c9d9e4a74893919647aaf))
+* **workspace:** name packages by their current names in commands and comments ([#73](https://github.com/0x67/polaris-trade/issues/73)) ([c5d6cdd](https://github.com/0x67/polaris-trade/commit/c5d6cddb19cf4508fa5569db7ec7f2db5931f9ec))
+
+
+### Refactor
+
+* **binance:** rename the wire module to codec ([#64](https://github.com/0x67/polaris-trade/issues/64)) ([2180504](https://github.com/0x67/polaris-trade/commit/2180504f52d3da90b77b91b7c65403c2a9aa8667))
+* **exporter:** move the metrics exporter into a shared crate ([#47](https://github.com/0x67/polaris-trade/issues/47)) ([36913aa](https://github.com/0x67/polaris-trade/commit/36913aa9f4a8cdd481112b00f8746a814b006a21))
+* **hyperliquid:** rename the wire module to codec ([#65](https://github.com/0x67/polaris-trade/issues/65)) ([a7d8db5](https://github.com/0x67/polaris-trade/commit/a7d8db53302cbb71446d51391d9fa10efeb18190))
+* **moldudp:** rename the wire module to codec ([#63](https://github.com/0x67/polaris-trade/issues/63)) ([aac17d4](https://github.com/0x67/polaris-trade/commit/aac17d45bc2fe0240bced9c68606b8425e228509))
+* **soupbintcp:** rename the wire module to codec ([#62](https://github.com/0x67/polaris-trade/issues/62)) ([2ab1370](https://github.com/0x67/polaris-trade/commit/2ab13709777cd8e44e7acdfa2c7447de537b640d))
+
+
+### Documentation
+
+* **workspace:** rerun the itch comparison on v0.8.1 ([#42](https://github.com/0x67/polaris-trade/issues/42)) ([3300f8c](https://github.com/0x67/polaris-trade/commit/3300f8c69656679856b7d3aeb93c0d2e48c96ca9))
+* **workspace:** split the readmes by kind and add crate readmes ([#72](https://github.com/0x67/polaris-trade/issues/72)) ([a7df3f0](https://github.com/0x67/polaris-trade/commit/a7df3f069ea3d17dd7b86c6ca44607d26e74341b))
+
+
+### Tests
+
+* **broadcast:** add a throughput bench for append, delivery and replay ([#55](https://github.com/0x67/polaris-trade/issues/55)) ([7f5b556](https://github.com/0x67/polaris-trade/commit/7f5b55697bcf512dec16bc52b8e8c27efed3c297))
+* **broadcast:** cover a compressed exchange to a compressed client ([#66](https://github.com/0x67/polaris-trade/issues/66)) ([fe522cc](https://github.com/0x67/polaris-trade/commit/fe522cc35e526f363e489b5e27c45d73532dab8f))
+
+
+### CI
+
+* run macOS tests on pushes to main only ([#50](https://github.com/0x67/polaris-trade/issues/50)) ([f6373ae](https://github.com/0x67/polaris-trade/commit/f6373ae5014c8a83fc333ecfa0f22dadb5f842f3))
+
 ## [0.8.1](https://github.com/0x67/polaris-trade/compare/v0.8.0...v0.8.1) (2026-12-07)
 
 
