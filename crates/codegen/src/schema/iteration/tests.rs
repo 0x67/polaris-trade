@@ -1,0 +1,318 @@
+use super::*;
+
+/// a schema at `doc_version` 7.0 with the given `iterations:` block and kinds.
+fn schema(iterations: &str, kinds: &str) -> Result<SchemaFile, SchemaError> {
+    let yaml = format!(
+        "venue: toyv\nprotocol: toyp\ndoc_version: \"7.0\"\nmajor: 2\nendianness: be\n{iterations}\nkinds:\n{kinds}"
+    );
+    let schema: SchemaFile = serde_yaml_ng::from_str(&yaml).expect("fixture parses");
+    schema.validate().map(|()| schema)
+}
+
+const THREE: &str = r#"iterations:
+  - { id: 4, doc_version: "4.0", effective: 20250918 }
+  - { id: 5, doc_version: "5.0" }
+  - { id: 7, doc_version: "7.0", effective: 20261014 }"#;
+
+/// one fixed kind `Case` whose only field `v` has `class`, `width` and `values`.
+fn one_field(class: &str, width: u16, values: &str) -> String {
+    format!(
+        "  - name: Case\n    byte: \"C\"\n    byte_len: {}\n    fields:\n      - name: v\n        width: {width}\n        class: {class}\n        values:\n{values}",
+        width + 1
+    )
+}
+
+const PLAIN_KIND: &str = "  - name: Case\n    byte: \"C\"\n    byte_len: 2\n    fields:\n      - { name: v, width: 1, class: code }\n";
+
+// Ids need not be contiguous and a date may be absent; the list must come back
+// in file order because a range and the date lookup both walk it oldest first.
+#[test]
+fn iterations_parse_in_file_order() {
+    let schema = schema(THREE, PLAIN_KIND).expect("valid schema");
+
+    let got: Vec<(u8, &str, Option<u32>)> = schema
+        .iterations
+        .iter()
+        .map(|decl| (decl.id, decl.doc_version.as_str(), decl.effective))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (4, "4.0", Some(20250918)),
+            (5, "5.0", None),
+            (7, "7.0", Some(20261014))
+        ]
+    );
+    assert_eq!(schema.iterations(), schema.iterations);
+}
+
+// Every schema written before the key existed is one revision. It gets id 1,
+// never 0, because 0 in a capture header means no revision was recorded.
+#[test]
+fn file_without_iterations_implies_id_1() {
+    let schema = schema("", PLAIN_KIND).expect("valid schema");
+
+    assert!(schema.iterations.is_empty());
+    assert_eq!(
+        schema.iterations(),
+        [IterationDecl {
+            id: 1,
+            doc_version: "7.0".to_string(),
+            effective: None,
+        }]
+    );
+}
+
+// Bounds are inclusive on both ends: `until: 4` keeps the kind in 4 and drops
+// it from 5, and `since: 5` is the reverse.
+#[test]
+fn kind_range_derives_kind_set() {
+    let kinds = "  - name: Old\n    byte: \"C\"\n    until: 4\n    variable: true\n  - name: New\n    byte: \"N\"\n    since: 5\n    variable: true\n  - name: Always\n    byte: \"A\"\n    variable: true\n";
+    let schema = schema(THREE, kinds).expect("valid schema");
+
+    let live_at = |id: u8| -> Vec<&str> {
+        schema
+            .kinds
+            .iter()
+            .filter(|kind| kind.range.contains(id))
+            .map(|kind| kind.name.as_str())
+            .collect()
+    };
+    assert_eq!(live_at(4), ["Old", "Always"]);
+    assert_eq!(live_at(5), ["New", "Always"]);
+    assert_eq!(live_at(7), ["New", "Always"]);
+}
+
+// A code field takes a character or its number, an integer field a signed
+// number, an alpha field a string that is padded to the field width.
+#[test]
+fn values_parse_on_each_class() {
+    let code = schema(
+        THREE,
+        &one_field(
+            "code",
+            1,
+            "          - { value: \"B\", name: buy }\n          - { value: 3, name: cancelled, since: 5 }\n",
+        ),
+    )
+    .expect("code values");
+    let field = &code.kinds[0].fields[0];
+    assert_eq!(
+        field.values[0].value.resolve(field.class, 1),
+        Ok(WireValue::Int(66))
+    );
+    assert_eq!(
+        field.values[1].value.resolve(field.class, 1),
+        Ok(WireValue::Int(3))
+    );
+    assert_eq!(field.values[1].range.since, Some(5));
+
+    let signed = schema(
+        THREE,
+        &one_field(
+            "i8",
+            1,
+            "          - { value: -1, name: unset, until: 4 }\n",
+        ),
+    )
+    .expect("i8 value");
+    let field = &signed.kinds[0].fields[0];
+    assert_eq!(
+        field.values[0].value.resolve(field.class, 1),
+        Ok(WireValue::Int(-1))
+    );
+
+    let alpha = schema(
+        THREE,
+        &one_field("alpha", 4, "          - { value: \"M\", name: main }\n"),
+    )
+    .expect("alpha value");
+    let field = &alpha.kinds[0].fields[0];
+    assert_eq!(
+        field.values[0].value.resolve(field.class, 4),
+        Ok(WireValue::Bytes(b"M   ".to_vec()))
+    );
+}
+
+fn value_invalid(class: &str, width: u16, value: &str) -> String {
+    let values = format!("          - {{ value: {value}, name: x }}\n");
+    match schema(THREE, &one_field(class, width, &values)) {
+        Err(SchemaError::ValueInvalid {
+            kind,
+            field,
+            detail,
+        }) => {
+            assert_eq!((kind.as_str(), field.as_str()), ("Case", "v"));
+            detail
+        }
+        other => panic!("expected ValueInvalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_value_that_does_not_fit_its_field() {
+    assert!(value_invalid("i8", 1, "200").contains("outside -128 to 127"));
+    assert!(value_invalid("u8", 1, "-1").contains("outside 0 to 255"));
+    assert!(value_invalid("code", 1, "256").contains("outside 0 to 255"));
+    assert!(value_invalid("code", 1, "\"AB\"").contains("one printable ascii character"));
+    assert!(value_invalid("i16", 2, "\"A\"").contains("must be an integer"));
+    assert!(value_invalid("alpha", 4, "7").contains("quoted string"));
+}
+
+#[test]
+fn alpha_value_longer_than_width_is_rejected() {
+    assert!(value_invalid("alpha", 4, "\"MAINB\"").contains("1 to 4 printable"));
+}
+
+#[test]
+fn rejects_value_name_that_is_not_an_identifier() {
+    let values = "          - { value: 1, name: Main-Board }\n";
+    let err = schema(THREE, &one_field("code", 1, values)).expect_err("bad name");
+    assert!(matches!(err, SchemaError::ValueInvalid { .. }), "{err:?}");
+}
+
+fn iteration_invalid(iterations: &str) -> (u8, String) {
+    match schema(iterations, PLAIN_KIND) {
+        Err(SchemaError::IterationInvalid { id, detail }) => (id, detail),
+        other => panic!("expected IterationInvalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_iteration_id_zero() {
+    let (id, _) = iteration_invalid("iterations:\n  - { id: 0, doc_version: \"7.0\" }");
+    assert_eq!(id, 0);
+}
+
+#[test]
+fn rejects_duplicate_iteration_id() {
+    let (id, detail) = iteration_invalid(
+        "iterations:\n  - { id: 6, doc_version: \"6.0\" }\n  - { id: 6, doc_version: \"7.0\" }",
+    );
+    assert_eq!(id, 6);
+    assert!(detail.contains("greater than 6"), "{detail}");
+}
+
+#[test]
+fn rejects_descending_ids_or_dates() {
+    let (id, _) = iteration_invalid(
+        "iterations:\n  - { id: 6, doc_version: \"6.0\" }\n  - { id: 5, doc_version: \"7.0\" }",
+    );
+    assert_eq!(id, 5);
+
+    // the entry between the two dated ones has no date and is skipped
+    let (id, detail) = iteration_invalid(
+        "iterations:\n  - { id: 4, doc_version: \"4.0\", effective: 20260422 }\n  - { id: 5, doc_version: \"5.0\" }\n  - { id: 7, doc_version: \"7.0\", effective: 20260422 }",
+    );
+    assert_eq!(id, 7);
+    assert!(detail.contains("must be after 20260422"), "{detail}");
+}
+
+#[test]
+fn rejects_last_doc_version_mismatch() {
+    let (id, detail) = iteration_invalid(
+        "iterations:\n  - { id: 6, doc_version: \"6.0\" }\n  - { id: 7, doc_version: \"7.1\" }",
+    );
+    assert_eq!(id, 7);
+    assert!(
+        detail.contains("\"7.1\"") && detail.contains("\"7.0\""),
+        "{detail}"
+    );
+}
+
+#[test]
+fn rejects_range_on_unknown_iteration() {
+    let kind = "  - name: Old\n    byte: \"C\"\n    until: 6\n    variable: true\n";
+    match schema(THREE, kind) {
+        Err(SchemaError::RangeUnknownIteration { at, id }) => {
+            assert_eq!((at.as_str(), id), ("kind Old", 6));
+        }
+        other => panic!("expected RangeUnknownIteration, got {other:?}"),
+    }
+
+    let values = "          - { value: 1, name: active, since: 9 }\n";
+    match schema(THREE, &one_field("code", 1, values)) {
+        Err(SchemaError::RangeUnknownIteration { at, id }) => {
+            assert_eq!((at.as_str(), id), ("kind Case field v value active", 9));
+        }
+        other => panic!("expected RangeUnknownIteration, got {other:?}"),
+    }
+}
+
+// The implied iteration has id 1, but a file that declares no list has no
+// history to refer to, so `since: 1` is refused too.
+#[test]
+fn rejects_range_without_iterations() {
+    let kind = "  - name: Old\n    byte: \"C\"\n    since: 1\n    variable: true\n";
+    let err = schema("", kind).expect_err("range without a list");
+    assert!(
+        matches!(err, SchemaError::RangeUnknownIteration { id: 1, .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn rejects_range_whose_since_is_after_until() {
+    let kind = "  - name: Old\n    byte: \"C\"\n    since: 7\n    until: 4\n    variable: true\n";
+    let err = schema(THREE, kind).expect_err("empty range");
+    assert!(
+        matches!(
+            err,
+            SchemaError::RangeEmpty {
+                since: 7,
+                until: 4,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+fn value_clash(values: &str) -> (String, u8) {
+    match schema(THREE, &one_field("code", 1, values)) {
+        Err(SchemaError::ValueClashInIteration {
+            values, iteration, ..
+        }) => (values, iteration),
+        other => panic!("expected ValueClashInIteration, got {other:?}"),
+    }
+}
+
+// The clash is reported at the first iteration both values are live in. A
+// character and its number are one wire value.
+#[test]
+fn rejects_value_clash_in_one_iteration() {
+    let (values, iteration) = value_clash(
+        "          - { value: 3, name: cancelled, until: 5 }\n          - { value: 3, name: expired, since: 5 }\n",
+    );
+    assert_eq!((values.as_str(), iteration), ("cancelled, expired", 5));
+
+    let (values, iteration) = value_clash(
+        "          - { value: \"A\", name: ask }\n          - { value: 65, name: also_ask }\n",
+    );
+    assert_eq!((values.as_str(), iteration), ("ask, also_ask", 4));
+
+    let (_, iteration) = value_clash(
+        "          - { value: 1, name: active }\n          - { value: 2, name: active, since: 7 }\n",
+    );
+    assert_eq!(iteration, 7);
+}
+
+// A venue may give a wire value a new meaning in a later revision; the two
+// declarations never coexist, so the schema is valid.
+#[test]
+fn value_reused_in_disjoint_ranges_is_allowed() {
+    let values = "          - { value: 3, name: cancelled, until: 4 }\n          - { value: 3, name: expired, since: 5 }\n";
+    schema(THREE, &one_field("code", 1, values)).expect("disjoint ranges do not clash");
+}
+
+// The generated dispatch matches on the type byte alone, so a byte cannot move
+// to another kind in a later revision even when the two ranges never meet.
+#[test]
+fn shared_byte_is_rejected_even_when_ranges_are_disjoint() {
+    let kinds = "  - name: Old\n    byte: \"C\"\n    until: 4\n    variable: true\n  - name: New\n    byte: \"C\"\n    since: 5\n    variable: true\n";
+    let err = schema(THREE, kinds).expect_err("shared byte");
+    assert!(
+        matches!(err, SchemaError::DuplicateByte { byte: 'C', .. }),
+        "{err:?}"
+    );
+}

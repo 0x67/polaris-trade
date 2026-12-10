@@ -8,6 +8,10 @@ use std::{
 use serde::Deserialize;
 use thiserror::Error;
 
+mod iteration;
+
+pub use iteration::{CodeLiteral, CodeValue, IterationDecl, IterationRange, WireValue};
+
 /// Byte order a schema declares for its numeric fields.
 ///
 /// `Le` parses fine but generation rejects it (`SchemaError::LeUnimplemented`)
@@ -59,6 +63,10 @@ pub struct Field {
     pub class: TypeClass,
     /// venue-doc prose for this field; rendered as rustdoc above the accessor. absent -> `None`.
     pub doc: Option<String>,
+    /// values the venue document enumerates for this field, each with the
+    /// iterations it is valid in. empty = the document lists none.
+    #[serde(default)]
+    pub values: Vec<CodeValue>,
 }
 
 /// wire direction of an order-entry kind, exchange's perspective.
@@ -92,7 +100,9 @@ pub struct Kind {
     pub byte_len: Option<u16>,
     #[serde(default)]
     pub variable: bool,
-    pub since: Option<String>,
+    /// iterations the kind exists in (`since`, `until`); open = every iteration.
+    #[serde(flatten)]
+    pub range: IterationRange,
     pub defect: Option<String>,
     /// venue-doc prose for this kind; rendered as rustdoc at three emission sites. absent -> `None`.
     pub doc: Option<String>,
@@ -121,6 +131,10 @@ pub struct SchemaFile {
     #[serde(default)]
     pub major: Option<u32>,
     pub endianness: Endianness,
+    /// revisions of the venue document inside this major, oldest first. empty =
+    /// one revision, the file's `doc_version`; see [`SchemaFile::iterations`].
+    #[serde(default)]
+    pub iterations: Vec<IterationDecl>,
     pub kinds: Vec<Kind>,
     /// schema-level appendage tag registry; referenced by name from `Kind::appendage`.
     #[serde(default)]
@@ -186,6 +200,32 @@ pub enum SchemaError {
 
     #[error("kind {kind}: {detail}")]
     AppendageInvalid { kind: String, detail: String },
+
+    #[error("iteration {id}: {detail}")]
+    IterationInvalid { id: u8, detail: String },
+
+    #[error("{at}: range names iteration {id}, which the schema does not declare")]
+    RangeUnknownIteration { at: String, id: u8 },
+
+    #[error("{at}: range is empty, since {since} is after until {until}")]
+    RangeEmpty { at: String, since: u8, until: u8 },
+
+    #[error("kind {kind} field {field}: {detail}")]
+    ValueInvalid {
+        kind: String,
+        field: String,
+        detail: String,
+    },
+
+    #[error(
+        "kind {kind} field {field}: values {values} share a wire value or a name in iteration {iteration}"
+    )]
+    ValueClashInIteration {
+        kind: String,
+        field: String,
+        values: String,
+        iteration: u8,
+    },
 }
 
 /// full strict + reserved keyword set through edition 2024; rejects field names and derived
@@ -327,9 +367,22 @@ impl SchemaFile {
         Ok(self.major.unwrap_or(derived))
     }
 
-    /// run every rejection rule: idents, doc_version, byte uniqueness, name shape/uniqueness,
-    /// variable/fixed shape, class width, width sum, direction, appendage. See design
-    /// section 2.2 rule table.
+    /// declared iterations, or the one `doc_version` implies, with id 1, when
+    /// the file declares none.
+    pub fn iterations(&self) -> Vec<IterationDecl> {
+        if self.iterations.is_empty() {
+            return vec![IterationDecl {
+                id: 1,
+                doc_version: self.doc_version.clone(),
+                effective: None,
+            }];
+        }
+        self.iterations.clone()
+    }
+
+    /// run every rejection rule: idents, doc_version, iterations, byte uniqueness, name
+    /// shape/uniqueness, variable/fixed shape, class width, width sum, values, direction,
+    /// appendage. See design section 2.2 rule table.
     pub fn validate(&self) -> Result<(), SchemaError> {
         if !is_lower_ident(&self.venue) {
             return Err(SchemaError::BadName {
@@ -344,6 +397,7 @@ impl SchemaFile {
             });
         }
         self.doc_major()?;
+        iteration::validate_declared(self)?;
 
         // direction is all-or-none across kinds; a schema with even one directioned
         // kind is "directional" and unlocks appendage/registry use for every kind.
@@ -453,6 +507,10 @@ impl SchemaFile {
                 });
             }
 
+            iteration::validate_range(&self.iterations, kind.range, || {
+                format!("kind {}", kind.name)
+            })?;
+
             let method = visitor_method(&kind.name);
             if RUST_KEYWORDS.contains(&method.as_str()) {
                 return Err(SchemaError::BadName {
@@ -500,6 +558,8 @@ impl SchemaFile {
                 });
             }
 
+            // a byte belongs to one kind across every iteration, ranges or not:
+            // the generated dispatch matches on the byte alone.
             let byte_key = (kind.direction, kind.byte);
             if let Some(existing) = seen_bytes.get(&byte_key) {
                 let kinds = match kind.direction {
@@ -584,6 +644,8 @@ impl SchemaFile {
                     }
                     _ => {}
                 }
+
+                iteration::validate_values(self, kind, field)?;
 
                 derived += u32::from(field.width);
             }

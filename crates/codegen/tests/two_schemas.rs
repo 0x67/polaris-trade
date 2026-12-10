@@ -7,11 +7,12 @@ use std::{collections::HashSet, path::PathBuf};
 use proto_codegen::{
     cli::{ensure_venue_crate_exists, venue_crate_dir, write_outputs},
     emit::{generate, module_name},
-    schema::{Endianness, Field, Kind, SchemaError, SchemaFile, TypeClass},
+    schema::{Endianness, Field, IterationRange, Kind, SchemaError, SchemaFile, TypeClass},
 };
 
 fn toy_schema(protocol: &str) -> SchemaFile {
     SchemaFile {
+        iterations: Vec::new(),
         venue: "toyv".to_string(),
         protocol: protocol.to_string(),
         doc_version: "1.0.0".to_string(),
@@ -22,10 +23,11 @@ fn toy_schema(protocol: &str) -> SchemaFile {
             byte: b'A',
             byte_len: Some(2),
             variable: false,
-            since: None,
+            range: IterationRange::default(),
             defect: None,
             doc: None,
             fields: vec![Field {
+                values: Vec::new(),
                 name: "v".to_string(),
                 width: 1,
                 class: TypeClass::Code,

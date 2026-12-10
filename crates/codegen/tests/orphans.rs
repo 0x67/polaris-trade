@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use proto_codegen::{
     cli::{PruneError, find_orphans, prune_orphans, venue_crate_dir, write_outputs},
     emit::{GeneratedFile, generate, owned_module_dir},
-    schema::{Endianness, Field, Kind, SchemaFile, TypeClass},
+    schema::{Endianness, Field, IterationRange, Kind, SchemaFile, TypeClass},
 };
 
 fn toy_schema() -> SchemaFile {
     SchemaFile {
+        iterations: Vec::new(),
         venue: "toyv".to_string(),
         protocol: "orph".to_string(),
         doc_version: "1.0.0".to_string(),
@@ -22,10 +23,11 @@ fn toy_schema() -> SchemaFile {
             byte: b'A',
             byte_len: Some(2),
             variable: false,
-            since: None,
+            range: IterationRange::default(),
             defect: None,
             doc: None,
             fields: vec![Field {
+                values: Vec::new(),
                 name: "v".to_string(),
                 width: 1,
                 class: TypeClass::Code,
