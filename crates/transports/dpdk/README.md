@@ -1,8 +1,10 @@
-# transport-dpdk
+# polaris-transport-dpdk
 
 DPDK poll-mode receive for market-data feeds, built on the traits in `transport-core`. `DpdkL2` polls one receive queue that the caller has already configured and yields whole Ethernet frames, each owning its mbuf. Wrap it in `transport_core::decap::UdpDecap` to feed a datagram consumer such as MoldUDP64.
 
-## What each feature gives
+The package is `polaris-transport-dpdk` and the library is imported as `transport_dpdk`.
+
+## Features
 
 | Feature | Types | Needs |
 | --- | --- | --- |
@@ -59,12 +61,12 @@ One shim call per burst runs `rte_eth_rx_burst` and reads each mbuf's data point
 
 Without `driver-dpdk` the build script does nothing. With it, `build.rs` requires a Linux target: it compiles `csrc/shim.c` with the full `pkg-config --cflags libdpdk` (x86_64 DPDK headers need its `-march`), then emits the libdpdk link flags after the shim so `--as-needed` keeps them. The shim exists because `rte_eth_rx_burst` and the mbuf helpers are `static inline` and export no symbol.
 
-## Tests
+## Testing
 
-`cargo nextest run -p transport-dpdk` runs the burst bookkeeping test on any OS. With `--features driver-dpdk` on Linux, `tests/real_dpdk.rs` checks that the test binary links and that a null mempool is rejected; its two ignored tests start a real EAL (`--no-huge`, no PCI, two `net_pcap` vdevs replaying pcap files written by the test) and check that payloads reach a `UdpDecap` consumer byte for byte, and that a burst is bounded by the caller's batch, then by free mbufs, and an exhausted mempool raises `no_buffer` and recovers after frames are dropped on another thread:
+`cargo nextest run -p polaris-transport-dpdk` runs the burst bookkeeping test on any OS. With `--features driver-dpdk` on Linux, `tests/real_dpdk.rs` checks that the test binary links and that a null mempool is rejected; its two ignored tests start a real EAL (`--no-huge`, no PCI, two `net_pcap` vdevs replaying pcap files written by the test) and check that payloads reach a `UdpDecap` consumer byte for byte, and that a burst is bounded by the caller's batch, then by free mbufs, and an exhausted mempool raises `no_buffer` and recovers after frames are dropped on another thread:
 
 ```bash
-cargo nextest run -p transport-dpdk --features driver-dpdk --run-ignored ignored-only
+cargo nextest run -p polaris-transport-dpdk --features driver-dpdk --run-ignored ignored-only
 ```
 
 They need the DPDK pcap PMD (Debian: `librte-net-pcap25`, pulled in by `libdpdk-dev`) but no hugepages, and pass in a Docker container run without `--privileged`.

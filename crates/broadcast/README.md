@@ -28,7 +28,7 @@ Logs go to stderr. `RUST_LOG` sets the filter and the default is `warn`; `RUST_L
 
 After a restart the server logs in upstream from sequence 1 and stores the session again. Until the exchange has accepted that login, a client login is rejected with reason `S` (session not available), and the client tries again. After it, a client that asks for a sequence that is not stored yet is accepted and waits for it.
 
-## Config
+## Configuration
 
 [`config.example.yaml`](config.example.yaml) has every key. An unknown key is an error, and so is a value the server cannot run with. The `observability` block is the exception: the exporter ignores keys it does not know. A user name or password is read as its text, quoted or not.
 
@@ -109,7 +109,7 @@ metric with its unit (bytes for `broadcast.store.bytes`, a count for the rest)
 right after the exporter comes up. A host with its own recorder calls
 `polaris_broadcast::describe_metrics()` after installing it.
 
-## Tests
+## Testing
 
 ```bash
 cargo nextest run -p polaris-broadcast                      # library
@@ -117,3 +117,7 @@ cargo nextest run -p polaris-broadcast --features bin       # plus config, socke
 cargo nextest run -p polaris-broadcast --features exporter  # plus the exporter start
 cargo bench -p polaris-broadcast --bench fanout             # throughput in memory
 ```
+
+## License
+
+MIT OR Apache-2.0, at your option.
