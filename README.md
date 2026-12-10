@@ -33,20 +33,20 @@ The twenty-six members share one version, and a release tags the repository `vX.
 | [`crates/clients/moldudp`](crates/clients/moldudp/README.md) | `polaris-client-moldudp` | MoldUDP64 client: wire codec, sequence reassembler, gap request handler, A/B arbiter, receiver |
 | [`crates/clients/soupbintcp`](crates/clients/soupbintcp/README.md) | `polaris-client-soupbintcp` | SoupBinTCP v3.0 client with wire codec, session state, heartbeats, and compressed variant |
 | `crates/sources/websocket` | `polaris-source-websocket` | WebSocket ingest source over tungstenite: one connection per stream, non-blocking polls, reconnect inside the batch call |
-| `crates/events` | `polaris-events` | Normalized market-data event contract: records, flags, price, actions, trading state |
-| `crates/pipeline` | `polaris-pipeline` | Ingest/output traits, egress sequencing, instrument identity, versioned config, coverage |
-| `crates/orderbook` | `polaris-orderbook` | Venue-agnostic orderbook engine, venue policy hooks, and derived-view computation |
-| `crates/replay` | `polaris-replay` | Replay containers (DBN, pcap, venue dumps) and the replay driver |
+| [`crates/events`](crates/events/README.md) | `polaris-events` | Normalized market-data event contract: records, flags, price, actions, trading state |
+| [`crates/pipeline`](crates/pipeline/README.md) | `polaris-pipeline` | Ingest/output traits, egress sequencing, instrument identity, versioned config, coverage |
+| [`crates/orderbook`](crates/orderbook/README.md) | `polaris-orderbook` | Venue-agnostic orderbook engine, venue policy hooks, and derived-view computation |
+| [`crates/replay`](crates/replay/README.md) | `polaris-replay` | Replay containers (DBN, pcap, venue dumps) and the replay driver |
 | [`crates/formats/mdc`](crates/formats/mdc/README.md) | `polaris-format-mdc` | MDC1 capture container: length-framed zstd writers and readers for raw venue frames |
 | [`crates/formats/pbn`](crates/formats/pbn/README.md) | `polaris-format-pbn` | Polaris Binary eNcoding: self-describing wire/file format for normalized market-data records |
-| `crates/venues/nasdaq` | `polaris-venue-nasdaq` | NASDAQ venue crate: generated wire-parse code for NASDAQ feed protocols |
+| [`crates/venues/nasdaq`](crates/venues/nasdaq/README.md) | `polaris-venue-nasdaq` | NASDAQ venue crate: generated wire-parse code for NASDAQ feed protocols |
 | `crates/venues/sgx` | `polaris-venue-sgx` | SGX venue crate: generated wire-parse code for SGX feed protocols |
-| `crates/venues/binance` | `polaris-venue-binance` | Binance Spot venue crate: websocket JSON adapter with depth snapshot resync |
-| `crates/venues/hyperliquid` | `polaris-venue-hyperliquid` | Hyperliquid perpetuals venue crate: websocket JSON adapter for trades, l2Book and activeAssetCtx |
-| `crates/venues/common` | `polaris-venue-common` | Shared hand-written error types and alpha-field helpers for generated venue crates |
-| `crates/codegen` | `polaris-codegen` | Wire-schema DSL loader and code generator for venue feed protocols |
+| [`crates/venues/binance`](crates/venues/binance/README.md) | `polaris-venue-binance` | Binance Spot venue crate: websocket JSON adapter with depth snapshot resync |
+| [`crates/venues/hyperliquid`](crates/venues/hyperliquid/README.md) | `polaris-venue-hyperliquid` | Hyperliquid perpetuals venue crate: websocket JSON adapter for trades, l2Book and activeAssetCtx |
+| [`crates/venues/common`](crates/venues/common/README.md) | `polaris-venue-common` | Shared hand-written error types and alpha-field helpers for generated venue crates |
+| [`crates/codegen`](crates/codegen/README.md) | `polaris-codegen` | Wire-schema DSL loader and code generator for venue feed protocols |
 | `crates/exporter` | `polaris-exporter` | Metrics exporter config and install shared by the polaris binaries |
-| `crates/tools/mdex` | `polaris-mdex` | Offline diagnostic and replay explorer for pbn market-data files |
+| [`crates/tools/mdex`](crates/tools/mdex/README.md) | `polaris-mdex` | Offline diagnostic and replay explorer for pbn market-data files |
 
 The codegen input schemas are under `schemas/`.
 
