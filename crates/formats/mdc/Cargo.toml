@@ -1,6 +1,6 @@
 [package]
 name = "polaris-format-mdc"
-description = "MDC1 capture container: length-framed zstd writers and readers for raw venue frames"
+description = "DBN-framed zstd writers and readers for raw and normalized streams"
 version = "0.8.1" # x-release-please-version
 edition.workspace = true
 rust-version.workspace = true
