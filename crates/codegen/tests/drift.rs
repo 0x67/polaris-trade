@@ -10,10 +10,47 @@
 use std::{thread::sleep, time::Duration};
 
 use proto_codegen::{
-    cli::{discover_schema_paths, repo_root, schema_rel_path, venue_crate_dir},
+    cli::{
+        check_outputs, discover_schema_paths, repo_root, schema_rel_path, venue_crate_dir,
+        write_outputs,
+    },
     emit::generate,
     schema::SchemaFile,
 };
+
+/// directory of the fixture schema, which stands in for a venue crate: the
+/// generated tree lands under it and `tests/iteration_fixture.rs` compiles it.
+const FIXTURE_DIR: &str = "crates/codegen/tests/iteration_fixture";
+
+// The fixture is the only compiled user of values, ranges and layouts, so a
+// stale copy would let a generator change pass every other gate unseen. This
+// test is in its own binary, apart from the one that compiles the fixture, so
+// `FIXTURE_REGEN=1 cargo nextest run -p polaris-codegen --test drift` can
+// rewrite the copy even when the committed one no longer builds.
+#[test]
+fn fixture_output_is_fresh() {
+    let root = repo_root();
+    let path = root.join(FIXTURE_DIR).join("schema.yaml");
+    let bytes = std::fs::read(&path).expect("fixture schema is readable");
+    let schema = SchemaFile::load(&path).expect("fixture schema loads");
+    let files = generate(
+        &schema,
+        FIXTURE_DIR.as_ref(),
+        &schema_rel_path(&root, &path),
+        &bytes,
+    )
+    .expect("fixture schema generates");
+
+    if std::env::var_os("FIXTURE_REGEN").is_some() {
+        write_outputs(&root, &files).expect("fixture output is writable");
+    }
+
+    let drifted = check_outputs(&root, &files);
+    assert!(
+        drifted.is_empty(),
+        "drift in {drifted:?}; rerun this test with FIXTURE_REGEN=1"
+    );
+}
 
 #[test]
 fn committed_output_is_fresh() {

@@ -23,5 +23,8 @@ ignore = [
     "crates/venues/nasdaq/src/ouch_v5/",
     "crates/venues/nasdaq/tests/parity_ouch_v5.rs",
     "crates/venues/nasdaq/benches/per_kind_ouch_v5.rs",
+    "crates/codegen/tests/iteration_fixture/src/",
+    "crates/codegen/tests/iteration_fixture/tests/parity_feed_v2.rs",
+    "crates/codegen/tests/iteration_fixture/benches/",
     "crates/events/src/generated/",
 ]

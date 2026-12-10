@@ -1,7 +1,13 @@
 //! `<ns>/iterations.rs`: the revisions of the venue document a schema records,
 //! as a constant table the datafeed reads through the venue descriptor.
 
-use crate::schema::SchemaFile;
+use super::{
+    doc_lines, doc_text,
+    naming::{byte_literal, numeric_type_name},
+};
+use crate::schema::{
+    CodeLiteral, CodeValue, Field, IterationRange, SchemaFile, TypeClass, WireValue,
+};
 
 /// table of the schema's iterations, oldest first, and the id of the newest.
 /// A schema that declares none gets the one its `doc_version` implies, so every
@@ -28,4 +34,200 @@ pub(super) fn emit_iterations(s: &SchemaFile, header: &str) -> String {
     out.push_str("/// Id of the newest revision, the one a live session decodes under.\n");
     out.push_str(&format!("pub const LATEST: u8 = {latest};\n"));
     out
+}
+
+/// One distinct wire value of a field: the constant that names it first in the
+/// schema, its literal as source text, and every range it is valid in. A wire
+/// value declared twice (one meaning retired, another introduced later) is one
+/// arm with both ranges.
+struct ValueArm {
+    constant: String,
+    literal: String,
+    wire: WireValue,
+    ranges: Vec<IterationRange>,
+}
+
+/// source text of a value: a byte literal where the schema wrote a character, a
+/// number where it wrote one, a byte string for an alpha value.
+fn value_literal(value: &CodeValue, wire: &WireValue) -> String {
+    match (&value.value, wire) {
+        (CodeLiteral::Text(_), WireValue::Int(n)) => byte_literal(*n as u8),
+        (_, WireValue::Int(n)) => n.to_string(),
+        (_, WireValue::Bytes(bytes)) => format!("b\"{}\"", bytes.escape_ascii()),
+    }
+}
+
+/// type of a value constant, which is the type the field's accessor returns;
+/// an alpha constant is a byte array of the field's width. Its `'static` is
+/// spelled out because the `impl` block has a lifetime of its own in scope.
+fn value_type(field: &Field) -> String {
+    match field.class {
+        TypeClass::Code => "u8".to_string(),
+        TypeClass::Alpha => format!("&'static [u8; {}]", field.width),
+        class => numeric_type_name(class).to_string(),
+    }
+}
+
+/// the arms of `field`, in schema order of each wire value's first declaration.
+fn value_arms(field: &Field) -> Vec<ValueArm> {
+    let mut arms: Vec<ValueArm> = Vec::new();
+    for value in &field.values {
+        // validate() resolved every literal against this field already
+        let Ok(wire) = value.value.resolve(field.class, field.width) else {
+            continue;
+        };
+        match arms.iter_mut().find(|arm| arm.wire == wire) {
+            Some(arm) => arm.ranges.push(value.range),
+            None => arms.push(ValueArm {
+                constant: value.const_name(&field.name),
+                literal: value_literal(value, &wire),
+                wire,
+                ranges: vec![value.range],
+            }),
+        }
+    }
+    arms
+}
+
+/// pattern over `iteration` that matches the ids inside any of `ranges`. `None`
+/// means every iteration matches: one of the ranges is open on both sides. A range
+/// with no lower end starts at 0, because `matches!` refuses a pattern that
+/// begins with `..=`.
+fn iteration_pattern(ranges: &[IterationRange]) -> Option<String> {
+    let mut parts = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        parts.push(match (range.since, range.until) {
+            (None, None) => return None,
+            (Some(since), None) => format!("{since}.."),
+            (None, Some(until)) => format!("0..={until}"),
+            (Some(since), Some(until)) if since == until => since.to_string(),
+            (Some(since), Some(until)) => format!("{since}..={until}"),
+        });
+    }
+    Some(parts.join(" | "))
+}
+
+/// constants and the validity check for every field of `fields` that lists
+/// values, as items of the view or builder `impl` block. Empty when no field
+/// lists any: a schema without values generates what it did before.
+pub(super) fn emit_field_values(fields: &[Field]) -> String {
+    let mut out = String::new();
+    for field in fields.iter().filter(|f| !f.values.is_empty()) {
+        let ty = value_type(field);
+        for value in &field.values {
+            let Ok(wire) = value.value.resolve(field.class, field.width) else {
+                continue;
+            };
+            if let Some(doc) = doc_text(&value.doc) {
+                out.push_str(&doc_lines(doc, "    "));
+            }
+            out.push_str(&format!(
+                "    pub const {}: {ty} = {};\n",
+                value.const_name(&field.name),
+                value_literal(value, &wire)
+            ));
+        }
+        out.push('\n');
+        out.push_str(&emit_value_check(field, &ty));
+    }
+    out
+}
+
+/// `<field>_is_valid(value, iteration)`: whether the venue document lists
+/// `value` for the field in that iteration. A plain `match`, `const` for every
+/// class but alpha, whose argument is a slice.
+fn emit_value_check(field: &Field, ty: &str) -> String {
+    let arms = value_arms(field);
+    let conditions: Vec<Option<String>> = arms
+        .iter()
+        .map(|arm| iteration_pattern(&arm.ranges))
+        .collect();
+    let (qualifier, param) = match field.class {
+        TypeClass::Alpha => ("fn", "&[u8]"),
+        _ => ("const fn", ty),
+    };
+
+    let mut out = format!(
+        "    /// Whether `value` is a `{0}` the venue document lists for `iteration`.\n    #[inline]\n",
+        field.name
+    );
+    // every value holds in every iteration: one `matches!`, since clippy asks
+    // for it over a match whose arms are all `true`
+    if conditions.iter().all(Option::is_none) {
+        let literals: Vec<&str> = arms.iter().map(|arm| arm.literal.as_str()).collect();
+        out.push_str(&format!(
+            "    pub {qualifier} {}_is_valid(value: {param}, _iteration: u8) -> bool {{\n        matches!(value, {})\n    }}\n\n",
+            field.name,
+            literals.join(" | ")
+        ));
+        return out;
+    }
+
+    out.push_str(&format!(
+        "    pub {qualifier} {}_is_valid(value: {param}, iteration: u8) -> bool {{\n        match value {{\n",
+        field.name
+    ));
+    for (arm, condition) in arms.iter().zip(&conditions) {
+        match condition {
+            None => out.push_str(&format!("            {} => true,\n", arm.literal)),
+            Some(pattern) => out.push_str(&format!(
+                "            {} => matches!(iteration, {pattern}),\n",
+                arm.literal
+            )),
+        }
+    }
+    out.push_str("            _ => false,\n        }\n    }\n\n");
+    out
+}
+
+/// parity test for the value checks of one generated type (`type_name`, a view
+/// or a builder): every declared value against every iteration of the schema,
+/// plus one value the schema does not declare. Empty when no field lists values.
+pub(super) fn emit_value_parity(
+    s: &SchemaFile,
+    type_name: &str,
+    method: &str,
+    fields: &[Field],
+) -> String {
+    if fields.iter().all(|f| f.values.is_empty()) {
+        return String::new();
+    }
+    let iterations = s.iterations();
+    let mut out = format!("#[test]\nfn values_{method}() {{\n");
+
+    for field in fields.iter().filter(|f| !f.values.is_empty()) {
+        let arms = value_arms(field);
+        for arm in &arms {
+            for iteration in &iterations {
+                let valid = arm.ranges.iter().any(|range| range.contains(iteration.id));
+                out.push_str(&format!(
+                    "    assert!({}{type_name}::{}_is_valid({type_name}::{}, {}));\n",
+                    if valid { "" } else { "!" },
+                    field.name,
+                    arm.constant,
+                    iteration.id
+                ));
+            }
+        }
+        if let Some(undeclared) = undeclared_literal(field, &arms) {
+            out.push_str(&format!(
+                "    assert!(!{type_name}::{}_is_valid({undeclared}, LATEST));\n",
+                field.name
+            ));
+        }
+    }
+    out.push_str("}\n\n");
+    out
+}
+
+/// a value of the field's type that the schema does not declare: an all-zero
+/// array for alpha (declared values are printable), else the smallest number
+/// from 0 to 127, a span that fits every integer class.
+fn undeclared_literal(field: &Field, arms: &[ValueArm]) -> Option<String> {
+    if field.class == TypeClass::Alpha {
+        return Some(format!("&[0u8; {}]", field.width));
+    }
+    (0..=127i64)
+        .find(|n| arms.iter().all(|arm| arm.wire != WireValue::Int(*n)))
+        .map(|n| n.to_string())
 }

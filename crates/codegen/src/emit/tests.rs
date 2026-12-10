@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
     cli::venue_crate_dir,
-    schema::{AppendageTag, Field, IterationDecl, IterationRange, Kind, TypeClass},
+    schema::{
+        AppendageTag, CodeLiteral, CodeValue, Field, IterationDecl, IterationRange, Kind, TypeClass,
+    },
 };
 
 /// crate dir the toy schemas generate into; tests locate files by suffix, not by it.
@@ -336,6 +338,117 @@ fn schema_without_iterations_gets_one_entry() {
         "{table}"
     );
     assert!(table.contains("pub const LATEST: u8 = 1;\n"), "{table}");
+}
+
+fn value(literal: CodeLiteral, name: &str, range: IterationRange) -> CodeValue {
+    CodeValue {
+        value: literal,
+        name: name.to_string(),
+        range,
+        doc: None,
+    }
+}
+
+// The wire pads an alpha field with spaces on the right. A constant padded any
+// other way has the right length, compiles, and never equals what the accessor
+// returns.
+#[test]
+fn alpha_constant_is_padded_to_width() {
+    let board = Field {
+        values: vec![value(
+            CodeLiteral::Text("RG".to_string()),
+            "regular",
+            IterationRange::default(),
+        )],
+        name: "board".to_string(),
+        width: 4,
+        class: TypeClass::Alpha,
+        doc: None,
+    };
+    let schema = toy_schema(
+        "toyv",
+        "toyp",
+        "7.0",
+        Endianness::Be,
+        vec![fixed_kind("Alpha", b'A', 5, vec![board])],
+    );
+    let files = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
+
+    let view = find(&files, "view/alpha.rs").contents;
+    assert!(
+        view.contains("    pub const BOARD_REGULAR: &'static [u8; 4] = b\"RG  \";\n"),
+        "{view}"
+    );
+    assert!(
+        view.contains("    pub fn board_is_valid(value: &[u8], _iteration: u8) -> bool {\n        matches!(value, b\"RG  \")\n"),
+        "{view}"
+    );
+}
+
+// An order-entry client sets these fields, so the constants and the check sit
+// on the builder of a to_exchange kind, in the type its setter takes, and the
+// generated test calls them there.
+#[test]
+fn builder_gets_value_constants() {
+    let time_in_force = Field {
+        values: vec![
+            value(CodeLiteral::Int(0), "day", IterationRange::default()),
+            value(
+                CodeLiteral::Int(-1),
+                "session",
+                IterationRange {
+                    since: Some(2),
+                    until: None,
+                },
+            ),
+        ],
+        name: "time_in_force".to_string(),
+        width: 1,
+        class: TypeClass::I8,
+        doc: None,
+    };
+    let enter = with_direction(
+        fixed_kind("EnterOrder", b'O', 2, vec![time_in_force]),
+        Direction::ToExchange,
+    );
+    let accepted = with_direction(
+        fixed_kind("OrderAccepted", b'A', 2, vec![code_field("v")]),
+        Direction::FromExchange,
+    );
+    let mut schema = directional_toy_schema(vec![enter, accepted], Vec::new());
+    schema.iterations = vec![
+        IterationDecl {
+            id: 1,
+            doc_version: "0.9.0".to_string(),
+            effective: None,
+        },
+        IterationDecl {
+            id: 2,
+            doc_version: "1.0.0".to_string(),
+            effective: None,
+        },
+    ];
+    let files = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
+
+    let builder = find(&files, "build/enter_order.rs").contents;
+    assert!(
+        builder.contains("    pub const TIME_IN_FORCE_SESSION: i8 = -1;\n"),
+        "{builder}"
+    );
+    assert!(
+        builder.contains(
+            "    pub const fn time_in_force_is_valid(value: i8, iteration: u8) -> bool {\n        match value {\n            0 => true,\n            -1 => matches!(iteration, 2..),\n            _ => false,\n"
+        ),
+        "{builder}"
+    );
+
+    let parity = find(&files, "parity_toyp_v1.rs").contents;
+    assert!(
+        parity.contains(
+            "    assert!(!EnterOrderBuilder::time_in_force_is_valid(EnterOrderBuilder::TIME_IN_FORCE_SESSION, 1));\n    assert!(EnterOrderBuilder::time_in_force_is_valid(EnterOrderBuilder::TIME_IN_FORCE_SESSION, 2));\n"
+        ),
+        "{parity}"
+    );
 }
 
 // The emitters read `fields` and `byte_len`, which a kind with layouts leaves
