@@ -24,7 +24,7 @@ const ROW_HEAD_LEN: usize = 2 + 8 + 4;
 /// message limit (see source_websocket::WebSocketConfig).
 pub const MAX_ROW_PAYLOAD: usize = 64 << 20;
 
-/// Writes raw-stream capture rows as a zstd-compressed, DBN-framed container.
+/// Writes raw-stream capture rows as a zstd-compressed MDC1 container.
 /// Call [`RawWriter::write_row`] per frame, then [`RawWriter::finish`] to
 /// flush the zstd stream and hand back the underlying writer.
 pub struct RawWriter<W: Write> {
