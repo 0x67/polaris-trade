@@ -1,9 +1,9 @@
 //! Gzip inflate + framing throughput for BinaryFileReplay, to A/B the flate2
 //! backend the crate was built with.
 //!
-//!   cargo bench -p md-replay --bench gzip_inflate                         # miniz (default)
-//!   cargo bench -p md-replay --no-default-features --features zlib-rs      # pure-Rust, faster
-//!   cargo bench -p md-replay --no-default-features --features zlib-ng      # C, fastest
+//!   cargo bench -p polaris-replay --bench gzip_inflate                         # miniz (default)
+//!   cargo bench -p polaris-replay --no-default-features --features zlib-rs      # pure-Rust, faster
+//!   cargo bench -p polaris-replay --no-default-features --features zlib-ng      # C, fastest
 //!
 //! Smoke-run (fast, small input): append `-- --test`.
 //!

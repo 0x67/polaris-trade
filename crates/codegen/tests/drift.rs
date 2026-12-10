@@ -64,7 +64,7 @@ fn committed_output_is_fresh() {
         for f in &files {
             let disk_bytes = std::fs::read(root.join(&f.rel_path)).unwrap_or_else(|e| {
                 panic!(
-                    "drift: {} missing on disk ({e}); run `cargo run -p proto-codegen`",
+                    "drift: {} missing on disk ({e}); run `cargo run -p polaris-codegen`",
                     f.rel_path.display()
                 )
             });

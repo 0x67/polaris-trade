@@ -841,7 +841,7 @@ fn fixture_replay_decodes_full_prefix_with_zero_errors() {
 
 // Full-day proof against a real gzip sample. Ignored: the file is multi-gigabyte
 // and lives outside the repo, so the operator opts in with the path.
-//   NASDAQ_ITCH_SAMPLE=/path/to/day.gz cargo test -p proto-nasdaq --features adapter -- --ignored
+//   NASDAQ_ITCH_SAMPLE=/path/to/day.gz cargo nextest run -p polaris-venue-nasdaq --features adapter --run-ignored ignored-only
 #[test]
 #[ignore = "needs a real full-day .gz via NASDAQ_ITCH_SAMPLE"]
 fn full_day_gz_replay_has_no_unknown_kinds() {
