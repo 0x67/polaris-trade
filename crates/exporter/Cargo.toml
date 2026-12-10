@@ -13,12 +13,14 @@ publish = false
 default = []
 # The install function and everything it links: the `observability` crate, a
 # tokio runtime for its background tasks and the metrics gate. Off, the crate
-# is the two config types, so a binary parses an `observability` block in
+# is the config types, so a binary parses an `observability` block in
 # every build and refuses it at start when it cannot honor it.
 install = ["dep:observability", "dep:tokio", "dep:transport-core", "dep:thiserror"]
 
 [dependencies]
 serde = { workspace = true }
+# `export_interval` reads as a string such as "10s"
+humantime-serde = { workspace = true }
 
 # recorder and exporter; `metrics-otel` adds the OTLP metrics path next to the
 # default Prometheus one, `otel-logs` the OTLP log sink

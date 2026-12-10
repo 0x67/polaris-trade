@@ -341,6 +341,55 @@ fn binary_sends_the_error_that_ends_a_run_to_the_otlp_collector() {
     );
 }
 
+// @lat: [[tests#Deployed binary#Binary refuses OTLP headers from the environment unless told to merge]]
+#[cfg(feature = "exporter")]
+#[test]
+fn binary_refuses_otlp_headers_from_the_environment_unless_told_to_merge() {
+    use support::otlp::Collector;
+
+    let scratch = Scratch::new("otlp_env_headers");
+    let dump = scratch.reference_dump();
+    let collector = Collector::start();
+    let run = |name: &str, extra: Value| {
+        let (config, out) = scratch.config(name, &dump, json!({}), 1);
+        edit_config(&config, |config| {
+            let mut exporter = json!({"kind": "otlp", "endpoint": collector.endpoint()});
+            exporter
+                .as_object_mut()
+                .expect("an object")
+                .extend(extra.as_object().expect("an object").clone());
+            config["observability"] = json!({"exporter": exporter});
+        });
+        let run = binary(&config)
+            .env("OTEL_EXPORTER_OTLP_HEADERS", "x-from-env=env-secret")
+            .output()
+            .expect("run datafeed");
+        (run, out)
+    };
+
+    let (rejected, out) = run("otlp_env_reject", json!({}));
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        !rejected.status.success(),
+        "the default refuses the variable"
+    );
+    assert!(stderr.contains("OTEL_EXPORTER_OTLP_HEADERS"), "{stderr}");
+    assert!(!stderr.contains("env-secret"), "{stderr}");
+    assert!(!out.exists(), "nothing is captured");
+
+    // the other new keys ride along, so a value they do not take fails the run
+    let (merged, _) = run(
+        "otlp_env_merge",
+        json!({"env_headers": "merge", "temporality": "delta", "export_interval": "10s"}),
+    );
+    assert!(
+        merged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&merged.stderr)
+    );
+    assert!(!collector.bodies("/v1/metrics").is_empty());
+}
+
 /// The prefix spans many 64-frame batches, which the reference fixture does
 /// not, so this checks the capture across batch boundaries. Needs
 /// `NASDAQ_ITCH_PREFIX`; see the `seam_parity` module doc.

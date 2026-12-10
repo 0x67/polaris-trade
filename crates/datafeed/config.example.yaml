@@ -169,10 +169,17 @@ ohlcv_resolutions: [1s, 1m, 5m, 10m, 15m, 30m, 1h]
 #   # header to the environment variable holding its value, read at startup (an
 #   # unset variable fails the start). resource adds attributes to every metric
 #   # and log record. logs: true also sends the log lines to the collector, at
-#   # /v1/logs over HTTP; they still go to stdout too.
+#   # /v1/logs over HTTP; they still go to stdout too. temporality is
+#   # cumulative (default), delta (for a backend that computes increases, such
+#   # as SigNoz) or low-memory. export_interval is the time between pushes
+#   # (default 60s). OTEL_EXPORTER_OTLP_HEADERS or a per-signal *_HEADERS
+#   # variable fails the start unless env_headers is merge.
 #   # exporter:
 #   #   kind: otlp
 #   #   endpoint: https://otlp.example.com
 #   #   header_env: { api-key: COLLECTOR_API_KEY }
 #   #   resource: { deployment.environment: test }
 #   #   logs: true
+#   #   temporality: delta
+#   #   export_interval: 30s
+#   #   env_headers: reject

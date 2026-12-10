@@ -4,12 +4,12 @@ use std::{collections::BTreeMap, io};
 
 use observability::{
     LogSink, LogSinkKind, LoggingConfig, MetricsConfig, MetricsExporter, ObsConfig, ObsGuard,
-    OtlpConfig, OtlpMetricsConfig, OtlpProtocol, PipelineConfig, PrometheusConfig,
-    PrometheusHistograms,
+    OtlpConfig, OtlpEnvHeaders, OtlpMetricsConfig, OtlpProtocol, OtlpTemporality, PipelineConfig,
+    PrometheusConfig, PrometheusHistograms,
 };
 use tokio::runtime::Runtime;
 
-use crate::{MetricsExporterConfig, ObservabilityConfig};
+use crate::{EnvHeaders, MetricsExporterConfig, ObservabilityConfig, Temporality};
 
 /// The exporter guard and the runtime its background tasks run on. Dropping
 /// it stops the exporter first, then the runtime.
@@ -98,6 +98,9 @@ pub fn install(
             header_env,
             resource,
             logs,
+            temporality,
+            export_interval,
+            env_headers,
         } => {
             // stdout stays, so the lines are still there on the host
             if *logs {
@@ -116,10 +119,14 @@ pub fn install(
                     },
                     headers: headers_from_env(header_env, |var| std::env::var(var).ok())?,
                     resource: resource.clone(),
+                    env_headers: otlp_env_headers(*env_headers),
                     ..OtlpConfig::default()
                 }),
                 MetricsExporter::Otlp(OtlpMetricsConfig {
                     histogram_bounds: histogram_bounds.to_vec(),
+                    temporality: temporality.map(otlp_temporality),
+                    export_interval: *export_interval,
+                    ..OtlpMetricsConfig::default()
                 }),
             )
         }
@@ -148,6 +155,21 @@ pub fn install(
         _guard: guard,
         _runtime: runtime,
     })
+}
+
+fn otlp_temporality(temporality: Temporality) -> OtlpTemporality {
+    match temporality {
+        Temporality::Cumulative => OtlpTemporality::Cumulative,
+        Temporality::Delta => OtlpTemporality::Delta,
+        Temporality::LowMemory => OtlpTemporality::LowMemory,
+    }
+}
+
+fn otlp_env_headers(env_headers: EnvHeaders) -> OtlpEnvHeaders {
+    match env_headers {
+        EnvHeaders::Reject => OtlpEnvHeaders::Reject,
+        EnvHeaders::Merge => OtlpEnvHeaders::Merge,
+    }
 }
 
 #[cfg(test)]
