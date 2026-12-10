@@ -232,9 +232,9 @@ A config has to select the venue its plugin declares, and a name that is already
 
 ## Live shutdown
 
-A live run whose stop flag is set mid-run ends, and its capture tap is finished with a manifest. The binary cannot be driven live, because NASDAQ declares no live source.
+A live run whose stop flag is set mid-run ends, and its capture tap is finished with a manifest. The capture names the venue's newest iteration. The binary cannot be driven live, because NASDAQ declares no live source.
 
-[[crates/datafeed/tests/live_shutdown.rs#stop_mid_run_finishes_the_tap_and_writes_the_manifest]] parses a live JSON config, swaps in a test-only descriptor with `soupbin_live: true`, and runs [[crates/datafeed/src/app.rs#run_config]], the call `main` makes, on a thread against an in-process SoupBinTCP server that sends a system event and an add and then holds the connection open. It sets the flag once the capture file exists, requires `Ok`, and requires one manifest-listed file whose sha256 and rows verify. A `run_config` that does not pass the flag to a live session never returns and fails on the deadline, and one that drops the session without `close` leaves no manifest.
+[[crates/datafeed/tests/live_shutdown.rs#stop_mid_run_finishes_the_tap_and_writes_the_manifest]] parses a live JSON config, swaps in a test-only descriptor with `soupbin_live: true`, and runs [[crates/datafeed/src/app.rs#run_config]], the call `main` makes, on a thread against an in-process SoupBinTCP server that sends a system event and an add and then holds the connection open. It sets the flag once the capture file exists, requires `Ok`, and requires one manifest-listed file whose sha256 and rows verify. A `run_config` that does not pass the flag to a live session never returns and fails on the deadline, and one that drops the session without `close` leaves no manifest. The test descriptor lists two iterations, and the capture header must name the second: a live session runs under the newest and stamps it ([[session#Document iteration]]).
 
 ## C ABI from a C host
 

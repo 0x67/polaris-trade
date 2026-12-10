@@ -47,7 +47,9 @@ pub(crate) fn build_tap(config: &DatafeedConfig) -> Result<AnyTap, ConfigError> 
         date: taps.capture_date,
         schema: 1,
         feed: config.venue.feed_id,
-        iteration: md_capture::ITERATION_UNSPECIFIED,
+        // resolved by the session build; a capture names the iteration it was
+        // recorded under, so its replay does not have to guess from the date
+        iteration: config.iteration,
     };
     Ok(AnyTap::Md(MdCaptureTap::new(
         raw_dir.clone(),

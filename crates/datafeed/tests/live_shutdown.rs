@@ -20,7 +20,7 @@ use std::{
 use datafeed::{
     app::run_config,
     config::DatafeedConfig,
-    venue::{NASDAQ, VenueDescriptor, VenueRegistry},
+    venue::{Iteration, NASDAQ, VenueDescriptor, VenueRegistry},
 };
 use serde_json::json;
 use support::{
@@ -31,9 +31,23 @@ use support::{
     soupbin::{build_packet, login_accepted_packet},
 };
 
+// Two iterations, so a capture stamped with the newest is told apart from one
+// stamped with the first or left unstamped.
 static NASDAQ_SOUPBIN: VenueDescriptor = VenueDescriptor {
     name: "test-nasdaq-soupbin",
     soupbin_live: true,
+    iterations: &[
+        Iteration {
+            id: 1,
+            doc_version: "5.0",
+            effective: 0,
+        },
+        Iteration {
+            id: 2,
+            doc_version: "5.1",
+            effective: 0,
+        },
+    ],
     ..NASDAQ
 };
 
@@ -89,5 +103,11 @@ fn stop_mid_run_finishes_the_tap_and_writes_the_manifest() {
         2,
         "both frames captured"
     );
+    // a live session runs under the venue's newest iteration and records it
+    let (_, header) = md_capture::RawReader::new(std::io::Cursor::new(
+        std::fs::read(out.join(&leaves[0].0)).expect("read the capture"),
+    ))
+    .expect("open the capture");
+    assert_eq!(header.iteration, 2);
     let _ = std::fs::remove_dir_all(&out);
 }

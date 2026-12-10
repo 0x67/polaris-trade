@@ -385,3 +385,67 @@ fn adapter_reads_config_iteration() {
     assert!(built.is_ok(), "{:?}", built.err());
     assert_eq!(ADAPTER_SAW.load(Ordering::Relaxed), 5);
 }
+
+fn first_capture_under(dir: &Path) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = first_capture_under(&path) {
+                return Some(found);
+            }
+        } else if path.to_string_lossy().ends_with(".mdc1.zst") {
+            return Some(path);
+        }
+    }
+    None
+}
+
+// A capture re-recorded from a replay must keep the iteration it was first
+// recorded under. Stamping the venue's newest (7 here) or leaving the byte 0
+// would make the copy decode differently from its source.
+#[test]
+fn replay_of_a_tagged_capture_rerecords_its_tag() {
+    let meta = md_capture::CaptureMeta {
+        venue: 3,
+        date: 20261101,
+        schema: 1,
+        feed: FOUR.feed_id,
+        iteration: 5,
+    };
+    let open = FOUR
+        .session
+        .resolve_anchor(meta.date, &md_pipeline::BundledTzdb::new())
+        .expect("New York anchor resolves");
+    // `S` system event, start of messages: locate, tracking, 6-byte time, code
+    let event = [b'S', 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, b'O'];
+    let mut writer = md_capture::RawWriter::new(Vec::new(), meta).expect("open capture writer");
+    writer.write_row(0, open + 10, &event).expect("write row");
+    let source = std::env::temp_dir().join("datafeed_iteration_rerecord.mdc");
+    fs::write(&source, writer.finish().expect("finish capture writer")).expect("write fixture");
+    let raw_dir = std::env::temp_dir().join("datafeed_iteration_rerecord_raw");
+    let _ = fs::remove_dir_all(&raw_dir);
+
+    let mut config = replay_config(&source, 0);
+    config.taps.raw_dir = Some(raw_dir.clone());
+    let mut session = FeedSessionBuilder::from(config)
+        .build()
+        .unwrap_or_else(|err| panic!("session builds: {err}"));
+    let mut records = Vec::new();
+    loop {
+        match session.poll(&mut records, 64) {
+            Ok(_) => {}
+            Err(FeedError::Closed) => break,
+            Err(err) => panic!("replay faults: {err}"),
+        }
+    }
+    session.close().expect("tap finishes");
+
+    let written = first_capture_under(&raw_dir).expect("the tap wrote a capture");
+    let (_, rerecorded) = md_capture::RawReader::new(std::io::Cursor::new(
+        fs::read(&written).expect("read the written capture"),
+    ))
+    .expect("open the written capture");
+    assert_eq!(rerecorded.iteration, 5);
+
+    let _ = fs::remove_dir_all(&raw_dir);
+}
