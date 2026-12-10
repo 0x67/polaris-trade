@@ -1,9 +1,9 @@
 //! Naming, formatting, and shared codegen helpers used across emission targets.
 
-use super::{build_kinds, doc_lines, doc_text, recv_kinds};
+use super::{build_kinds, doc_lines, doc_text, iteration::emit_is_live, recv_kinds};
 use crate::schema::{AppendageTag, Field, Kind, SchemaFile, TypeClass};
 
-/// `message_type.rs` body: enum + `from_byte`/`as_byte` + `BYTE_LEN` table.
+/// `message_type.rs` body: enum + `from_byte`/`as_byte` + `BYTE_LEN` table + `is_live`.
 /// Shape mirrors `itch-parse-spike/crates/itch-v1/src/message_type.rs`.
 pub(super) fn emit_message_type(s: &SchemaFile, header: &str) -> String {
     let mut out = header.to_string();
@@ -99,7 +99,9 @@ pub(super) fn emit_message_type(s: &SchemaFile, header: &str) -> String {
             ));
         }
     }
-    out.push_str("    table\n}\n");
+    out.push_str("    table\n}\n\n");
+
+    out.push_str(&emit_is_live(&recv));
 
     out
 }
@@ -249,7 +251,7 @@ pub(super) fn emit_mod_rs(s: &SchemaFile, ns: &str, header: &str) -> String {
     mod_decls.push("iterations");
 
     let mut reexport_lines = vec![
-        "pub use message_type::{MessageType, BYTE_LEN};",
+        "pub use message_type::{MessageType, BYTE_LEN, is_live};",
         "pub use view::*;",
     ];
     if has_appendage {

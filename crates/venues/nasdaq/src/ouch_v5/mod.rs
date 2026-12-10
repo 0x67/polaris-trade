@@ -10,7 +10,7 @@ pub mod build;
 pub mod dispatch;
 pub mod iterations;
 
-pub use message_type::{MessageType, BYTE_LEN};
+pub use message_type::{MessageType, BYTE_LEN, is_live};
 pub use view::*;
 pub use appendage::{AppendageTag, TagIter};
 pub use build::*;

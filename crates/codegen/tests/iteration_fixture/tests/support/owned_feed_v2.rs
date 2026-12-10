@@ -8,15 +8,17 @@ pub fn decode_owned(msg_type: u8, data: &[u8]) -> Option<OwnedMessage> {
     match msg_type {
         b'Q' => Some(OwnedMessage::Quote(QuoteOwned::decode(data))),
         b'H' => Some(OwnedMessage::Halt(HaltOwned::decode(data))),
+        b'A' => Some(OwnedMessage::Auction(AuctionOwned::decode(data))),
         _ => None,
     }
 }
 
-/// owned message, one variant per kind of the fixture.
+/// owned message, one variant per fixed kind of the fixture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnedMessage {
     Quote(QuoteOwned),
     Halt(HaltOwned),
+    Auction(AuctionOwned),
 }
 
 /// `Q` Quote, 11B.
@@ -50,5 +52,18 @@ impl HaltOwned {
     fn decode(data: &[u8]) -> Self {
         assert_eq!(data.len(), 2, "Halt wire row wrong length");
         Self { reason: data[1] }
+    }
+}
+
+/// `A` Auction, 2B.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuctionOwned {
+    pub phase: u8,
+}
+
+impl AuctionOwned {
+    fn decode(data: &[u8]) -> Self {
+        assert_eq!(data.len(), 2, "Auction wire row wrong length");
+        Self { phase: data[1] }
     }
 }
