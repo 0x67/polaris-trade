@@ -36,7 +36,7 @@ The twenty-six members share one version, and a release tags the repository `vX.
 | [`crates/events`](crates/events/README.md) | `polaris-events` | Normalized market-data event contract: records, flags, price, actions, trading state |
 | [`crates/pipeline`](crates/pipeline/README.md) | `polaris-pipeline` | Ingest/output traits, egress sequencing, instrument identity, versioned config, coverage |
 | [`crates/orderbook`](crates/orderbook/README.md) | `polaris-orderbook` | Venue-agnostic orderbook engine, venue policy hooks, and derived-view computation |
-| [`crates/replay`](crates/replay/README.md) | `polaris-replay` | Replay containers (DBN, pcap, venue dumps) and the replay driver |
+| [`crates/replay`](crates/replay/README.md) | `polaris-replay` | Replay containers (MDC1 capture, pcap, venue dumps) and the replay driver |
 | [`crates/formats/mdc`](crates/formats/mdc/README.md) | `polaris-format-mdc` | MDC1 capture container: length-framed zstd writers and readers for raw venue frames |
 | [`crates/formats/pbn`](crates/formats/pbn/README.md) | `polaris-format-pbn` | Polaris Binary eNcoding: self-describing wire/file format for normalized market-data records |
 | [`crates/venues/nasdaq`](crates/venues/nasdaq/README.md) | `polaris-venue-nasdaq` | NASDAQ venue crate: generated wire-parse code for NASDAQ feed protocols |

@@ -1,6 +1,6 @@
 [package]
 name = "polaris-replay"
-description = "Replay containers (DBN, pcap, venue dumps) and the replay driver"
+description = "Replay containers (MDC1 capture, pcap, venue dumps) and the replay driver"
 version = "0.9.0" # x-release-please-version
 edition.workspace = true
 rust-version.workspace = true
