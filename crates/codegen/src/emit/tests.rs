@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     cli::venue_crate_dir,
-    schema::{AppendageTag, Field, IterationRange, Kind, TypeClass},
+    schema::{AppendageTag, Field, IterationDecl, IterationRange, Kind, TypeClass},
 };
 
 /// crate dir the toy schemas generate into; tests locate files by suffix, not by it.
@@ -273,6 +273,69 @@ fn le_schema_unimplemented() {
     );
     let err = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap_err();
     assert!(matches!(err, SchemaError::LeUnimplemented));
+}
+
+// The datafeed picks a session's revision from this table, by date and by the
+// id a capture header stores, so the ids, labels and dates must be the
+// schema's own, in order, and an undated entry must come out as 0.
+#[test]
+fn iterations_file_lists_table_and_latest() {
+    let mut schema = toy_schema(
+        "toyv",
+        "toyp",
+        "7.0",
+        Endianness::Be,
+        vec![fixed_kind("Alpha", b'A', 2, vec![code_field("v")])],
+    );
+    schema.iterations = vec![
+        IterationDecl {
+            id: 4,
+            doc_version: "4.0".to_string(),
+            effective: Some(20250918),
+        },
+        IterationDecl {
+            id: 7,
+            doc_version: "7.0".to_string(),
+            effective: None,
+        },
+    ];
+    let files = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
+
+    let table = find(&files, "toyp_v7/iterations.rs").contents;
+    assert!(
+        table.contains(
+            "pub const ITERATIONS: &[Iteration] = &[\n    Iteration {\n        id: 4,\n        doc_version: \"4.0\",\n        effective: 20250918,\n    },\n    Iteration {\n        id: 7,\n        doc_version: \"7.0\",\n        effective: 0,\n    },\n];\n"
+        ),
+        "{table}"
+    );
+    assert!(table.contains("pub const LATEST: u8 = 7;\n"), "{table}");
+
+    let mod_rs = find(&files, "toyp_v7/mod.rs").contents;
+    assert!(mod_rs.contains("pub mod iterations;\n"));
+    assert!(mod_rs.contains("pub use iterations::{ITERATIONS, LATEST};\n"));
+}
+
+// A schema written before the key existed still gets a table: one entry, id 1,
+// under the file's own document version.
+#[test]
+fn schema_without_iterations_gets_one_entry() {
+    let schema = toy_schema(
+        "toyv",
+        "toyp",
+        "5.0",
+        Endianness::Be,
+        vec![fixed_kind("Alpha", b'A', 2, vec![code_field("v")])],
+    );
+    let files = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
+
+    let table = find(&files, "toyp_v5/iterations.rs").contents;
+    assert!(
+        table.contains(
+            "&[\n    Iteration {\n        id: 1,\n        doc_version: \"5.0\",\n        effective: 0,\n    },\n];\n"
+        ),
+        "{table}"
+    );
+    assert!(table.contains("pub const LATEST: u8 = 1;\n"), "{table}");
 }
 
 // The emitters read `fields` and `byte_len`, which a kind with layouts leaves
@@ -708,7 +771,7 @@ fn view_split_file_list() {
     let files = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
 
     let fixed_count = schema.kinds.iter().filter(|k| !k.variable).count();
-    assert_eq!(files.len(), 6 + fixed_count);
+    assert_eq!(files.len(), 7 + fixed_count);
 
     assert!(files.iter().any(|f| f.rel_path.ends_with("view/mod.rs")));
     assert!(files.iter().any(|f| f.rel_path.ends_with("view/mixed.rs")));

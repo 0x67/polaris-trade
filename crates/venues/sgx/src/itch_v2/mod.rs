@@ -6,7 +6,9 @@
 pub mod message_type;
 pub mod view;
 pub mod dispatch;
+pub mod iterations;
 
 pub use message_type::{MessageType, BYTE_LEN};
 pub use view::*;
 pub use dispatch::{HotVisitor, parse_match, parse_lut, build_lut};
+pub use iterations::{ITERATIONS, LATEST};

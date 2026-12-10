@@ -246,6 +246,7 @@ pub(super) fn emit_mod_rs(s: &SchemaFile, ns: &str, header: &str) -> String {
         mod_decls.push("build");
     }
     mod_decls.push("dispatch");
+    mod_decls.push("iterations");
 
     let mut reexport_lines = vec![
         "pub use message_type::{MessageType, BYTE_LEN};",
@@ -258,6 +259,7 @@ pub(super) fn emit_mod_rs(s: &SchemaFile, ns: &str, header: &str) -> String {
         reexport_lines.push("pub use build::*;");
     }
     reexport_lines.push("pub use dispatch::{HotVisitor, parse_match, parse_lut, build_lut};");
+    reexport_lines.push("pub use iterations::{ITERATIONS, LATEST};");
 
     for m in mod_decls {
         out.push_str(&format!("pub mod {m};\n"));
