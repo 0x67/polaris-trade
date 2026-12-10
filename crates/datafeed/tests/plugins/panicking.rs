@@ -1,12 +1,13 @@
 //! Test plugin whose adapter panics on every frame, and which refuses a config
-//! whose `venue_id` is 0. Its streams, session and `soupbin_live` differ from
-//! NASDAQ's, so a loader that does not copy them from the plugin is caught.
+//! whose `venue_id` is 0 or whose `iteration` is not the newest it declares.
+//! Its streams, session, `soupbin_live` and iterations differ from NASDAQ's, so
+//! a loader that does not copy them from the plugin is caught.
 
 use md_pipeline::{
     AdapterStats, ClosureModel, CoverageMatrix, MarketEvent, RollModel, SessionModel, StreamId,
     VenueAdapter,
 };
-use polaris_plugin::export::Venue;
+use polaris_plugin::{Iteration, export::Venue};
 
 const SESSION: SessionModel = SessionModel {
     roll: RollModel::DailyZoned {
@@ -66,11 +67,25 @@ polaris_plugin::export_adapter!(
         feed_id: 200,
         soupbin_live: true,
         session: SESSION,
+        iterations: &[
+            Iteration {
+                id: 3,
+                doc_version: "3.0",
+                effective: 0,
+            },
+            Iteration {
+                id: 4,
+                doc_version: "3.1",
+                effective: 0,
+            },
+        ],
     },
     config: config,
 );
 
+// No entry has a date and the captures the tests replay have no iteration
+// tag, so the host resolves the newest.
 fn config(json: &str) -> Option<()> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    (value["venue_id"] != 0).then_some(())
+    (value["venue_id"] != 0 && value["iteration"] == 4).then_some(())
 }

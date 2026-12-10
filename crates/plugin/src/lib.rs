@@ -26,10 +26,11 @@ pub use abi::{
     POLARIS_PLUGIN_ERR_CONFIG, POLARIS_PLUGIN_ERR_NULL, POLARIS_PLUGIN_ERR_PANIC,
     POLARIS_PLUGIN_ERR_SESSION, POLARIS_PLUGIN_OK, POLARIS_ROLL_CONTINUOUS,
     POLARIS_ROLL_DAILY_FIXED, POLARIS_ROLL_DAILY_ZONED, PolarisAdapter, PolarisAdapterEntry,
-    PolarisAdapterStats, PolarisAdapterVtable, PolarisRecord, PolarisRecordHeader,
-    PolarisSessionModel, PolarisVenue,
+    PolarisAdapterStats, PolarisAdapterVtable, PolarisIteration, PolarisRecord,
+    PolarisRecordHeader, PolarisSessionModel, PolarisVenue,
 };
 pub use host::{Plugin, PluginAdapter, PluginError, PluginVenue};
+pub use proto_common::Iteration;
 
 #[cfg(test)]
 mod tests;

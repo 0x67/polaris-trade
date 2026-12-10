@@ -2039,6 +2039,7 @@ dependencies = [
  "polaris-events",
  "polaris-pipeline",
  "polaris-replay",
+ "polaris-venue-common",
  "polaris-venue-nasdaq",
  "serde_json",
  "thiserror",

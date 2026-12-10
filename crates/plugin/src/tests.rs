@@ -17,15 +17,36 @@ use md_pipeline::{
 };
 
 use crate::{
-    POLARIS_PLUGIN_ABI_VERSION, POLARIS_PLUGIN_ERR_CONFIG, POLARIS_PLUGIN_ERR_NULL,
+    Iteration, POLARIS_PLUGIN_ABI_VERSION, POLARIS_PLUGIN_ERR_CONFIG, POLARIS_PLUGIN_ERR_NULL,
     POLARIS_PLUGIN_ERR_PANIC, POLARIS_PLUGIN_OK, Plugin, PluginError, PluginVenue, PolarisAdapter,
-    PolarisAdapterStats, PolarisAdapterVtable, PolarisRecord, PolarisSessionModel, PolarisVenue,
+    PolarisAdapterStats, PolarisAdapterVtable, PolarisIteration, PolarisRecord,
+    PolarisSessionModel, PolarisVenue,
     export::{Venue, c_session},
     export_adapter,
     host::rust_session,
 };
 
 const STREAMS: [StreamId; 2] = [StreamId(0), StreamId(1)];
+
+// Labels of different lengths, so an entry that points at the wrong offset of
+// the label buffer reads another text.
+const ITERATIONS: [Iteration; 3] = [
+    Iteration {
+        id: 2,
+        doc_version: "1.0",
+        effective: 20_240_102,
+    },
+    Iteration {
+        id: 5,
+        doc_version: "1.10-draft",
+        effective: 0,
+    },
+    Iteration {
+        id: 6,
+        doc_version: "2",
+        effective: 20_260_422,
+    },
+];
 
 // A zoned roll the evening before and a weekend closure, so every field of the
 // C session model carries a value.
@@ -148,6 +169,7 @@ export_adapter!(
         feed_id: 9,
         soupbin_live: true,
         session: SESSION,
+        iterations: &ITERATIONS,
     },
     config: |json: &str| json.trim().parse::<u16>().ok(),
 );
@@ -217,6 +239,7 @@ fn the_venue_and_session_cross_as_declared() {
             soupbin_live: true,
             streams: &STREAMS,
             session: SESSION,
+            iterations: ITERATIONS.to_vec(),
         }
     );
     let adapter = plugin.create(c"3").expect("the adapter builds");
@@ -486,16 +509,21 @@ fn another_abi_version_is_refused_before_any_entry_is_read() {
         destroy: None,
     };
     static SHORT: u32 = POLARIS_PLUGIN_ABI_VERSION + 1;
-    for other in [&raw const OTHER, (&raw const SHORT).cast()] {
+    // A plugin built before the venue carried its iteration table: its
+    // `polaris_venue` is 16 bytes shorter than the one this host would write.
+    static BEFORE_ITERATIONS: u32 = 1;
+    for (other, version) in [
+        (&raw const OTHER, POLARIS_PLUGIN_ABI_VERSION + 1),
+        ((&raw const SHORT).cast(), POLARIS_PLUGIN_ABI_VERSION + 1),
+        ((&raw const BEFORE_ITERATIONS).cast(), 1),
+    ] {
         // SAFETY: each starts with a version of four readable bytes.
         let err = unsafe { Plugin::new(other) }.err();
         assert!(
             matches!(
                 err,
-                Some(PluginError::AbiVersion {
-                    found: 2,
-                    expected: 1
-                })
+                Some(PluginError::AbiVersion { found, expected })
+                    if found == version && expected == POLARIS_PLUGIN_ABI_VERSION
             ),
             "{err:?}"
         );
@@ -544,4 +572,114 @@ fn an_unusable_vtable_is_refused_at_load() {
         ),
         "{errs:?}"
     );
+}
+
+/// Iteration tables a host must refuse, in static storage as a plugin's are.
+struct Tables([[PolarisIteration; 2]; 3]);
+
+// SAFETY: the labels are immutable static strings, and nothing writes the tables.
+unsafe impl Sync for Tables {}
+
+const fn iteration(id: u8, doc_version: *const c_char) -> PolarisIteration {
+    PolarisIteration {
+        id,
+        effective: 0,
+        doc_version,
+    }
+}
+
+static UNUSABLE: Tables = Tables([
+    [iteration(0, c"1".as_ptr()), iteration(1, c"2".as_ptr())],
+    [iteration(4, c"1".as_ptr()), iteration(4, c"2".as_ptr())],
+    [iteration(1, c"1".as_ptr()), iteration(2, ptr::null())],
+]);
+
+/// The test plugin's venue with `table` in place of its iterations.
+fn venue_with(out: *mut PolarisVenue, table: &'static [PolarisIteration]) -> i32 {
+    // SAFETY: `out` is the host's local, valid for one write.
+    let status = unsafe { (vtable().venue.unwrap())(out) };
+    // SAFETY: the entry wrote `*out`.
+    let venue = unsafe { &mut *out };
+    venue.iterations = table.as_ptr();
+    venue.iteration_count = table.len();
+    status
+}
+
+extern "C" fn venue_without_iterations(out: *mut PolarisVenue) -> i32 {
+    venue_with(out, &[])
+}
+
+extern "C" fn venue_with_iteration_0(out: *mut PolarisVenue) -> i32 {
+    venue_with(out, &UNUSABLE.0[0])
+}
+
+extern "C" fn venue_with_a_repeated_id(out: *mut PolarisVenue) -> i32 {
+    venue_with(out, &UNUSABLE.0[1])
+}
+
+extern "C" fn venue_with_a_null_label(out: *mut PolarisVenue) -> i32 {
+    venue_with(out, &UNUSABLE.0[2])
+}
+
+// The host resolves a session's iteration from this table: 0 means unresolved
+// in a capture header and a config, the last entry is the newest, and an
+// empty table resolves nothing.
+// @lat: [[plugin#Tests#Iteration table]]
+#[test]
+fn an_iteration_table_the_host_cannot_resolve_from_is_refused() {
+    static VTABLES: OnceLock<[PolarisAdapterVtable; 4]> = OnceLock::new();
+    let vtables = VTABLES.get_or_init(|| {
+        [
+            venue_without_iterations,
+            venue_with_iteration_0,
+            venue_with_a_repeated_id,
+            venue_with_a_null_label,
+        ]
+        .map(|venue| PolarisAdapterVtable {
+            venue: Some(venue),
+            ..*vtable()
+        })
+    });
+
+    // SAFETY: this binary's own entries, with a venue entry that edits the table it hands out.
+    let refused = vtables
+        .each_ref()
+        .map(|vtable| match unsafe { Plugin::new(vtable) }.err() {
+            Some(PluginError::Invalid {
+                entry: "venue",
+                what,
+            }) => what,
+            other => panic!("expected an invalid venue, got {other:?}"),
+        });
+    assert_eq!(
+        refused,
+        [
+            "no iterations, or a NULL or misaligned iteration array",
+            "an iteration id that is 0 or not above the one before it",
+            "an iteration id that is 0 or not above the one before it",
+            "an iteration doc_version that is NULL or not UTF-8",
+        ]
+    );
+}
+
+// A plugin and a host of one ABI version agree on these. Moving a field
+// without a new `POLARIS_PLUGIN_ABI_VERSION` makes a host read a plugin built
+// before the move at the wrong offsets.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn polaris_venue_layout_pin() {
+    use core::mem::offset_of;
+
+    assert_eq!(POLARIS_PLUGIN_ABI_VERSION, 2);
+    assert_eq!(size_of::<PolarisVenue>(), 96);
+    assert_eq!(offset_of!(PolarisVenue, streams), 32);
+    assert_eq!(offset_of!(PolarisVenue, stream_count), 40);
+    assert_eq!(offset_of!(PolarisVenue, iterations), 48);
+    assert_eq!(offset_of!(PolarisVenue, iteration_count), 56);
+    assert_eq!(offset_of!(PolarisVenue, session), 64);
+
+    assert_eq!(size_of::<PolarisIteration>(), 16);
+    assert_eq!(offset_of!(PolarisIteration, id), 0);
+    assert_eq!(offset_of!(PolarisIteration, effective), 4);
+    assert_eq!(offset_of!(PolarisIteration, doc_version), 8);
 }

@@ -16,12 +16,7 @@ use libloading::Library;
 use md_pipeline::{BundledTzdb, DynAdapter};
 use polaris_plugin::{Plugin, PluginError, PluginVenue, PolarisAdapterEntry};
 
-use crate::{
-    FeedError,
-    config::DatafeedConfig,
-    session::SOURCE_STREAM,
-    venue::{Iteration, VenueDescriptor},
-};
+use crate::{FeedError, config::DatafeedConfig, session::SOURCE_STREAM, venue::VenueDescriptor};
 
 /// The one symbol a plugin exports.
 const ENTRY: &str = "polaris_adapter_entry";
@@ -100,11 +95,13 @@ pub unsafe fn load(path: &Path) -> Result<&'static VenueDescriptor, PluginLoadEr
     // SAFETY: the caller vouches for the library.
     let plugin = unsafe { open(&path) }?;
 
-    let venue = *plugin.venue();
-    check_venue(&venue).map_err(|reason| PluginLoadError::Venue {
+    check_venue(plugin.venue()).map_err(|reason| PluginLoadError::Venue {
         path: path.clone(),
         reason,
     })?;
+    // The descriptor borrows the plugin's iteration table and lives as long as the process.
+    let plugin: &'static Plugin = Box::leak(Box::new(plugin));
+    let venue = plugin.venue();
 
     Ok(Box::leak(Box::new(VenueDescriptor {
         name: venue.name,
@@ -114,21 +111,13 @@ pub unsafe fn load(path: &Path) -> Result<&'static VenueDescriptor, PluginLoadEr
         session: venue.session,
         streams: venue.streams,
         soupbin_live: venue.soupbin_live,
-        iterations: PLUGIN_ITERATIONS,
+        iterations: &venue.iterations,
         is_live: None,
         make: Box::leak(Box::new(move |config: &DatafeedConfig| {
-            make_adapter(&plugin, &path, config)
+            make_adapter(plugin, &path, config)
         })),
     })))
 }
-
-/// The plugin ABI does not report a venue's iterations, so a plugin venue is
-/// one revision with no name and no date.
-const PLUGIN_ITERATIONS: &[Iteration] = &[Iteration {
-    id: 1,
-    doc_version: "",
-    effective: 0,
-}];
 
 /// # Safety
 ///
@@ -163,7 +152,7 @@ unsafe fn open(path: &Path) -> Result<Plugin, PluginLoadError> {
     })
 }
 
-/// Builds one plugin adapter. The ABI promises `create` these two keys.
+/// Builds one plugin adapter. The ABI promises `create` these three keys.
 fn make_adapter(
     plugin: &Plugin,
     path: &Path,
@@ -172,8 +161,9 @@ fn make_adapter(
     let json = serde_json::json!({
         "venue_id": config.venue_id,
         "session_midnight_ns": config.session_midnight_ns,
+        "iteration": config.iteration,
     });
-    let json = CString::new(json.to_string()).expect("JSON of two integers holds no NUL");
+    let json = CString::new(json.to_string()).expect("JSON of three integers holds no NUL");
 
     match plugin.create(&json) {
         Ok(adapter) => Ok(Box::new(adapter)),
@@ -233,6 +223,8 @@ mod tests {
         soupbin_live: false,
         streams: &[StreamId(0), StreamId(1)],
         session: NASDAQ.session,
+        // the plugin host refuses a bad table before this check runs
+        iterations: Vec::new(),
     };
 
     // A tag or version outside the rule would write captures outside their

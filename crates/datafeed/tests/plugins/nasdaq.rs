@@ -20,6 +20,7 @@ polaris_plugin::export_adapter!(
             },
             closure: ClosureModel::None,
         },
+        iterations: proto_nasdaq::itch_v5::ITERATIONS,
     },
     config: config,
 );
