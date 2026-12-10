@@ -5,7 +5,9 @@
 //! The names a recorder sees: histograms `pipeline.feed.latency`,
 //! `pipeline.book.apply.latency`, `pipeline.book.derive.latency` and
 //! `pipeline.egress.latency`, each sample in seconds, and the counter
-//! `pipeline.records`, records routed. None carries a label. A host with its own
+//! `pipeline.records`, records routed. None of those carries a label. The
+//! counter `pipeline.kind.out_of_iteration`, frames whose message type the
+//! session's iteration does not have, is labelled `stream` and `kind`. A host with its own
 //! recorder builds with `observability` alone, installs the recorder, then calls
 //! `transport_core::telemetry::set_metrics_enabled(true)`; the binary's
 //! `exporter` feature is the only path that links the `observability` crate.
@@ -37,11 +39,17 @@ pub const STAGE_EGRESS: &str = "pipeline.egress.latency";
 /// path names it; a default build routes through the no-op `record_records`.
 #[cfg(feature = "observability")]
 pub const THROUGHPUT: &str = "pipeline.records";
+/// Counter of frames whose message type is outside the session's iteration,
+/// labelled `stream` (the stream id) and `kind` (the type byte, escaped as
+/// ASCII). Nonzero means the session runs under the wrong iteration.
+#[cfg(feature = "observability")]
+pub const KIND_OUT_OF_ITERATION: &str = "pipeline.kind.out_of_iteration";
 
 #[cfg(feature = "observability")]
 mod imp {
     use std::time::Instant;
 
+    use md_pipeline::StreamId;
     use transport_core::telemetry::metrics_enabled;
 
     /// RAII stage timer: start time and metric name, `None` while the gate is
@@ -74,6 +82,21 @@ mod imp {
         }
     }
 
+    /// Count one frame of type `kind` on `stream` that the session's iteration
+    /// does not have, while the gate is on. Off the per-frame path: a session
+    /// under the right iteration never calls it.
+    #[cold]
+    pub fn record_kind_out_of_iteration(stream: StreamId, kind: u8) {
+        if metrics_enabled() {
+            metrics::counter!(
+                super::KIND_OUT_OF_ITERATION,
+                "stream" => stream.0.to_string(),
+                "kind" => kind.escape_ascii().to_string(),
+            )
+            .increment(1);
+        }
+    }
+
     /// Give the installed recorder a unit and a description for every metric a
     /// feed session records: the pipeline's, the transport's and the
     /// `SoupBinTCP` client's. A recorder takes them when it first sees the
@@ -81,7 +104,10 @@ mod imp {
     pub fn describe_metrics() {
         use metrics::{Unit, describe_counter, describe_histogram};
 
-        use super::{STAGE_BOOK_APPLY, STAGE_BOOK_DERIVE, STAGE_EGRESS, STAGE_FEED, THROUGHPUT};
+        use super::{
+            KIND_OUT_OF_ITERATION, STAGE_BOOK_APPLY, STAGE_BOOK_DERIVE, STAGE_EGRESS, STAGE_FEED,
+            THROUGHPUT,
+        };
 
         describe_histogram!(
             STAGE_FEED,
@@ -104,6 +130,11 @@ mod imp {
             "Egress stage time: header stamp and publish"
         );
         describe_counter!(THROUGHPUT, Unit::Count, "Records routed");
+        describe_counter!(
+            KIND_OUT_OF_ITERATION,
+            Unit::Count,
+            "Frames whose message type the session's document iteration does not have"
+        );
         transport_core::telemetry::describe_metrics();
         client_soupbintcp::describe_metrics();
     }
@@ -123,11 +154,15 @@ mod imp {
     /// No-op throughput sink.
     #[inline]
     pub fn record_records(_n: u64) {}
+
+    /// No-op counter of frames outside the session's iteration.
+    #[inline]
+    pub fn record_kind_out_of_iteration(_stream: md_pipeline::StreamId, _kind: u8) {}
 }
 
 #[cfg(feature = "observability")]
 pub use imp::describe_metrics;
-pub use imp::{record_records, stage_timer};
+pub use imp::{record_kind_out_of_iteration, record_records, stage_timer};
 
 // The gate is process-wide and these tests set it both ways, so they rely on
 // nextest running each test in its own process.
@@ -197,6 +232,7 @@ mod tests {
                 drop(stage_timer(stage));
             }
             record_records(5);
+            record_kind_out_of_iteration(md_pipeline::StreamId(0), b'C');
         });
         let mut units: Vec<_> = snapshotter
             .snapshot()
@@ -213,6 +249,7 @@ mod tests {
                 seconds(STAGE_BOOK_DERIVE),
                 seconds(STAGE_EGRESS),
                 seconds(STAGE_FEED),
+                (KIND_OUT_OF_ITERATION.to_owned(), Some(Unit::Count), true),
                 (THROUGHPUT.to_owned(), Some(Unit::Count), true),
             ]
         );

@@ -163,6 +163,9 @@ pub struct SessionState {
     engines: SessionEngines<DefaultVenuePolicy>,
     /// Live anchor roll, set only for a live source with an unset anchor.
     anchor_roll: Option<AnchorRoll>,
+    /// Set only when the venue has a message type outside the session's
+    /// iteration.
+    kind_check: Option<KindCheck>,
 }
 
 impl SessionState {
@@ -171,6 +174,7 @@ impl SessionState {
         SessionState {
             engines: SessionEngines::new(DefaultVenuePolicy, resolutions),
             anchor_roll: None,
+            kind_check: None,
         }
     }
 
@@ -183,6 +187,9 @@ impl SessionState {
     /// received in that session feeds. An explicit anchor is left alone and never
     /// rolls; a live [`crate::FeedSession`] refuses one when it builds. Replay never
     /// rolls, since its `ts_recv` can be synthetic.
+    ///
+    /// A venue whose descriptor sets `is_live` gets every frame's message
+    /// type checked against the config's resolved `iteration`.
     pub fn from_config(config: &DatafeedConfig) -> Result<Self, ResolutionParseError> {
         let mut state = Self::new(resolve_resolutions(&config.ohlcv_resolutions)?);
         state.engines.book.reserve_orders(config.order_capacity);
@@ -190,6 +197,7 @@ impl SessionState {
         if !replay && config.session_midnight_ns == 0 {
             state.anchor_roll = Some(AnchorRoll::new(config.venue));
         }
+        state.kind_check = KindCheck::new(config.venue, config.iteration);
         Ok(state)
     }
 
@@ -513,6 +521,10 @@ where
     events.clear();
     spans.clear();
     let mut fault = None;
+    // One test per batch, so a venue without a check pays nothing per frame.
+    if let Some(check) = state.kind_check.as_mut() {
+        check.observe_batch(frames);
+    }
     // Feed the whole batch before routing so the prefetch window crosses
     // frames; an adapter's output does not depend on when it is drained.
     for frame in frames.iter() {
@@ -755,6 +767,10 @@ where
     publish_record(seq, stream, tb)?;
     Ok(())
 }
+
+mod kind_check;
+
+use kind_check::KindCheck;
 
 #[cfg(test)]
 mod tests;

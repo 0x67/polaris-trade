@@ -9,9 +9,10 @@ use proto_nasdaq::adapter::{self as nasdaq, NasdaqAdapter};
 
 use super::*;
 use crate::{
+    log_capture::logged,
     sink::{CollectingSink, NullSink},
     tap::{MdCaptureTap, NoopTap},
-    venue::{NASDAQ, VenueDescriptor, VenueRegistry},
+    venue::{Iteration, NASDAQ, VenueDescriptor, VenueRegistry},
 };
 
 fn nasdaq_adapter() -> NasdaqAdapter {
@@ -1205,5 +1206,128 @@ fn adapter_fault_ends_the_session_after_routing_earlier_frames() {
         published,
         [1],
         "the frame decoded before the fault publishes"
+    );
+}
+
+// `A` was withdrawn after iteration 1 on this test venue.
+fn add_order_until_iteration_1(_: StreamId, msg_type: u8, iteration: u8) -> bool {
+    msg_type != b'A' || iteration == 1
+}
+
+static ADD_WITHDRAWN: VenueDescriptor = VenueDescriptor {
+    name: "test-add-withdrawn",
+    iterations: &[
+        Iteration {
+            id: 1,
+            doc_version: "1.0",
+            effective: 0,
+        },
+        Iteration {
+            id: 2,
+            doc_version: "2.0",
+            effective: 0,
+        },
+    ],
+    is_live: Some(add_order_until_iteration_1),
+    ..NASDAQ
+};
+
+/// Runs two add orders through a session of `ADD_WITHDRAWN` under `iteration`
+/// and returns how many records they routed.
+fn run_two_adds(iteration: u8) -> u64 {
+    let mut config = nasdaq_config(0, r#"{"kind":"replay","path":"unused"}"#);
+    config.venue = &ADD_WITHDRAWN;
+    config.iteration = iteration;
+    let open = nasdaq_anchor(20260521);
+    let frames = [(777, 10), (778, 20)]
+        .map(|(order_ref, offset)| SequencedFrame {
+            payload: add_order_no_mpid_msg(1, order_ref, b'B', 100),
+            ts_recv: open + offset,
+            stream: StreamId(0),
+            venue_seq: order_ref,
+        })
+        .to_vec();
+
+    let mut adapter = nasdaq_adapter();
+    let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
+    let mut state = SessionState::from_config(&config).expect("state builds");
+    let (stats, _source) = run(
+        VecSource::new(frames),
+        &mut adapter,
+        &mut seq,
+        &mut NoopTap,
+        &mut state,
+        &mut RestartState::default(),
+        RunControl {
+            batch: 8,
+            stop: &AtomicBool::new(false),
+        },
+    )
+    .expect("run ends at the source's end");
+    stats.records
+}
+
+// A message type the session's iteration lacks means the run is under the
+// wrong iteration. The operator needs one line for it, not one per frame, and
+// the frames must still decode: the adapter knows the type and dropping it
+// would lose orders.
+#[test]
+fn frame_outside_the_iteration_is_logged_once_and_still_decoded() {
+    let (in_iteration, quiet) = logged(|| run_two_adds(1));
+    assert!(quiet.is_empty(), "{quiet:?}");
+    assert!(in_iteration > 0, "two adds route records");
+
+    let (outside, events) = logged(|| run_two_adds(2));
+    assert_eq!(outside, in_iteration, "the frames decode either way");
+    let [(level, fields)] = events.as_slice() else {
+        panic!("one line for the type, got {events:?}");
+    };
+    assert_eq!(*level, tracing::Level::WARN);
+    for field in [
+        "venue=\"test-add-withdrawn\"",
+        "stream=0",
+        "kind=A",
+        "iteration=2",
+    ] {
+        assert!(fields.contains(field), "{fields}");
+    }
+}
+
+// The counter is what an alert watches, so every frame counts, under the
+// stream and the type byte it arrived with.
+#[cfg(feature = "observability")]
+#[test]
+fn frame_outside_the_iteration_is_counted_per_stream_and_kind() {
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    transport_core::telemetry::set_metrics_enabled(true);
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    metrics::with_local_recorder(&recorder, || run_two_adds(2));
+
+    let hits: Vec<_> = snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter(|(key, ..)| key.key().name() == crate::obs::KIND_OUT_OF_ITERATION)
+        .map(|(key, _, _, value)| {
+            let mut labels: Vec<_> = key
+                .key()
+                .labels()
+                .map(|label| (label.key().to_owned(), label.value().to_owned()))
+                .collect();
+            labels.sort();
+            (labels, value)
+        })
+        .collect();
+    assert_eq!(
+        hits,
+        [(
+            vec![
+                ("kind".to_owned(), "A".to_owned()),
+                ("stream".to_owned(), "0".to_owned()),
+            ],
+            DebugValue::Counter(2),
+        )]
     );
 }
