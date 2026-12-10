@@ -1,6 +1,8 @@
-# transport-core
+# polaris-transport-core
 
 Traits, burst container, buffer pools, errors and the kernel-bypass shell shared by every transport in this workspace. It makes no syscall and needs no system library, so it builds on any OS.
+
+The package is `polaris-transport-core` and the library is imported as `transport_core`.
 
 Consumers write against these traits and take any backend: `transport-socket` (kernel sockets on Linux, macOS and Windows), `transport-io-uring`, `transport-afxdp` and `transport-dpdk` (Linux). Backends build themselves from their own config types; nothing here binds or connects.
 
@@ -75,11 +77,11 @@ It parses Ethernet II with at most one 802.1Q tag, then IPv4 and UDP. Fragments,
 
 Both are off by default. `observability` adds only the `metrics` crate.
 
-## Tests
+## Testing
 
 ```bash
-cargo nextest run -p transport-core --features testing
-cargo +nightly miri nextest run -p transport-core --test miri_pool
+cargo nextest run -p polaris-transport-core --features testing
+cargo +nightly miri nextest run -p polaris-transport-core --test miri_pool
 ```
 
 The suite runs over the mock driver on both layers, a counting allocator proves steady-state bursts allocate nothing, and Miri covers both pools.

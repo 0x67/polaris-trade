@@ -1,6 +1,8 @@
-# transport-afxdp
+# polaris-transport-afxdp
 
 Linux AF_XDP receive for market-data feeds, over a raw XSK driver written against the kernel uapi with `libc`: no libbpf, no libxdp, no C toolchain. It loads its own small XDP program, which redirects IPv4 UDP frames and leaves everything else to the kernel, or plugs into an externally loaded one, and hands whole Ethernet frames to `transport-core`'s decap adapter for datagram consumers.
+
+The package is `polaris-transport-afxdp` and the library is imported as `transport_afxdp`.
 
 ## Types
 
@@ -24,7 +26,11 @@ feed.join_multicast("233.54.12.1".parse()?, MulticastInterface::default())?;
 
 `feed` is a `DatagramRecv` of UDP payloads to port 26400, ready for a consumer such as `client-moldudp`.
 
-Config fields: `frames` (UMEM frames and ring entries, power of two, default 4096), `frame_size` (power of two, 2048 up to the page size, default 2048), `headroom` (bytes ahead of the kernel's 256-byte XDP headroom, default 0), `zero_copy` (default off), `redirect` (default `Builtin { mode: Skb }`).
+## Configuration
+
+Fields of `AfxdpConfig`: `frames` (UMEM frames and ring entries, power of two, default 4096), `frame_size` (power of two, 2048 up to the page size, default 2048), `headroom` (bytes ahead of the kernel's 256-byte XDP headroom, default 0), `zero_copy` (default off), `redirect` (default `Builtin { mode: Skb }`).
+
+## Features
 
 | Feature | Enables |
 | --- | --- |
@@ -44,7 +50,7 @@ The built-in program filters on protocol only, never on port. ARP, IGMP, ICMP, I
 
 Only one program can be attached per interface and mode, so a second built-in transport on another queue of the same interface fails with `Unavailable` ("use Pinned"). Multi-queue deployments load one external program and give every transport `Pinned`.
 
-## Privileges and kernel
+## Platform and privileges
 
 - `CAP_NET_RAW` for the AF_XDP socket; built-in mode also needs `CAP_BPF` and `CAP_NET_ADMIN` (or `CAP_SYS_ADMIN`).
 - On kernels before 6.5 with `kernel.unprivileged_bpf_disabled` set (the Ubuntu and RHEL default), every `bpf()` command needs `CAP_BPF`, including the pinned mode's `OBJ_GET` and `MAP_UPDATE_ELEM`. From 6.5 on, pinned mode needs no BPF capability.
@@ -94,7 +100,7 @@ With `observability`, the bypass shell reports the increases of the three drop c
 - `UdpDecap` handles IPv4 only.
 - The built-in program redirects every IPv4 UDP frame on the bound queue, not only the feed's port; unrelated UDP on that queue never reaches the kernel stack (see Redirect modes).
 
-## Tests
+## Testing
 
 In-crate tests are syscall-free: descriptor mapping (payload at the descriptor address for several offsets, overrun and out-of-UMEM descriptors counted, not framed), receive over heap-backed rings, the ring index protocol across `u32` wrap (also under Miri for `x86_64-unknown-linux-gnu`), the redirect program bytes, the program's filter run by a small in-test interpreter over tagged, untagged, non-UDP, non-IPv4 and short frames, and config validation. `tests/real_afxdp.rs` runs the conformance suite through `UdpDecap<AfxdpL2>` in each redirect mode plus a multicast case; it is `#[ignore]` and needs a privileged veth setup from the kernel-proof script (environment listed in the file header). The built-in cases run without a static neighbour entry, so the peer's ARP resolution through the loaded program is part of the proof.
 

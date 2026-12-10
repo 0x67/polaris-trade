@@ -1,8 +1,10 @@
-# transport-socket
+# polaris-transport-socket
 
 Kernel socket transports for market-data feeds, built on socket2 and the traits in `transport-core`. One crate serves sync busy-poll loops, tokio sessions and runtime-free mio sessions, over one receive loop and one socket-option layer, on Linux, macOS and Windows.
 
-## What each feature gives
+The package is `polaris-transport-socket` and the library is imported as `transport_socket`.
+
+## Features
 
 | Feature | Types | Traits |
 | --- | --- | --- |
@@ -37,7 +39,7 @@ loop {
 
 Receive is always synchronous. `recv_burst` returns `Ok(0)` only when the socket is idle; data pending with every slab held is `PoolExhausted`. An error met after frames were pushed is returned on the next call, so frames never travel with an error.
 
-## Config
+## Configuration
 
 Required fields are `new` arguments; the rest are public fields with defaults. Configs validate before any allocation or syscall, and an option the platform cannot apply is `InvalidConfig`, never ignored.
 
@@ -107,10 +109,10 @@ A datagram longer than a slab is dropped whole on every OS, counted as `truncate
 - `WSAECONNRESET` on a UDP receive (Winsock reporting an ICMP port-unreachable for an earlier send) is skipped, so one unreachable peer cannot end the receive loop.
 - `SO_REUSEPORT` and `SO_BUSY_POLL` do not exist; setting them is `InvalidConfig`.
 
-## Tests
+## Testing
 
 ```bash
-cargo nextest run -p transport-socket --features tokio,mio
+cargo nextest run -p polaris-transport-socket --features tokio,mio
 ```
 
 Every type passes the `transport-core` conformance suite on loopback, on all three systems; the readiness regressions, option readback, partial writes and the Winsock cases have their own tests.

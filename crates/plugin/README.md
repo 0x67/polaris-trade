@@ -1,4 +1,4 @@
-# plugin
+# polaris-plugin
 
 Package `polaris-plugin` is the versioned C ABI for venue adapter plugins. A
 plugin crate turns a `VenueAdapter` into the vtable it exports as
@@ -101,7 +101,7 @@ do not share a handle may overlap on different threads, two `create` calls
 included, so guard any other state they share, such as a table that the first
 `create` fills.
 
-## Tests and bench
+## Testing
 
 ```bash
 cargo nextest run -p polaris-plugin

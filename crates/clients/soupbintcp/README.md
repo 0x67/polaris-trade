@@ -1,8 +1,8 @@
-# client-soupbintcp
+# polaris-client-soupbintcp
 
 SoupBinTCP 3.0 client: login handshake, sequenced and unsequenced framing, heartbeats both ways, and the compressed variant as a setting of each session, over any stream transport, with or without an async runtime.
 
-## What it is
+The package is `polaris-client-soupbintcp` and the library is imported as `client_soupbintcp`.
 
 `SoupBinClient<T>` runs one SoupBinTCP 3.0 session state machine (login state, sequence, outbound buffer, heartbeat deadlines) behind two thin drivers:
 
@@ -12,20 +12,6 @@ SoupBinTCP 3.0 client: login handshake, sequenced and unsequenced framing, heart
 | async: `connect`, `recv`, `recv_managed`, `send_unsequenced`, `logout`, `tick_heartbeat` | `StreamRecv + StreamSend + AsyncReady` | `transport_socket::tokio::TcpStream` |
 
 `next_deadline()` works under either.
-
-## Sync session
-
-`start` queues the login request. Each `poll(now)` resumes pending partial writes, queues a client heartbeat when the send deadline passes (reported as `HeartbeatSent`), then receives and dispatches until it has a message or the socket is drained. It yields sequenced data as `SoupBinMessage::Data` and every lifecycle signal as `SoupBinMessage::Event`: `LoginAccepted`, `LoginRejected`, `HeartbeatReceived`, `HeartbeatSent`, `HeartbeatTimeout`, `EndOfSession`. `Ok(None)` means nothing happened.
-
-A pinned busy-poll loop calls `poll` again at once (see Usage). A parked loop registers the `MioTcp` in a `ReadySet` before `start`, then waits until `next_deadline()` whenever `poll` returns `None`. While writes sit queued under send backpressure, `next_deadline()` leaves out the heartbeat send deadline; writable readiness wakes the loop instead.
-
-`queue_unsequenced` (and async `send_unsequenced`) reject a payload over 65534 bytes with `FrameTooLarge`, queueing nothing: the `u16` length prefix counts the type byte.
-
-After logout, rejected login, heartbeat timeout or end of session the session is closed: `poll` flushes what is still queued (the logout request), then returns `Err(EndOfSession)`. A login timeout is `Err(LoginTimeout)` and drops the unsent login, so the next `poll` returns `Err(EndOfSession)`. A server closing without end of session is `Err(Transport(PeerClosed))`.
-
-## Async session
-
-`connect` completes the login handshake (`LoginRejected` and `LoginTimeout` are errors there). `recv` yields sequenced data and events; `recv_managed` (feature `tokio`) also sends client heartbeats on its own and reports `HeartbeatTimeout`; other runtimes drive `recv`, `next_deadline` and `tick_heartbeat`.
 
 ## Usage
 
@@ -71,6 +57,20 @@ loop {
 
 The client needs no privilege and makes no socket call of its own; it runs wherever its transport does (`transport-socket` covers Linux, macOS and Windows).
 
+## Sync session
+
+`start` queues the login request. Each `poll(now)` resumes pending partial writes, queues a client heartbeat when the send deadline passes (reported as `HeartbeatSent`), then receives and dispatches until it has a message or the socket is drained. It yields sequenced data as `SoupBinMessage::Data` and every lifecycle signal as `SoupBinMessage::Event`: `LoginAccepted`, `LoginRejected`, `HeartbeatReceived`, `HeartbeatSent`, `HeartbeatTimeout`, `EndOfSession`. `Ok(None)` means nothing happened.
+
+A pinned busy-poll loop calls `poll` again at once (see Usage). A parked loop registers the `MioTcp` in a `ReadySet` before `start`, then waits until `next_deadline()` whenever `poll` returns `None`. While writes sit queued under send backpressure, `next_deadline()` leaves out the heartbeat send deadline; writable readiness wakes the loop instead.
+
+`queue_unsequenced` (and async `send_unsequenced`) reject a payload over 65534 bytes with `FrameTooLarge`, queueing nothing: the `u16` length prefix counts the type byte.
+
+After logout, rejected login, heartbeat timeout or end of session the session is closed: `poll` flushes what is still queued (the logout request), then returns `Err(EndOfSession)`. A login timeout is `Err(LoginTimeout)` and drops the unsent login, so the next `poll` returns `Err(EndOfSession)`. A server closing without end of session is `Err(Transport(PeerClosed))`.
+
+## Async session
+
+`connect` completes the login handshake (`LoginRejected` and `LoginTimeout` are errors there). `recv` yields sequenced data and events; `recv_managed` (feature `tokio`) also sends client heartbeats on its own and reports `HeartbeatTimeout`; other runtimes drive `recv`, `next_deadline` and `tick_heartbeat`.
+
 ## Design
 
 Receive lands transport bytes straight into the decode buffer's spare capacity through `StreamRecv::recv_into`, whose `unsafe` trait contract guarantees the returned length was initialised, so the uncompressed stream has one copy and `BytesMut` framing (`split_to`) adds no copy after. The compressed variant reads into a staging buffer, since inflate needs a contiguous compressed chunk, then inflates at most `decode_buf_capacity` bytes per step and dispatches them before the next step; the socket is read again only once staged input and pending inflate output are used up. A high compression ratio (a replay backlog) therefore decodes in full, and a zlib bomb never grows memory past that bound. Outbound bytes queue in one buffer whose front is where a partial write resumes, shared by both drivers.
@@ -88,7 +88,7 @@ specifications from
 [Nasdaq market data specifications](https://data.nasdaq.com/market-data-specifications).
 Spec documents are not redistributed in this repository.
 
-## Building and testing
+## Testing
 
 ```bash
 cargo nextest run -p polaris-client-soupbintcp

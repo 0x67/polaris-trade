@@ -247,7 +247,7 @@ A comparison of two builds starts both with the same small environment, checks t
 
 #### Charts
 
-[[crates/datafeed/examples/plot_nasdaq_pipeline.rs#main]] draws the committed baseline as the two SVG charts in `crates/datafeed/docs/bench/`, which the workspace README shows.
+[[crates/datafeed/examples/plot_nasdaq_pipeline.rs#main]] draws the committed baseline as the two SVG charts in `crates/datafeed/docs/bench/`, which the workspace `BENCHMARKS.md` shows; the workspace README shows the stage latency chart.
 
 The stage latency chart has a p50 bar and a p99 bar per stage, and the percentile chart draws one line per stage through p50, p90, p99 and p999. The example deserializes only the report fields it draws, so `BENCH_METRICS` can point it at a fresh run, and `BENCH_PLOT_DIR` moves the output. One report always renders the same bytes, so the charts are committed, and a baseline refresh redraws them and updates the figures in the README's `## Benchmarks` section in the same change.
 

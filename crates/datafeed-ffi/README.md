@@ -1,4 +1,4 @@
-# datafeed-ffi
+# polaris-datafeed-ffi
 
 Package `polaris-datafeed-ffi` is the C ABI over the `datafeed` library's feed
 session. A host in any language with a C bridge opens a session from a JSON
@@ -15,7 +15,7 @@ the host process.
 
 Architecture notes are in `lat.md/datafeed/c-abi.md` at the repository root.
 
-## Build
+## Building
 
 Commands run from the workspace root.
 
@@ -37,7 +37,7 @@ shared library. Linking the static library also takes the system libraries
 Rust needs, which `cargo rustc -p polaris-datafeed-ffi --profile ffi
 --crate-type staticlib -- --print native-static-libs` lists.
 
-## Use
+## Usage
 
 ```c
 polaris_feed *feed = NULL;
@@ -64,7 +64,7 @@ the next call on the same handle. The header documents every function, the
 threading rule and every status code. The record layouts are in
 `crates/events/include/md_events.h`.
 
-## Tests
+## Testing
 
 ```bash
 cargo nextest run -p polaris-datafeed-ffi
