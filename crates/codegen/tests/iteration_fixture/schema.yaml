@@ -56,6 +56,23 @@ kinds:
     byte_len: 2
     fields:
       - { name: phase, width: 1, class: code }
+  # the price widened in iteration 5
+  - name: Price
+    byte: "P"
+    doc: The reference price of an instrument.
+    layouts:
+      - name: PriceShort
+        until: 4
+        byte_len: 9
+        fields:
+          - { name: price, width: 4, class: u32 }
+          - { name: lots, width: 4, class: u32 }
+      - name: Price
+        since: 5
+        byte_len: 13
+        fields:
+          - { name: price, width: 8, class: u64 }
+          - { name: lots, width: 4, class: u32 }
   # sent in iteration 5 only
   - name: Notice
     byte: "N"

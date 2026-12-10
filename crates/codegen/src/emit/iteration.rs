@@ -7,7 +7,7 @@ use super::{
     naming::{byte_literal, numeric_type_name},
 };
 use crate::schema::{
-    CodeLiteral, CodeValue, Field, IterationRange, Kind, SchemaFile, TypeClass, WireValue,
+    CodeLiteral, CodeValue, Field, IterationRange, Kind, Layout, SchemaFile, TypeClass, WireValue,
 };
 
 /// table of the schema's iterations, oldest first, and the id of the newest.
@@ -147,6 +147,27 @@ fn iteration_pattern(ranges: &[IterationRange]) -> Option<String> {
         });
     }
     Some(parts.join(" | "))
+}
+
+/// the layouts of `kind` that are not its newest, each with the pattern over
+/// `iteration` that selects it. Empty for a kind with one layout. A range with
+/// no lower end starts at 1: an id is never 0, and 0 stands for an unresolved
+/// iteration, which takes the newest layout.
+pub(super) fn older_layouts(kind: &Kind) -> Vec<(String, Layout)> {
+    kind.layouts
+        .iter()
+        .filter(|layout| layout.name != kind.name)
+        .map(|layout| {
+            let pattern = match (layout.range.since, layout.range.until) {
+                (since, None) => format!("{}..", since.unwrap_or(1)),
+                (None, Some(1)) => "1".to_string(),
+                (None, Some(until)) => format!("1..={until}"),
+                (Some(since), Some(until)) if since == until => since.to_string(),
+                (Some(since), Some(until)) => format!("{since}..={until}"),
+            };
+            (pattern, layout.clone())
+        })
+        .collect()
 }
 
 /// constants and the validity check for every field of `fields` that lists

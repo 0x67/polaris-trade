@@ -1,9 +1,14 @@
 //! Naming, formatting, and shared codegen helpers used across emission targets.
 
-use super::{build_kinds, doc_lines, doc_text, iteration::emit_is_live, recv_kinds};
+use super::{
+    build_kinds, doc_lines, doc_text, has_layout_choice,
+    iteration::{emit_is_live, older_layouts},
+    newest_len, recv_kinds,
+};
 use crate::schema::{AppendageTag, Field, Kind, SchemaFile, TypeClass};
 
-/// `message_type.rs` body: enum + `from_byte`/`as_byte` + `BYTE_LEN` table + `is_live`.
+/// `message_type.rs` body: enum + `from_byte`/`as_byte` + `BYTE_LEN` table + `is_live`,
+/// and `byte_len_at` when a kind has more than one layout.
 /// Shape mirrors `itch-parse-spike/crates/itch-v1/src/message_type.rs`.
 pub(super) fn emit_message_type(s: &SchemaFile, header: &str) -> String {
     let mut out = header.to_string();
@@ -91,8 +96,7 @@ pub(super) fn emit_message_type(s: &SchemaFile, header: &str) -> String {
                 kind.name
             ));
         } else {
-            // validate() guarantees fixed kinds carry byte_len; 0 fallback never reached.
-            let len = kind.byte_len.unwrap_or(0);
+            let len = newest_len(kind);
             out.push_str(&format!(
                 "    table[{} as usize] = nz({len});\n",
                 byte_literal(kind.byte)
@@ -100,6 +104,25 @@ pub(super) fn emit_message_type(s: &SchemaFile, header: &str) -> String {
         }
     }
     out.push_str("    table\n}\n\n");
+
+    if has_layout_choice(s) {
+        out.push_str(
+            "/// fixed wire size of `msg_type` under `iteration`: `BYTE_LEN`, except that a\n\
+             /// kind with several layouts answers for the layout `iteration` uses. An id no\n\
+             /// older layout names, 0 included, takes the newest.\n",
+        );
+        out.push_str("pub const fn byte_len_at(msg_type: u8, iteration: u8) -> Option<NonZeroU16> {\n    match (msg_type, iteration) {\n");
+        for kind in recv.iter().copied() {
+            for (pattern, layout) in older_layouts(kind) {
+                out.push_str(&format!(
+                    "        ({}, {pattern}) => nz({}),\n",
+                    byte_literal(kind.byte),
+                    layout.byte_len
+                ));
+            }
+        }
+        out.push_str("        _ => BYTE_LEN[msg_type as usize],\n    }\n}\n\n");
+    }
 
     out.push_str(&emit_is_live(&recv));
 
@@ -250,8 +273,13 @@ pub(super) fn emit_mod_rs(s: &SchemaFile, ns: &str, header: &str) -> String {
     mod_decls.push("dispatch");
     mod_decls.push("iterations");
 
+    let has_layouts = has_layout_choice(s);
     let mut reexport_lines = vec![
-        "pub use message_type::{MessageType, BYTE_LEN, is_live};",
+        if has_layouts {
+            "pub use message_type::{MessageType, BYTE_LEN, byte_len_at, is_live};"
+        } else {
+            "pub use message_type::{MessageType, BYTE_LEN, is_live};"
+        },
         "pub use view::*;",
     ];
     if has_appendage {
@@ -260,7 +288,11 @@ pub(super) fn emit_mod_rs(s: &SchemaFile, ns: &str, header: &str) -> String {
     if has_build {
         reexport_lines.push("pub use build::*;");
     }
-    reexport_lines.push("pub use dispatch::{HotVisitor, parse_match, parse_lut, build_lut};");
+    reexport_lines.push(if has_layouts {
+        "pub use dispatch::{HotVisitor, parse_match, parse_match_at, parse_lut, build_lut};"
+    } else {
+        "pub use dispatch::{HotVisitor, parse_match, parse_lut, build_lut};"
+    });
     reexport_lines.push("pub use iterations::{ITERATIONS, LATEST};");
 
     for m in mod_decls {

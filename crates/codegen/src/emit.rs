@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::schema::{Direction, Endianness, Kind, SchemaError, SchemaFile, visitor_method};
+use crate::schema::{
+    Direction, Endianness, IterationRange, Kind, SchemaError, SchemaFile, visitor_method,
+};
 
 mod bench;
 mod build;
@@ -74,6 +76,64 @@ fn build_kinds(s: &SchemaFile) -> Vec<&Kind> {
         .collect()
 }
 
+/// true when a kind has more than one layout, which is when the generated
+/// module gets `parse_match_at` and `byte_len_at`.
+fn has_layout_choice(s: &SchemaFile) -> bool {
+    s.kinds.iter().any(|kind| kind.layouts.len() > 1)
+}
+
+/// `kind` once per fixed layout, each as a kind of its own: the layout's name,
+/// length and fields under the kind's byte. A kind written without `layouts`
+/// comes back unchanged, and a variable kind gives none.
+fn layouts_as_kinds(kind: &Kind) -> Vec<Kind> {
+    let several = kind.layouts.len() > 1;
+    kind.layouts_resolved()
+        .into_iter()
+        .map(|layout| Kind {
+            doc: if several {
+                Some(layout_doc(kind, layout.range))
+            } else {
+                kind.doc.clone()
+            },
+            name: layout.name,
+            byte_len: Some(layout.byte_len),
+            fields: layout.fields,
+            layouts: Vec::new(),
+            ..kind.clone()
+        })
+        .collect()
+}
+
+/// the kind's doc followed by which iterations the layout in `range` serves.
+fn layout_doc(kind: &Kind, range: IterationRange) -> String {
+    let served = match (range.since, range.until) {
+        (None, None) => "every iteration".to_string(),
+        (Some(since), None) => format!("iteration {since} and later"),
+        (None, Some(until)) => format!("iterations up to {until}"),
+        (Some(since), Some(until)) if since == until => format!("iteration {since}"),
+        (Some(since), Some(until)) => format!("iterations {since} to {until}"),
+    };
+    let own = doc_text(&kind.doc).map_or(String::new(), |doc| format!("{}\n\n", doc.trim_end()));
+    format!("{own}The `{}` layout of {served}.", kind.name)
+}
+
+/// every fixed layout of the recv kinds, in schema order (see `layouts_as_kinds`).
+fn recv_layouts(s: &SchemaFile) -> Vec<Kind> {
+    recv_kinds(s)
+        .into_iter()
+        .flat_map(layouts_as_kinds)
+        .collect()
+}
+
+/// wire length of the kind's newest layout, the one named after the kind.
+/// validate() gives every fixed kind one; 0 fallback never reached.
+fn newest_len(kind: &Kind) -> u16 {
+    kind.layouts_resolved()
+        .iter()
+        .find(|layout| layout.name == kind.name)
+        .map_or(0, |layout| layout.byte_len)
+}
+
 /// generate every file this schema produces. Pure: validates, then emits text, no IO.
 /// Every path sits under `crate_dir`, the venue crate's repo-relative directory; the
 /// caller owns layout (see `cli::venue_crate_dir`).
@@ -88,12 +148,16 @@ pub fn generate(
     if s.endianness == Endianness::Le {
         return Err(SchemaError::LeUnimplemented);
     }
-    // every emitter below reads `fields` and `byte_len`, which a kind with
-    // layouts leaves empty; refuse it here until the views are emitted per layout.
-    if let Some(kind) = s.kinds.iter().find(|kind| !kind.layouts.is_empty()) {
+    // An order-entry session is live and runs the newest iteration, so its
+    // builders and parity baseline have one layout per kind. The emitters for
+    // a schema with directions read `fields` and `byte_len`, which `layouts`
+    // leaves empty.
+    if is_directional(s)
+        && let Some(kind) = s.kinds.iter().find(|kind| !kind.layouts.is_empty())
+    {
         return Err(SchemaError::LayoutInvalid {
             kind: kind.name.clone(),
-            detail: "generation of a kind with layouts is not implemented".to_string(),
+            detail: "layouts in a schema with directions are not implemented".to_string(),
         });
     }
 
@@ -114,11 +178,11 @@ pub fn generate(
         },
     ];
 
-    for kind in recv_kinds(s).into_iter().filter(|k| !k.variable) {
+    for kind in recv_layouts(s) {
         let method = visitor_method(&kind.name);
         files.push(GeneratedFile {
             rel_path: view_dir.join(format!("{method}.rs")),
-            contents: emit_view_kind(kind, s.endianness, &header),
+            contents: emit_view_kind(&kind, s.endianness, &header),
         });
     }
 

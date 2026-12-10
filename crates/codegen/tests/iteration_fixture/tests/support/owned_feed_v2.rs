@@ -13,12 +13,58 @@ pub fn decode_owned(msg_type: u8, data: &[u8]) -> Option<OwnedMessage> {
     }
 }
 
+/// `decode_owned` for a kind whose layout depends on the iteration. `P` Price
+/// carried a 4-byte price up to iteration 4 and carries 8 bytes from 5 on.
+pub fn decode_owned_at(iteration: u8, msg_type: u8, data: &[u8]) -> Option<OwnedMessage> {
+    match (msg_type, iteration) {
+        (b'P', ..=4) => Some(OwnedMessage::PriceShort(PriceShortOwned::decode(data))),
+        (b'P', _) => Some(OwnedMessage::Price(PriceOwned::decode(data))),
+        _ => decode_owned(msg_type, data),
+    }
+}
+
 /// owned message, one variant per fixed kind of the fixture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnedMessage {
     Quote(QuoteOwned),
     Halt(HaltOwned),
     Auction(AuctionOwned),
+    PriceShort(PriceShortOwned),
+    Price(PriceOwned),
+}
+
+/// `P` Price up to iteration 4, 9B.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PriceShortOwned {
+    pub price: u32,
+    pub lots: u32,
+}
+
+impl PriceShortOwned {
+    fn decode(data: &[u8]) -> Self {
+        assert_eq!(data.len(), 9, "PriceShort wire row wrong length");
+        Self {
+            price: u32::from_be_bytes(data[1..5].try_into().unwrap()),
+            lots: u32::from_be_bytes(data[5..9].try_into().unwrap()),
+        }
+    }
+}
+
+/// `P` Price from iteration 5 on, 13B.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PriceOwned {
+    pub price: u64,
+    pub lots: u32,
+}
+
+impl PriceOwned {
+    fn decode(data: &[u8]) -> Self {
+        assert_eq!(data.len(), 13, "Price wire row wrong length");
+        Self {
+            price: u64::from_be_bytes(data[1..9].try_into().unwrap()),
+            lots: u32::from_be_bytes(data[9..13].try_into().unwrap()),
+        }
+    }
 }
 
 /// `Q` Quote, 11B.
