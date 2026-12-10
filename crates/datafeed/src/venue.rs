@@ -8,6 +8,7 @@ use std::fmt;
 use md_pipeline::{
     ClosureModel, DynAdapter, RollModel, SessionModel, StreamId, VenueAdapter, VenueId,
 };
+pub use proto_common::Iteration;
 use proto_nasdaq::adapter::{self as nasdaq, NasdaqAdapter};
 use serde::{Serialize, Serializer};
 
@@ -47,6 +48,13 @@ pub struct VenueDescriptor {
     /// stream. NASDAQ TotalView publishes over MoldUDP64, which has no live
     /// source here.
     pub soupbin_live: bool,
+    /// Revisions of the venue's document inside this protocol major, oldest
+    /// first and never empty. A live session speaks the last one.
+    pub iterations: &'static [Iteration],
+    /// Whether the stream carries that message type byte in that iteration,
+    /// as `(stream, msg_type, iteration)`. `None` when every iteration has
+    /// the same message types.
+    pub is_live: Option<fn(StreamId, u8, u8) -> bool>,
     /// Builds the venue's adapter, once per session and again when a live
     /// reconnect replays from sequence 1.
     pub make: &'static MakeAdapter,
@@ -84,6 +92,8 @@ pub const NASDAQ: VenueDescriptor = VenueDescriptor {
     },
     streams: &[StreamId(0)],
     soupbin_live: false,
+    iterations: proto_nasdaq::itch_v5::ITERATIONS,
+    is_live: None,
     make: &make_nasdaq,
 };
 
@@ -115,9 +125,14 @@ impl VenueRegistry {
     /// # Errors
     ///
     /// [`ConfigError::DuplicateVenue`] when a registered venue has that name.
+    /// [`ConfigError::VenueWithoutIterations`] when its iteration table is
+    /// empty.
     pub fn register(&mut self, venue: &'static VenueDescriptor) -> Result<(), ConfigError> {
         if self.0.iter().any(|known| known.name == venue.name) {
             return Err(ConfigError::DuplicateVenue { name: venue.name });
+        }
+        if venue.iterations.is_empty() {
+            return Err(ConfigError::VenueWithoutIterations { name: venue.name });
         }
         self.0.push(venue);
         Ok(())
@@ -168,6 +183,27 @@ mod tests {
         let config = DatafeedConfig::from_json(&config_json("test-nasdaq-next"), venues)
             .expect("the registered name resolves");
         assert_eq!(config.venue.name, NASDAQ_NEXT.name);
+    }
+
+    // A session resolves its revision from this table, and a live one takes
+    // the last entry, so a venue with an empty table could not start.
+    #[test]
+    fn registry_rejects_empty_iteration_table() {
+        static NO_ITERATIONS: VenueDescriptor = VenueDescriptor {
+            name: "test-no-iterations",
+            iterations: &[],
+            ..NASDAQ
+        };
+
+        let mut venues = VenueRegistry::default();
+        let err = venues
+            .register(&NO_ITERATIONS)
+            .expect_err("an empty table is refused");
+        assert!(
+            matches!(err, ConfigError::VenueWithoutIterations { name } if name == NO_ITERATIONS.name),
+            "got: {err}"
+        );
+        assert!(venues.find(NO_ITERATIONS.name).is_err());
     }
 
     // The tap windows on the descriptor's session and dispatch reads its streams,

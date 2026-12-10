@@ -71,6 +71,8 @@ pub enum ConfigError {
     },
     #[error("venue {name:?} is already registered")]
     DuplicateVenue { name: &'static str },
+    #[error("venue {name:?} lists no document iteration")]
+    VenueWithoutIterations { name: &'static str },
     #[error(
         "config venue {venue:?} is not {declared:?}, the venue of its plugin {}",
         path.display()
