@@ -10,6 +10,7 @@ use crate::schema::{Direction, Endianness, Kind, SchemaError, SchemaFile, visito
 mod bench;
 mod build;
 mod dispatch;
+mod iteration;
 mod naming;
 mod parity;
 mod view;
@@ -17,6 +18,7 @@ mod view;
 use bench::emit_bench_stubs;
 use build::{emit_build_kind, emit_build_mod};
 use dispatch::emit_dispatch;
+use iteration::emit_iterations;
 use naming::{emit_appendage, emit_message_type, emit_mod_rs, to_hex};
 use parity::emit_parity_tests;
 use view::{emit_view_kind, emit_view_mod};
@@ -146,6 +148,10 @@ pub fn generate(
     files.push(GeneratedFile {
         rel_path: ns_dir.join("dispatch.rs"),
         contents: emit_dispatch(s, &header),
+    });
+    files.push(GeneratedFile {
+        rel_path: ns_dir.join("iterations.rs"),
+        contents: emit_iterations(s, &header),
     });
     files.push(GeneratedFile {
         rel_path: ns_dir.join("mod.rs"),

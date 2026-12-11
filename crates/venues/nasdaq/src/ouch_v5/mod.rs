@@ -8,9 +8,11 @@ pub mod view;
 pub mod appendage;
 pub mod build;
 pub mod dispatch;
+pub mod iterations;
 
 pub use message_type::{MessageType, BYTE_LEN};
 pub use view::*;
 pub use appendage::{AppendageTag, TagIter};
 pub use build::*;
 pub use dispatch::{HotVisitor, parse_match, parse_lut, build_lut};
+pub use iterations::{ITERATIONS, LATEST};
