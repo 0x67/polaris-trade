@@ -4,11 +4,12 @@ use std::path::Path;
 
 use proto_codegen::{
     emit::generate,
-    schema::{Endianness, Field, Kind, SchemaFile, TypeClass},
+    schema::{Endianness, Field, IterationRange, Kind, SchemaFile, TypeClass},
 };
 
 fn toy_schema() -> SchemaFile {
     SchemaFile {
+        iterations: Vec::new(),
         venue: "toyv".to_string(),
         protocol: "toyp".to_string(),
         doc_version: "1.0.0".to_string(),
@@ -20,23 +21,26 @@ fn toy_schema() -> SchemaFile {
                 byte: b'M',
                 byte_len: Some(9),
                 variable: false,
-                since: None,
+                range: IterationRange::default(),
                 defect: None,
                 doc: None,
                 fields: vec![
                     Field {
+                        values: Vec::new(),
                         name: "seq".to_string(),
                         width: 4,
                         class: TypeClass::U32,
                         doc: None,
                     },
                     Field {
+                        values: Vec::new(),
                         name: "flag".to_string(),
                         width: 1,
                         class: TypeClass::Code,
                         doc: None,
                     },
                     Field {
+                        values: Vec::new(),
                         name: "tag".to_string(),
                         width: 3,
                         class: TypeClass::Alpha,
@@ -52,7 +56,7 @@ fn toy_schema() -> SchemaFile {
                 byte: b'N',
                 byte_len: None,
                 variable: true,
-                since: None,
+                range: IterationRange::default(),
                 defect: None,
                 doc: None,
                 fields: Vec::new(),

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     cli::venue_crate_dir,
-    schema::{AppendageTag, Field, Kind, TypeClass},
+    schema::{AppendageTag, Field, IterationRange, Kind, TypeClass},
 };
 
 /// crate dir the toy schemas generate into; tests locate files by suffix, not by it.
@@ -15,6 +15,7 @@ fn toy_schema(
     kinds: Vec<Kind>,
 ) -> SchemaFile {
     SchemaFile {
+        iterations: Vec::new(),
         venue: venue.to_string(),
         protocol: protocol.to_string(),
         doc_version: doc_version.to_string(),
@@ -27,6 +28,7 @@ fn toy_schema(
 
 fn code_field(name: &str) -> Field {
     Field {
+        values: Vec::new(),
         name: name.to_string(),
         width: 1,
         class: TypeClass::Code,
@@ -40,7 +42,7 @@ fn fixed_kind(name: &str, byte: u8, byte_len: u16, fields: Vec<Field>) -> Kind {
         byte,
         byte_len: Some(byte_len),
         variable: false,
-        since: None,
+        range: IterationRange::default(),
         defect: None,
         doc: None,
         direction: None,
@@ -56,7 +58,7 @@ fn variable_kind(name: &str, byte: u8) -> Kind {
         byte,
         byte_len: None,
         variable: true,
-        since: None,
+        range: IterationRange::default(),
         defect: None,
         doc: None,
         direction: None,
@@ -71,8 +73,7 @@ fn with_doc(mut kind: Kind, doc: &str) -> Kind {
     kind
 }
 
-fn with_meta(mut kind: Kind, since: &str, defect: &str) -> Kind {
-    kind.since = Some(since.to_string());
+fn with_defect(mut kind: Kind, defect: &str) -> Kind {
     kind.defect = Some(defect.to_string());
     kind
 }
@@ -102,6 +103,7 @@ fn toy_appendage_tag(tag: u8, name: &str, width: u16, class: TypeClass) -> Appen
 /// for direction/appendage tests that must not touch every other `toy_schema` call site.
 fn directional_toy_schema(kinds: Vec<Kind>, appendage_tags: Vec<AppendageTag>) -> SchemaFile {
     SchemaFile {
+        iterations: Vec::new(),
         venue: "toyv".to_string(),
         protocol: "toyp".to_string(),
         doc_version: "1.0.0".to_string(),
@@ -126,6 +128,7 @@ fn toy_schema_full() -> SchemaFile {
                 16,
                 vec![
                     Field {
+                        values: Vec::new(),
                         name: "seq".to_string(),
                         width: 4,
                         class: TypeClass::U32,
@@ -133,12 +136,14 @@ fn toy_schema_full() -> SchemaFile {
                     },
                     code_field("side"),
                     Field {
+                        values: Vec::new(),
                         name: "symbol".to_string(),
                         width: 8,
                         class: TypeClass::Alpha,
                         doc: None,
                     },
                     Field {
+                        values: Vec::new(),
                         name: "qty".to_string(),
                         width: 2,
                         class: TypeClass::U16,
@@ -298,30 +303,35 @@ fn view_accessor_offsets_accumulate() {
             21,
             vec![
                 Field {
+                    values: Vec::new(),
                     name: "seq".to_string(),
                     width: 4,
                     class: TypeClass::U32,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "big".to_string(),
                     width: 8,
                     class: TypeClass::I64,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "flag".to_string(),
                     width: 1,
                     class: TypeClass::Code,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "tag".to_string(),
                     width: 3,
                     class: TypeClass::Alpha,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "tail".to_string(),
                     width: 4,
                     class: TypeClass::I32,
@@ -403,42 +413,49 @@ fn parse_shape_matches_spike() {
             31,
             vec![
                 Field {
+                    values: Vec::new(),
                     name: "elapsed_nanos".to_string(),
                     width: 4,
                     class: TypeClass::U32,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "order_number".to_string(),
                     width: 8,
                     class: TypeClass::I64,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "order_verb".to_string(),
                     width: 1,
                     class: TypeClass::Code,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "quantity".to_string(),
                     width: 8,
                     class: TypeClass::I64,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "orderbook".to_string(),
                     width: 4,
                     class: TypeClass::I32,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "price".to_string(),
                     width: 4,
                     class: TypeClass::I32,
                     doc: None,
                 },
                 Field {
+                    values: Vec::new(),
                     name: "domicile".to_string(),
                     width: 1,
                     class: TypeClass::Code,
@@ -622,6 +639,7 @@ fn bench_i64_field_folds_without_cast() {
             b'B',
             9,
             vec![Field {
+                values: Vec::new(),
                 name: "order_number".to_string(),
                 width: 8,
                 class: TypeClass::I64,
@@ -845,12 +863,14 @@ fn field_doc_on_accessor() {
         13,
         vec![
             Field {
+                values: Vec::new(),
                 name: "seq".to_string(),
                 width: 4,
                 class: TypeClass::U32,
                 doc: Some("sequence number, wraps at u32::MAX".to_string()),
             },
             Field {
+                values: Vec::new(),
                 name: "symbol".to_string(),
                 width: 8,
                 class: TypeClass::Alpha,
@@ -916,6 +936,7 @@ fn u48_toy_schema() -> SchemaFile {
             8,
             vec![
                 Field {
+                    values: Vec::new(),
                     name: "timestamp".to_string(),
                     width: 6,
                     class: TypeClass::U48,
@@ -982,22 +1003,13 @@ fn u48_bench_default_fold() {
 }
 
 #[test]
-fn since_defect_never_emitted() {
+fn defect_never_emitted() {
     let marker = "internal issue 9142 duplicate seq on replay";
-    let kind = with_meta(
-        fixed_kind("Alpha", b'A', 2, vec![code_field("v")]),
-        "9.9.9",
-        marker,
-    );
+    let kind = with_defect(fixed_kind("Alpha", b'A', 2, vec![code_field("v")]), marker);
     let schema = toy_schema("toyv", "toyp", "1.0.0", Endianness::Be, vec![kind]);
     let files = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
 
     for f in &files {
-        assert!(
-            !f.contents.contains("9.9.9"),
-            "since leaked in {:?}",
-            f.rel_path
-        );
         assert!(
             !f.contents.contains(marker),
             "defect leaked in {:?}",
@@ -1220,6 +1232,7 @@ fn to_exchange_appendage_parity_has_base_and_full_variants() {
         b'O',
         7,
         vec![Field {
+            values: Vec::new(),
             name: "seq".to_string(),
             width: 4,
             class: TypeClass::U32,
@@ -1263,6 +1276,7 @@ fn to_exchange_builder_parity_drives_every_setter() {
         7,
         vec![
             Field {
+                values: Vec::new(),
                 name: "user_ref_num".to_string(),
                 width: 4,
                 class: TypeClass::U32,
@@ -1270,6 +1284,7 @@ fn to_exchange_builder_parity_drives_every_setter() {
             },
             code_field("side"),
             Field {
+                values: Vec::new(),
                 name: "qty".to_string(),
                 width: 1,
                 class: TypeClass::U8,
@@ -1306,6 +1321,7 @@ fn directional_parity_and_bench_no_banned_tokens() {
         b'O',
         7,
         vec![Field {
+            values: Vec::new(),
             name: "seq".to_string(),
             width: 4,
             class: TypeClass::U32,
@@ -1333,6 +1349,7 @@ fn appendage_kind(name: &str, byte: u8, optional: bool) -> Kind {
                 byte,
                 7,
                 vec![Field {
+                    values: Vec::new(),
                     name: "seq".to_string(),
                     width: 4,
                     class: TypeClass::U32,
@@ -1574,6 +1591,7 @@ fn build_emission_basic_shape() {
         7,
         vec![
             Field {
+                values: Vec::new(),
                 name: "user_ref_num".to_string(),
                 width: 4,
                 class: TypeClass::U32,
@@ -1581,6 +1599,7 @@ fn build_emission_basic_shape() {
             },
             code_field("side"),
             Field {
+                values: Vec::new(),
                 name: "qty".to_string(),
                 width: 1,
                 class: TypeClass::U8,
@@ -1663,6 +1682,7 @@ fn alpha_setter_space_pads_and_truncates_in_release() {
         b'O',
         9,
         vec![Field {
+            values: Vec::new(),
             name: "symbol".to_string(),
             width: 8,
             class: TypeClass::Alpha,
@@ -1700,6 +1720,7 @@ fn u48_setter_writes_low_six_bytes_with_overflow_guard() {
         b'Z',
         7,
         vec![Field {
+            values: Vec::new(),
             name: "timestamp".to_string(),
             width: 6,
             class: TypeClass::U48,
@@ -1732,6 +1753,7 @@ fn build_appendage_kind_has_scoped_append_methods() {
         toy_appendage_tag(2, "min_qty", 4, TypeClass::U32),
     ];
     let seq_field = || Field {
+        values: Vec::new(),
         name: "seq".to_string(),
         width: 4,
         class: TypeClass::U32,
@@ -1868,6 +1890,7 @@ fn build_output_no_banned_tokens() {
         b'O',
         7,
         vec![Field {
+            values: Vec::new(),
             name: "seq".to_string(),
             width: 4,
             class: TypeClass::U32,
