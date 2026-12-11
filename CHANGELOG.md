@@ -2,6 +2,13 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.10.1](https://github.com/0x67/polaris-trade/compare/v0.10.0...v0.10.1) (2026-12-11)
+
+
+### Bug fixes
+
+* **codegen:** write consecutive field values as a range in the value check ([#93](https://github.com/0x67/polaris-trade/issues/93)) ([f916030](https://github.com/0x67/polaris-trade/commit/f91603000819bae5c88a0d9c0f5ff63d0c5ef095))
+
 ## [0.10.0](https://github.com/0x67/polaris-trade/compare/v0.9.0...v0.10.0) (2026-12-11)
 
 
