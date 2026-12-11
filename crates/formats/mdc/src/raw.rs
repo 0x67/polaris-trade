@@ -129,6 +129,7 @@ mod tests {
             date: 20260712,
             schema: 1,
             feed: 1,
+            iteration: crate::ITERATION_UNSPECIFIED,
         };
         let mut writer = RawWriter::new(Vec::new(), meta).expect("open writer");
         writer.write_row(10, 100, b"hello").expect("row 1");
@@ -166,6 +167,7 @@ mod tests {
             date: 20260101,
             schema: 1,
             feed: crate::FEED_UNSPECIFIED,
+            iteration: crate::ITERATION_UNSPECIFIED,
         };
         let writer = RawWriter::new(Vec::new(), meta).expect("open writer");
         let bytes = writer.finish().expect("finish empty");
@@ -182,6 +184,7 @@ mod tests {
             date: 20260712,
             schema: 1,
             feed: 1,
+            iteration: crate::ITERATION_UNSPECIFIED,
         };
         let mut bytes = Vec::new();
         write_header(&mut bytes, meta).expect("header");
@@ -206,6 +209,7 @@ mod tests {
             date: 20260712,
             schema: 1,
             feed: 1,
+            iteration: crate::ITERATION_UNSPECIFIED,
         };
         let mut writer = RawWriter::new(Vec::new(), meta).expect("open writer");
         writer.write_row(1, 10, b"before").expect("row before");

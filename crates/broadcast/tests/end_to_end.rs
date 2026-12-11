@@ -82,6 +82,7 @@ fn capture(rows: &[(u16, &[u8])]) -> Vec<u8> {
         date: 20_260_105,
         schema: 1,
         feed: 0,
+        iteration: md_capture::ITERATION_UNSPECIFIED,
     };
     let mut writer = RawWriter::new(Vec::new(), meta).expect("capture header");
     for (stream, payload) in rows {

@@ -611,6 +611,7 @@ fn replay_to_dir(dir: &Path, interval_ns: u64) {
         date: 20260521,
         schema: 1,
         feed: NASDAQ.feed_id,
+        iteration: md_capture::ITERATION_UNSPECIFIED,
     };
     let mut tap = MdCaptureTap::new(dir.to_path_buf(), &NASDAQ, meta, interval_ns);
     let mut adapter = nasdaq_adapter();

@@ -204,11 +204,10 @@ fn fail_on_retained_capture_error(
     }
 }
 
-/// Read the venue, date, and feed from an MDC1 capture header without decoding
-/// the zstd body, returning `None` when `path` is not a capture container (other
-/// replay formats carry no such header). Mirrors the header layout that
-/// `md_capture::read_header` parses (see polaris crates/formats/mdc).
-pub(crate) fn peek_capture_meta(path: &Path) -> Option<(u16, u32, u8)> {
+/// Read an MDC1 capture header without decoding the zstd body, returning `None`
+/// when `path` is not a capture container (other replay formats carry no such
+/// header).
+pub(crate) fn peek_capture_meta(path: &Path) -> Option<md_capture::CaptureMeta> {
     // Best effort: an unreadable path yields no meta here, and the real
     // container open downstream reports the io error (or the eager/format
     // rejection) with its own message.
@@ -218,21 +217,10 @@ pub(crate) fn peek_capture_meta(path: &Path) -> Option<(u16, u32, u8)> {
     }
 }
 
-// header = "MDC1" magic + venue:u16 LE + date:u32 LE + schema:u16 LE + kind:u8
-// + feed:u8 + pad. A non-MDC1 or too-short file is not a capture, so returns
-// None rather than erroring; the real reader later rejects a genuinely bad one.
-fn peek_capture_header<R: Read>(mut reader: R) -> Option<(u16, u32, u8)> {
-    let mut header = [0u8; 16];
-    if reader.read_exact(&mut header).is_err() {
-        return None;
-    }
-    if &header[0..4] != b"MDC1" {
-        return None;
-    }
-    let venue = u16::from_le_bytes([header[4], header[5]]);
-    let date = u32::from_le_bytes([header[6], header[7], header[8], header[9]]);
-    let feed = header[13];
-    Some((venue, date, feed))
+// A non-MDC1 or too-short file is not a capture, so returns None rather than
+// erroring; the real reader later rejects a genuinely bad one.
+fn peek_capture_header<R: Read>(mut reader: R) -> Option<md_capture::CaptureMeta> {
+    md_capture::read_header(&mut reader).ok()
 }
 
 fn resolve_container(
@@ -419,12 +407,10 @@ mod tests {
         }
     }
 
-    // The header peek recovers the venue, date, and feed md_capture actually
-    // wrote, and returns None for a buffer that is not an MDC1 capture. Building
-    // the header through md_capture's own writer keeps the peek honest against
-    // the real container layout: a format change breaks this test.
+    // The header peek recovers the header md_capture actually wrote, and
+    // returns None for a buffer that is not an MDC1 capture.
     #[test]
-    fn peek_capture_meta_reads_header_venue_date_and_feed() {
+    fn peek_capture_header_reads_a_capture_and_skips_other_files() {
         use super::peek_capture_header;
 
         let meta = md_capture::CaptureMeta {
@@ -432,14 +418,12 @@ mod tests {
             date: 20260521,
             schema: 1,
             feed: proto_nasdaq::FEED_NASDAQ,
+            iteration: 3,
         };
         let writer = md_capture::RawWriter::new(Vec::new(), meta).expect("open raw capture writer");
         let bytes = writer.finish().expect("finish capture writer");
 
-        assert_eq!(
-            peek_capture_header(std::io::Cursor::new(bytes)),
-            Some((7, 20260521, proto_nasdaq::FEED_NASDAQ)),
-        );
+        assert_eq!(peek_capture_header(std::io::Cursor::new(bytes)), Some(meta),);
         assert_eq!(
             peek_capture_header(std::io::Cursor::new(b"not-a-capture".to_vec())),
             None,
@@ -514,6 +498,7 @@ mod tests {
             date: 20260521,
             schema: 1,
             feed: proto_nasdaq::FEED_NASDAQ,
+            iteration: md_capture::ITERATION_UNSPECIFIED,
         };
         // rows received just after the header date's New York midnight
         let open = NASDAQ
@@ -588,6 +573,7 @@ mod tests {
             date: 20260521,
             schema: 1,
             feed: proto_nasdaq::FEED_NASDAQ,
+            iteration: md_capture::ITERATION_UNSPECIFIED,
         };
         let mut writer =
             md_capture::RawWriter::new(Vec::new(), meta).expect("open raw capture writer");

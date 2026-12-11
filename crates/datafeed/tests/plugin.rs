@@ -49,6 +49,7 @@ fn stream_1_capture(name: &str, venue: u16) -> PathBuf {
         date: 20260521,
         schema: 1,
         feed: 200, // the feed id that plugin declares
+        iteration: md_capture::ITERATION_UNSPECIFIED,
     };
     let mut writer = md_capture::RawWriter::new(Vec::new(), meta).expect("open capture writer");
     writer.write_row(1, 0, b"frame").expect("write capture row");
