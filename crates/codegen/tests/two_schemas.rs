@@ -24,6 +24,7 @@ fn toy_schema(protocol: &str) -> SchemaFile {
             byte_len: Some(2),
             variable: false,
             range: IterationRange::default(),
+            layouts: Vec::new(),
             defect: None,
             doc: None,
             fields: vec![Field {

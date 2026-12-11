@@ -86,6 +86,14 @@ pub fn generate(
     if s.endianness == Endianness::Le {
         return Err(SchemaError::LeUnimplemented);
     }
+    // every emitter below reads `fields` and `byte_len`, which a kind with
+    // layouts leaves empty; refuse it here until the views are emitted per layout.
+    if let Some(kind) = s.kinds.iter().find(|kind| !kind.layouts.is_empty()) {
+        return Err(SchemaError::LayoutInvalid {
+            kind: kind.name.clone(),
+            detail: "generation of a kind with layouts is not implemented".to_string(),
+        });
+    }
 
     let ns = module_name(s)?;
     let hash = to_hex(&Sha256::digest(schema_bytes));

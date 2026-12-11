@@ -2,6 +2,8 @@
 //! the ranges that refer to it, the values a field enumerates, and the rules
 //! that keep the three consistent.
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 
 use super::{Field, Kind, SchemaError, SchemaFile, TypeClass, banned_doc_token, is_snake_ident};
@@ -59,6 +61,18 @@ pub struct CodeValue {
     pub range: IterationRange,
     /// venue-doc prose for this value.
     pub doc: Option<String>,
+}
+
+/// One fixed layout of a kind, for the iterations in `range`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Layout {
+    /// PascalCase name of the generated view. The layout that covers the newest
+    /// iteration has the kind's own name.
+    pub name: String,
+    #[serde(flatten)]
+    pub range: IterationRange,
+    pub byte_len: u16,
+    pub fields: Vec<Field>,
 }
 
 impl CodeLiteral {
@@ -202,11 +216,11 @@ pub(super) fn validate_range(
 /// neither its wire value nor its name with another value in any iteration.
 pub(super) fn validate_values(
     schema: &SchemaFile,
-    kind: &Kind,
+    kind: &str,
     field: &Field,
 ) -> Result<(), SchemaError> {
     let value_invalid = |detail: String| SchemaError::ValueInvalid {
-        kind: kind.name.clone(),
+        kind: kind.to_string(),
         field: field.name.clone(),
         detail,
     };
@@ -224,16 +238,13 @@ pub(super) fn validate_values(
             && let Some(token) = banned_doc_token(doc)
         {
             return Err(SchemaError::DocBannedToken {
-                kind: kind.name.clone(),
+                kind: kind.to_string(),
                 field: Some(format!("{} value {}", field.name, value.name)),
                 token,
             });
         }
         validate_range(&schema.iterations, value.range, || {
-            format!(
-                "kind {} field {} value {}",
-                kind.name, field.name, value.name
-            )
+            format!("kind {kind} field {} value {}", field.name, value.name)
         })?;
         let wire = value
             .value
@@ -249,7 +260,7 @@ pub(super) fn validate_values(
                 .find(|decl| value.range.contains(decl.id) && other.range.contains(decl.id));
             if let Some(shared) = shared {
                 return Err(SchemaError::ValueClashInIteration {
-                    kind: kind.name.clone(),
+                    kind: kind.to_string(),
                     field: field.name.clone(),
                     values: format!("{}, {}", other.name, value.name),
                     iteration: shared.id,
@@ -257,6 +268,90 @@ pub(super) fn validate_values(
             }
         }
         seen.push((wire, value));
+    }
+    Ok(())
+}
+
+/// the layouts of `kind` replace `fields` and `byte_len`, and exactly one of
+/// them covers each iteration the kind exists in. The one that covers the
+/// newest such iteration has the kind's name, so the newest view keeps the
+/// type name a kind with one layout has.
+pub(super) fn validate_layouts(schema: &SchemaFile, kind: &Kind) -> Result<(), SchemaError> {
+    let invalid = |detail: String| SchemaError::LayoutInvalid {
+        kind: kind.name.clone(),
+        detail,
+    };
+    if kind.byte_len.is_some() || !kind.fields.is_empty() {
+        return Err(invalid(
+            "a kind has fields with byte_len, or layouts, never both".to_string(),
+        ));
+    }
+    if !kind.appendage.is_empty() {
+        return Err(invalid(
+            "layouts are not supported on a kind with an appendage".to_string(),
+        ));
+    }
+    if schema.iterations.is_empty() {
+        return Err(invalid(
+            "layouts need the schema to declare iterations".to_string(),
+        ));
+    }
+
+    let mut names: HashSet<&str> = HashSet::new();
+    for layout in &kind.layouts {
+        if !names.insert(&layout.name) {
+            return Err(invalid(format!("duplicate layout name {}", layout.name)));
+        }
+        if layout.fields.is_empty() {
+            return Err(invalid(format!("layout {} has no fields", layout.name)));
+        }
+        validate_range(&schema.iterations, layout.range, || {
+            format!("kind {} layout {}", kind.name, layout.name)
+        })?;
+    }
+
+    let mut used: HashSet<&str> = HashSet::new();
+    let mut newest: Option<&Layout> = None;
+    for decl in schema
+        .iterations
+        .iter()
+        .filter(|d| kind.range.contains(d.id))
+    {
+        let mut covering = kind.layouts.iter().filter(|l| l.range.contains(decl.id));
+        let Some(layout) = covering.next() else {
+            return Err(SchemaError::LayoutGap {
+                kind: kind.name.clone(),
+                iteration: decl.id,
+            });
+        };
+        if let Some(second) = covering.next() {
+            return Err(SchemaError::LayoutOverlap {
+                kind: kind.name.clone(),
+                layouts: format!("{}, {}", layout.name, second.name),
+                iteration: decl.id,
+            });
+        }
+        used.insert(&layout.name);
+        newest = Some(layout);
+    }
+
+    if let Some(unused) = kind
+        .layouts
+        .iter()
+        .find(|l| !used.contains(l.name.as_str()))
+    {
+        return Err(invalid(format!(
+            "layout {} covers no iteration the kind exists in",
+            unused.name
+        )));
+    }
+    if let Some(newest) = newest
+        && newest.name != kind.name
+    {
+        return Err(invalid(format!(
+            "layout {} covers the newest iteration and must be named {}",
+            newest.name, kind.name
+        )));
     }
     Ok(())
 }
