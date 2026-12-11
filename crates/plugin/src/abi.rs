@@ -16,7 +16,7 @@ use md_events::RecordHeader;
 /// status or the layout of a record in `md_events.h` changes. `polaris_record`
 /// and `polaris_record_header` belong to both ABIs, so a change to either
 /// moves both versions.
-pub const POLARIS_PLUGIN_ABI_VERSION: u32 = 1;
+pub const POLARIS_PLUGIN_ABI_VERSION: u32 = 2;
 
 /// Success.
 pub const POLARIS_PLUGIN_OK: i32 = 0;
@@ -168,6 +168,21 @@ impl Default for PolarisSessionModel {
     }
 }
 
+/// One revision of the venue's protocol document inside a protocol major. A
+/// venue adds and withdraws message types and field values between revisions,
+/// and a session decodes under one of them.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PolarisIteration {
+    /// Identifier of the revision, never 0. A capture header stores it, and
+    /// `create` receives the one a session runs under.
+    pub id: u8,
+    /// First trade date the revision applies to, `YYYYMMDD`; 0 when unknown.
+    pub effective: u32,
+    /// The venue's own version label for the document, such as `5.0`.
+    pub doc_version: *const c_char,
+}
+
 /// What a plugin declares about its venue, before any adapter exists: the
 /// host's venue descriptor takes these fields from it. Every string is
 /// NUL-terminated UTF-8 and every array lives in static storage of the
@@ -190,6 +205,11 @@ pub struct PolarisVenue {
     pub streams: *const u16,
     /// Number of entries at `streams`, at least 1.
     pub stream_count: usize,
+    /// The revisions of the venue's protocol document, oldest first, with
+    /// ascending ids. A live session runs under the last one.
+    pub iterations: *const PolarisIteration,
+    /// Number of entries at `iterations`, at least 1.
+    pub iteration_count: usize,
     /// The session model every adapter of this plugin reports.
     pub session: PolarisSessionModel,
 }
@@ -204,6 +224,8 @@ impl Default for PolarisVenue {
             soupbin_live: 0,
             streams: ptr::null(),
             stream_count: 0,
+            iterations: ptr::null(),
+            iteration_count: 0,
             session: PolarisSessionModel::default(),
         }
     }
@@ -240,9 +262,11 @@ pub struct PolarisAdapterVtable {
     /// Writes the venue metadata to `*out`. Needs no handle.
     pub venue: Option<unsafe extern "C" fn(out: *mut PolarisVenue) -> i32>,
     /// Builds an adapter from `config_json`, NUL-terminated UTF-8 JSON
-    /// borrowed for the call: an object whose `venue_id` and
-    /// `session_midnight_ns` keys the host sets from its deployment config,
-    /// plus any key the plugin documents. Writes the handle to `*out` and
+    /// borrowed for the call: an object whose `venue_id`,
+    /// `session_midnight_ns` and `iteration` keys the host sets, the first
+    /// two from its deployment config and the third the id of the
+    /// `polaris_iteration` the session runs under, plus any key the plugin
+    /// documents. Writes the handle to `*out` and
     /// returns `POLARIS_PLUGIN_OK`, or writes NULL there and returns a
     /// negative status, `POLARIS_PLUGIN_ERR_CONFIG` when the plugin refuses
     /// the config. The host may call it from any thread, and the calls may

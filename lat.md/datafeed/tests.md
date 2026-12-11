@@ -202,9 +202,9 @@ The NASDAQ plugin replays the order book reference fixture to the committed dige
 
 ### Declared venue
 
-A loaded plugin's descriptor has the session, streams and `soupbin_live` that the plugin declares.
+A loaded plugin's descriptor has the session, streams, `soupbin_live` and iterations that the plugin declares.
 
-[[crates/datafeed/tests/plugin.rs#a_descriptor_takes_session_streams_and_soupbin_live_from_its_plugin]] loads `panicking.rs` and compares the three, so a loader that uses a default or NASDAQ's value for one of them fails. With the wrong session, a plugin's captures roll at the wrong time. With the wrong streams or `soupbin_live`, the host refuses a source that the plugin supports. [[tests#Deployed binary#Binary runs a plugin venue]] covers the tag, version and feed id, and [[tests#Plugin loading#Venue name]] the name.
+[[crates/datafeed/tests/plugin.rs#a_descriptor_takes_session_streams_and_soupbin_live_from_its_plugin]] loads `panicking.rs` and compares the four, so a loader that uses a default or NASDAQ's value for one of them fails. That plugin also refuses a `create` whose `iteration` is not its newest id, 4, so [[tests#Plugin loading#Plugin panic]] fails when the host does not pass the id it resolved. With the wrong session, a plugin's captures roll at the wrong time. With the wrong streams or `soupbin_live`, the host refuses a source that the plugin supports. [[tests#Deployed binary#Binary runs a plugin venue]] covers the tag, version and feed id, and [[tests#Plugin loading#Venue name]] the name.
 
 ### Plugin panic
 

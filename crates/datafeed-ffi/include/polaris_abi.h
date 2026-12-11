@@ -90,7 +90,7 @@
  and `polaris_record_header` belong to both ABIs, so a change to either
  moves both versions.
  */
-#define POLARIS_PLUGIN_ABI_VERSION 1
+#define POLARIS_PLUGIN_ABI_VERSION 2
 
 /*
  Success.
@@ -192,6 +192,27 @@ typedef struct {
 } polaris_record;
 
 /*
+ One revision of the venue's protocol document inside a protocol major. A
+ venue adds and withdraws message types and field values between revisions,
+ and a session decodes under one of them.
+ */
+typedef struct {
+  /*
+   Identifier of the revision, never 0. A capture header stores it, and
+   `create` receives the one a session runs under.
+   */
+  uint8_t id;
+  /*
+   First trade date the revision applies to, `YYYYMMDD`; 0 when unknown.
+   */
+  uint32_t effective;
+  /*
+   The venue's own version label for the document, such as `5.0`.
+   */
+  const char *doc_version;
+} polaris_iteration;
+
+/*
  A venue's trading-day model: how its session rolls (`POLARIS_ROLL_*`) and
  which sessions it does not trade (`POLARIS_CLOSURE_*`). Fields a rule does
  not use are 0, and `tz` is NULL.
@@ -267,6 +288,15 @@ typedef struct {
    */
   size_t stream_count;
   /*
+   The revisions of the venue's protocol document, oldest first, with
+   ascending ids. A live session runs under the last one.
+   */
+  const polaris_iteration *iterations;
+  /*
+   Number of entries at `iterations`, at least 1.
+   */
+  size_t iteration_count;
+  /*
    The session model every adapter of this plugin reports.
    */
   polaris_session_model session;
@@ -314,9 +344,11 @@ typedef struct {
   int32_t (*venue)(polaris_venue *out);
   /*
    Builds an adapter from `config_json`, NUL-terminated UTF-8 JSON
-   borrowed for the call: an object whose `venue_id` and
-   `session_midnight_ns` keys the host sets from its deployment config,
-   plus any key the plugin documents. Writes the handle to `*out` and
+   borrowed for the call: an object whose `venue_id`,
+   `session_midnight_ns` and `iteration` keys the host sets, the first
+   two from its deployment config and the third the id of the
+   `polaris_iteration` the session runs under, plus any key the plugin
+   documents. Writes the handle to `*out` and
    returns `POLARIS_PLUGIN_OK`, or writes NULL there and returns a
    negative status, `POLARIS_PLUGIN_ERR_CONFIG` when the plugin refuses
    the config. The host may call it from any thread, and the calls may

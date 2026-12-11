@@ -39,6 +39,7 @@ polaris_plugin::export_adapter!(
         feed_id: proto_nasdaq::FEED_NASDAQ,
         soupbin_live: false,
         session: SESSION,
+        iterations: proto_nasdaq::itch_v5::ITERATIONS,
     },
     config: config,
 );

@@ -12,13 +12,14 @@ use std::panic::{self, AssertUnwindSafe};
 
 pub use md_pipeline::VenueAdapter;
 use md_pipeline::{ClosureModel, MarketEvent, RollModel, SessionModel, StreamId};
+use proto_common::Iteration;
 
 use crate::abi::{
     POLARIS_CLOSURE_NONE, POLARIS_CLOSURE_WEEKEND, POLARIS_PLUGIN_ABI_VERSION,
     POLARIS_PLUGIN_ERR_CONFIG, POLARIS_PLUGIN_ERR_NULL, POLARIS_PLUGIN_ERR_PANIC,
     POLARIS_PLUGIN_ERR_SESSION, POLARIS_PLUGIN_OK, POLARIS_ROLL_CONTINUOUS,
     POLARIS_ROLL_DAILY_FIXED, POLARIS_ROLL_DAILY_ZONED, PolarisAdapter, PolarisAdapterStats,
-    PolarisAdapterVtable, PolarisRecord, PolarisSessionModel, PolarisVenue,
+    PolarisAdapterVtable, PolarisIteration, PolarisRecord, PolarisSessionModel, PolarisVenue,
 };
 
 /// Venue metadata a plugin declares: every field of the host's venue
@@ -40,6 +41,9 @@ pub struct Venue {
     pub soupbin_live: bool,
     /// The session model every adapter reports from [`VenueAdapter::session`].
     pub session: SessionModel,
+    /// The revisions of the venue's protocol document, oldest first: the
+    /// `ITERATIONS` of a generated venue module. Never empty.
+    pub iterations: &'static [Iteration],
 }
 
 /// One plugin: its adapter type, the venue it declares, and how `create`'s
@@ -55,6 +59,10 @@ pub trait Export {
     /// The zone of a [`RollModel::DailyZoned`] session as a C string in
     /// static storage, `None` for any other roll.
     const ZONE: Option<&'static CStr>;
+
+    /// [`Venue::iterations`] as the entries `venue` hands out, in static
+    /// storage.
+    const ITERATIONS: &'static [PolarisIteration];
 
     /// Decodes `create`'s JSON into the adapter's config. `None` refuses it
     /// with `POLARIS_PLUGIN_ERR_CONFIG`.
@@ -95,12 +103,17 @@ macro_rules! export_adapter {
             const VENUE: $crate::export::Venue = $venue;
             const ZONE_BUF: [u8; $crate::export::zone_buf_len(&VENUE.session)] =
                 $crate::export::zone_buf(&VENUE.session);
+            const POLARIS_DOC_VERSIONS: [u8; $crate::export::doc_versions_len(VENUE.iterations)] =
+                $crate::export::doc_versions(VENUE.iterations);
+            const POLARIS_ITERATIONS: [$crate::PolarisIteration; VENUE.iterations.len()] =
+                $crate::export::c_iterations(VENUE.iterations, &POLARIS_DOC_VERSIONS);
             struct Plugin;
             impl $crate::export::Export for Plugin {
                 type Adapter = $adapter;
                 const VENUE: $crate::export::Venue = VENUE;
                 const ZONE: ::core::option::Option<&'static ::core::ffi::CStr> =
                     $crate::export::zone_cstr(&ZONE_BUF);
+                const ITERATIONS: &'static [$crate::PolarisIteration] = &POLARIS_ITERATIONS;
                 fn config(
                     json: &str,
                 ) -> ::core::option::Option<<$adapter as $crate::export::VenueAdapter>::Config>
@@ -150,6 +163,77 @@ pub const fn zone_cstr(buf: &'static [u8]) -> Option<&'static CStr> {
         Ok(zone) => Some(zone),
         Err(_) => panic!("the session zone name holds a NUL byte"),
     }
+}
+
+/// Bytes the document labels of `iterations` take, each with its NUL.
+/// [`export_adapter!`](crate::export_adapter) sizes the label buffer with it.
+#[doc(hidden)]
+pub const fn doc_versions_len(iterations: &[Iteration]) -> usize {
+    let mut len = 0;
+    let mut i = 0;
+    while i < iterations.len() {
+        len += iterations[i].doc_version.len() + 1;
+        i += 1;
+    }
+    len
+}
+
+/// The document labels of `iterations` one after another, each followed by
+/// NUL, in a buffer of [`doc_versions_len`] bytes.
+///
+/// # Panics
+///
+/// At compile time, when a label holds a NUL byte.
+#[doc(hidden)]
+pub const fn doc_versions<const N: usize>(iterations: &[Iteration]) -> [u8; N] {
+    let mut buf = [0; N];
+    let mut at = 0;
+    let mut i = 0;
+    while i < iterations.len() {
+        let label = iterations[i].doc_version.as_bytes();
+        let mut j = 0;
+        while j < label.len() {
+            assert!(label[j] != 0, "an iteration's doc_version holds a NUL byte");
+            buf[at] = label[j];
+            at += 1;
+            j += 1;
+        }
+        at += 1;
+        i += 1;
+    }
+    buf
+}
+
+/// `iterations` as C entries whose labels point into `labels`, a
+/// [`doc_versions`] buffer of the same table.
+///
+/// # Panics
+///
+/// At compile time, when the table is empty.
+#[doc(hidden)]
+pub const fn c_iterations<const N: usize>(
+    iterations: &[Iteration],
+    labels: &'static [u8],
+) -> [PolarisIteration; N] {
+    assert!(N > 0, "a venue declares at least one iteration");
+    let mut out = [PolarisIteration {
+        id: 0,
+        effective: 0,
+        doc_version: ptr::null(),
+    }; N];
+    let mut at = 0;
+    let mut i = 0;
+    while i < N {
+        let entry = &iterations[i];
+        out[i] = PolarisIteration {
+            id: entry.id,
+            effective: entry.effective,
+            doc_version: labels.split_at(at).1.as_ptr().cast(),
+        };
+        at += entry.doc_version.len() + 1;
+        i += 1;
+    }
+    out
 }
 
 const fn zone_name(session: &SessionModel) -> &'static str {
@@ -311,6 +395,8 @@ unsafe extern "C" fn venue<E: Export>(out: *mut PolarisVenue) -> i32 {
             // `StreamId` is transparent over u16
             streams: streams.as_ptr().cast::<u16>(),
             stream_count: streams.len(),
+            iterations: E::ITERATIONS.as_ptr(),
+            iteration_count: E::ITERATIONS.len(),
             session,
         };
         // SAFETY: non-null, and the caller makes `out` valid for one write.

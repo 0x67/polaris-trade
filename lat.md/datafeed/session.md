@@ -85,7 +85,7 @@ A library declares one venue, and a config names one venue and at most one plugi
 
 ### Plugin adapters
 
-`make` hands the plugin's `create` a JSON object with the config's `venue_id` and `session_midnight_ns`, the two keys the ABI promises, and boxes the `PluginAdapter` it gets.
+`make` hands the plugin's `create` a JSON object with the config's `venue_id`, `session_midnight_ns` and resolved `iteration`, the three keys the ABI promises, and boxes the `PluginAdapter` it gets.
 
 That adapter runs on the same path as a built-in one. When a call into it fails, the fault reaches the session through `DynAdapter::fault` ([[plugin#Host wrapper#Faults into the session]]) and ends it with `FeedError::Session(SessionError::Adapter)`, after the records drained before the fault. The next poll returns `Closed`, and the host process carries on ([[tests#Plugin loading#Plugin panic]]).
 

@@ -6,7 +6,7 @@ A plugin crate turns its [[pipeline#Venue adapter seam]] adapter into a vtable w
 
 ## Placement
 
-The ABI types, the plugin-side export and the host wrapper share one member crate that depends on `polaris-events`, `polaris-pipeline`, `thiserror` and `tracing` only.
+The ABI types, the plugin-side export and the host wrapper share one member crate that depends on `polaris-events`, `polaris-pipeline`, `polaris-venue-common`, `thiserror` and `tracing` only.
 
 A third-party adapter crate pins `polaris-plugin` by git tag and links nothing of the datafeed runtime (tokio, taps, sinks), which it would if the types were defined in `polaris-datafeed-ffi`. Defining them in `polaris-pipeline` would add `unsafe` C entry points to the adapter trait crate that every adapter and consumer builds. The crate is `publish = false` with the workspace license and lints, like every member.
 
@@ -14,7 +14,7 @@ A third-party adapter crate pins `polaris-plugin` by git tag and links nothing o
 
 ## Versions
 
-The plugin ABI has its own `POLARIS_PLUGIN_ABI_VERSION`, 1, apart from the embedding API's `POLARIS_ABI_VERSION`, so a change to one does not refuse every build of the other.
+The plugin ABI has its own `POLARIS_PLUGIN_ABI_VERSION`, 2, apart from the embedding API's `POLARIS_ABI_VERSION`, so a change to one does not refuse every build of the other.
 
 It moves when the vtable, a struct one of its entries takes, the meaning of a status, or the layout of a record in `md_events.h` changes. A change to `polaris_record` or `polaris_record_header` moves both versions. There is no negotiation: [[crates/plugin/src/host.rs#Plugin#new]] refuses a NULL pointer, reads `abi_version`, the vtable's first field, as four bytes before anything else, and refuses a mismatch with `PluginError::AbiVersion`, which names both versions. It forms a reference to the vtable only after the version matches, because a vtable of another version may be smaller than this one.
 
@@ -28,11 +28,11 @@ The entries are `venue`, `create`, `record_types`, `session`, `feed`, `drain`, `
 
 ### Venue and create config
 
-The `venue` entry declares every field of a datafeed venue descriptor except how to build an adapter: name, tag, version, feed id, `soupbin_live`, streams and session model.
+The `venue` entry declares every field of a datafeed venue descriptor except how to build an adapter: name, tag, version, feed id, `soupbin_live`, streams, session model and iteration table.
 
-It does not report the venue's iterations. The datafeed gives a plugin venue a table of one entry with id 1 (`PLUGIN_ITERATIONS` in [[crates/datafeed/src/plugin.rs]]).
+Version 2 added the table: `iterations` points at `iteration_count` entries of [[crates/plugin/src/abi.rs#PolarisIteration]] (id, effective date, document label), oldest first. A version 2 host refuses a version 1 plugin, whose `polaris_venue` is 16 bytes shorter. [[crates/plugin/src/host.rs#read_iterations]] refuses an empty table, an id that is 0 or not above the one before it, and a label that is NULL or not UTF-8, since the datafeed takes 0 as unresolved and the last entry as the newest ([[session#Document iteration]]). The host copies the entries into the `Vec<Iteration>` of [[crates/plugin/src/host.rs#PluginVenue]], so that type and `Plugin` are `Clone` and not `Copy`. `is_live` does not cross the ABI, so a plugin venue's message types are not checked against the iteration.
 
-The host takes them once, before any adapter exists, as the tap and replay need them early ([[session#Config-driven venue selection]]). The streams are the adapter's `VenueAdapter::streams` in their order, so the first is the stream whose trades feed the session's bars. `create` takes NUL-terminated UTF-8 JSON: an object whose `venue_id` and `session_midnight_ns` the host sets from its deployment config, plus any key the plugin documents. [[crates/plugin/src/host.rs#Plugin#create]] refuses an adapter whose session model differs from the venue's.
+The host takes them once, before any adapter exists, as the tap and replay need them early ([[session#Config-driven venue selection]]). The streams are the adapter's `VenueAdapter::streams` in their order, so the first is the stream whose trades feed the session's bars. `create` takes NUL-terminated UTF-8 JSON: an object whose `venue_id` and `session_midnight_ns` the host sets from its deployment config and whose `iteration` is the id the session resolved, plus any key the plugin documents. [[crates/plugin/src/host.rs#Plugin#create]] refuses an adapter whose session model differs from the venue's.
 
 ## Strings and records
 
@@ -44,7 +44,7 @@ Strings and arrays a plugin hands out sit in its static storage while its librar
 
 [[crates/plugin/src/export.rs#vtable]] builds the vtable from an `Export` impl, and the `export_adapter!` macro writes that impl and the `#[unsafe(no_mangle)]` entry from an adapter type, a `Venue` and a config decoder.
 
-`Venue` holds the venue's strings as `&'static CStr`. The macro copies a zoned session's zone name into a NUL-terminated array at compile time, since `SessionModel` holds it as a `&'static str`. Each entry checks its pointers for NULL, runs its body under `catch_unwind`, and poisons the handle when the body panics: every later call on it returns `POLARIS_PLUGIN_ERR_PANIC`, and `destroy` still frees it, as `polaris-datafeed-ffi` does for a feed handle ([[c-abi#Panics and the ffi profile]]).
+`Venue` holds the venue's strings as `&'static CStr`. The macro copies a zoned session's zone name into a NUL-terminated array at compile time, since `SessionModel` holds it as a `&'static str`. It does the same for the iteration table: [[crates/plugin/src/export.rs#doc_versions]] packs the labels into one buffer, each with its NUL, and [[crates/plugin/src/export.rs#c_iterations]] builds the C entries that point into it, so a generated module's `ITERATIONS` goes into `Venue` as it is. An empty table or a label with a NUL byte stops the plugin's build. Each entry checks its pointers for NULL, runs its body under `catch_unwind`, and poisons the handle when the body panics: every later call on it returns `POLARIS_PLUGIN_ERR_PANIC`, and `destroy` still frees it, as `polaris-datafeed-ffi` does for a feed handle ([[c-abi#Panics and the ffi profile]]).
 
 ## Host wrapper
 
@@ -112,7 +112,13 @@ Through the host wrapper, a panic and a malformed record each set the typed faul
 
 A vtable of another ABI version is refused with both versions named, before any other field is read.
 
-[[crates/plugin/src/tests.rs#another_abi_version_is_refused_before_any_entry_is_read]] passes a full-size vtable with every entry NULL, so a host that checked entries first would report a missing entry, and a vtable of four bytes, the version alone, on which Miri reports a host that forms a reference to this version's layout. `an_unusable_vtable_is_refused_at_load` expects `Invalid` for a NULL and a misaligned vtable and `MissingEntry` for a NULL `destroy`.
+[[crates/plugin/src/tests.rs#another_abi_version_is_refused_before_any_entry_is_read]] passes a full-size vtable with every entry NULL, so a host that checked entries first would report a missing entry, and a vtable of four bytes, the version alone, on which Miri reports a host that forms a reference to this version's layout. It also passes a bare version 1, the ABI before the iteration table. `an_unusable_vtable_is_refused_at_load` expects `Invalid` for a NULL and a misaligned vtable and `MissingEntry` for a NULL `destroy`.
+
+### Iteration table
+
+The host reads the table a plugin declares entry for entry, and refuses at load a table the datafeed cannot resolve from.
+
+`the_venue_and_session_cross_as_declared` declares three iterations whose labels differ in length, so a C entry that points at the wrong offset of the label buffer reads another text. [[crates/plugin/src/tests.rs#an_iteration_table_the_host_cannot_resolve_from_is_refused]] swaps the venue entry for ones that hand out no entries, an id 0, a repeated id and a NULL label. [[crates/plugin/src/tests.rs#polaris_venue_layout_pin]] pins the size of `polaris_venue` and `polaris_iteration` and the offsets of their fields on a 64-bit target, with the ABI version beside them.
 
 ### NASDAQ parity
 

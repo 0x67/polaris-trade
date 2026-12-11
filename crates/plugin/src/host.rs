@@ -17,12 +17,13 @@ use md_pipeline::{
     AdapterFault, AdapterStats, ClosureModel, DynAdapter, MarketEvent, RollModel, SessionModel,
     StreamId,
 };
+use proto_common::Iteration;
 
 use crate::abi::{
     POLARIS_CLOSURE_NONE, POLARIS_CLOSURE_WEEKEND, POLARIS_PLUGIN_ABI_VERSION,
     POLARIS_PLUGIN_ERR_PANIC, POLARIS_PLUGIN_OK, POLARIS_ROLL_CONTINUOUS, POLARIS_ROLL_DAILY_FIXED,
     POLARIS_ROLL_DAILY_ZONED, PolarisAdapter, PolarisAdapterStats, PolarisAdapterVtable,
-    PolarisRecord, PolarisSessionModel, PolarisVenue,
+    PolarisIteration, PolarisRecord, PolarisSessionModel, PolarisVenue,
 };
 
 /// Why the host refused a plugin or one of its adapters.
@@ -67,7 +68,7 @@ pub enum PluginError {
 
 /// The venue a plugin declares: every field of a host venue descriptor except
 /// how to build an adapter, which [`Plugin::create`] does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginVenue {
     /// The name a deployment config selects the venue by.
     pub name: &'static str,
@@ -85,10 +86,13 @@ pub struct PluginVenue {
     pub streams: &'static [StreamId],
     /// The session model every adapter of the plugin reports.
     pub session: SessionModel,
+    /// The revisions of the venue's protocol document, oldest first, with
+    /// nonzero ascending ids. Never empty.
+    pub iterations: Vec<Iteration>,
 }
 
 /// A plugin whose vtable passed the version check, with the venue it declares.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Plugin {
     entries: Entries,
     venue: PluginVenue,
@@ -411,6 +415,10 @@ unsafe fn read_venue(
     // SAFETY: the stream array is static data of the loaded library, as the caller vouches.
     let streams = unsafe { static_streams(out.streams, out.stream_count) }
         .ok_or(invalid("no streams, or a NULL or misaligned stream array"))?;
+    // SAFETY: the table and its labels are static data of the loaded library, as the caller
+    // vouches.
+    let iterations =
+        unsafe { read_iterations(out.iterations, out.iteration_count) }.map_err(invalid)?;
     // SAFETY: the zone, if any, is a static string of the loaded library.
     let session =
         unsafe { rust_session(&out.session) }.ok_or(invalid("an unknown session model"))?;
@@ -422,6 +430,7 @@ unsafe fn read_venue(
         soupbin_live,
         streams,
         session,
+        iterations,
     })
 }
 
@@ -451,6 +460,43 @@ unsafe fn static_streams(ptr: *const u16, len: usize) -> Option<&'static [Stream
     // SAFETY: non-null and aligned, valid for `len` reads as the caller vouches, and `StreamId`
     // is transparent over `u16`.
     Some(unsafe { slice::from_raw_parts(ptr.cast::<StreamId>(), len) })
+}
+
+/// The `len` iterations at `ptr` as the host's own type, or what is wrong
+/// with them: none, a NULL or misaligned array, an id that is 0 or not above
+/// the one before it, or a label that is NULL or not UTF-8.
+///
+/// # Safety
+///
+/// `ptr` is NULL or valid for `len` reads, and each entry's `doc_version` is
+/// NULL or a NUL-terminated string, all for the rest of the process.
+unsafe fn read_iterations(
+    ptr: *const PolarisIteration,
+    len: usize,
+) -> Result<Vec<Iteration>, &'static str> {
+    if len == 0 || ptr.is_null() || !ptr.is_aligned() {
+        return Err("no iterations, or a NULL or misaligned iteration array");
+    }
+    // SAFETY: non-null and aligned, valid for `len` reads as the caller vouches.
+    let entries = unsafe { slice::from_raw_parts(ptr, len) };
+
+    let mut table = Vec::with_capacity(len);
+    let mut newest = 0;
+    for entry in entries {
+        if entry.id <= newest {
+            return Err("an iteration id that is 0 or not above the one before it");
+        }
+        newest = entry.id;
+        // SAFETY: the label is a static string of the loaded library, as the caller vouches.
+        let doc_version = unsafe { static_str(entry.doc_version) }
+            .ok_or("an iteration doc_version that is NULL or not UTF-8")?;
+        table.push(Iteration {
+            id: entry.id,
+            doc_version,
+            effective: entry.effective,
+        });
+    }
+    Ok(table)
 }
 
 /// The session model `c` describes, `None` for an unknown roll or closure or a

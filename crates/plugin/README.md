@@ -6,8 +6,9 @@ plugin crate turns a `VenueAdapter` into the vtable it exports as
 as `DynAdapter`s, so a closed adapter can be delivered as a shared library and
 loaded by an open binary.
 
-The crate depends on `polaris-events` and `polaris-pipeline` and nothing of the
-datafeed runtime. Architecture notes are in `lat.md/plugin.md` at the
+The crate depends on `polaris-events`, `polaris-pipeline` and
+`polaris-venue-common` (for the `Iteration` type) and nothing of the datafeed
+runtime. Architecture notes are in `lat.md/plugin.md` at the
 repository root.
 
 ## Exporting an adapter
@@ -27,12 +28,14 @@ polaris_plugin::export_adapter!(
         feed_id: 7,
         soupbin_live: false,
         session: MY_SESSION,
+        iterations: my_venue::itch_v1::ITERATIONS,
     },
     config: my_config,
 );
 
-// `create` hands the plugin a JSON object holding at least `venue_id` and
-// `session_midnight_ns`; `None` refuses it with POLARIS_PLUGIN_ERR_CONFIG.
+// `create` hands the plugin a JSON object holding at least `venue_id`,
+// `session_midnight_ns` and `iteration`; `None` refuses it with
+// POLARIS_PLUGIN_ERR_CONFIG.
 fn my_config(json: &str) -> Option<MyConfig> {
     serde_json::from_str(json).ok()
 }
@@ -41,6 +44,12 @@ fn my_config(json: &str) -> Option<MyConfig> {
 The venue's streams are `MyAdapter::streams()` in its order, so the first is
 the stream whose trades feed the session's bars. `session` must equal what the
 adapter's `session()` returns, or the host refuses its adapters.
+
+`iterations` lists the revisions of the venue's protocol document, oldest
+first: the `ITERATIONS` table of a generated venue module, or a hand-written
+`&[polaris_plugin::Iteration]` with nonzero ascending ids. The host resolves
+which one a session runs under (the newest for a live session, the capture's
+for a replay) and passes its id to `create` as `iteration`.
 
 Build the plugin with a profile that sets `panic = "unwind"`. Cargo reads
 profiles only from the root of the workspace it builds, so a plugin in its own

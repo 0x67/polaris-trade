@@ -16,7 +16,7 @@ use datafeed::{
     config::{DatafeedConfig, SourceConfig},
     plugin::{self, PluginLoadError},
     session::SessionError,
-    venue::VenueRegistry,
+    venue::{Iteration, VenueRegistry},
 };
 use md_pipeline::{AdapterFault, ClosureModel, OutputSink, RollModel, SessionModel, StreamId};
 use polaris_plugin::{POLARIS_PLUGIN_ABI_VERSION, POLARIS_PLUGIN_ERR_CONFIG, PluginError};
@@ -156,6 +156,21 @@ fn a_descriptor_takes_session_streams_and_soupbin_live_from_its_plugin() {
     );
     assert_eq!(venue.streams, [StreamId(0), StreamId(1)]);
     assert!(venue.soupbin_live);
+    assert_eq!(
+        venue.iterations,
+        [
+            Iteration {
+                id: 3,
+                doc_version: "3.0",
+                effective: 0,
+            },
+            Iteration {
+                id: 4,
+                doc_version: "3.1",
+                effective: 0,
+            },
+        ]
+    );
 }
 
 // The frame is on stream 1, so a session that loses the plugin's second stream

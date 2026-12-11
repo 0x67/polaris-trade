@@ -38,5 +38,6 @@ include = ["PolarisAdapterEntry", "PolarisAdapterVtable", "PolarisRecordHeader"]
 "PolarisAdapterEntry" = "polaris_adapter_entry_fn"
 "PolarisAdapterStats" = "polaris_adapter_stats"
 "PolarisAdapterVtable" = "polaris_adapter_vtable"
+"PolarisIteration" = "polaris_iteration"
 "PolarisSessionModel" = "polaris_session_model"
 "PolarisVenue" = "polaris_venue"
