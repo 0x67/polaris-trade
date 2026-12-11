@@ -451,34 +451,159 @@ fn builder_gets_value_constants() {
     );
 }
 
-// The emitters read `fields` and `byte_len`, which a kind with layouts leaves
-// empty, so generating one would write a zero-length view without an error.
-#[test]
-fn kind_with_layouts_is_refused() {
-    let yaml = r#"
+const TWO_LAYOUTS: &str = r#"
 venue: toyv
 protocol: toyp
-doc_version: "2.0"
+doc_version: "3.0"
 endianness: be
 iterations:
   - { id: 1, doc_version: "1.0" }
   - { id: 2, doc_version: "2.0" }
+  - { id: 3, doc_version: "3.0" }
 kinds:
   - name: Price
     byte: "Q"
+    doc: A reference price.
     layouts:
       - name: PriceShort
-        until: 1
+        until: 2
         byte_len: 5
         fields:
           - { name: px, width: 4, class: u32 }
       - name: Price
-        since: 2
+        since: 3
         byte_len: 9
         fields:
           - { name: px, width: 8, class: u64 }
+  - name: Tick
+    byte: "T"
+    byte_len: 2
+    fields:
+      - { name: code, width: 1, class: code }
 "#;
-    let schema: SchemaFile = serde_yaml_ng::from_str(yaml).expect("fixture parses");
+
+fn two_layouts() -> SchemaFile {
+    let schema: SchemaFile = serde_yaml_ng::from_str(TWO_LAYOUTS).expect("fixture parses");
+    schema.validate().expect("fixture is a valid schema");
+    schema
+}
+
+// A kind whose layout changed needs both decoders in one module: a replay of
+// an old capture reads the old layout, a live session the new one. Only that
+// kind branches on the iteration, and a row without one takes the newest.
+#[test]
+fn layouts_emit_one_view_per_layout() {
+    let files = generate(
+        &two_layouts(),
+        Path::new(TOY_CRATE),
+        "toy.yaml",
+        b"toy bytes",
+    )
+    .unwrap();
+
+    let short = find(&files, "view/price_short.rs");
+    assert!(
+        short
+            .contents
+            .contains("pub struct PriceShortView<'a>(&'a [u8; 5]);")
+    );
+    assert!(
+        short
+            .contents
+            .contains("/// The `Price` layout of iterations up to 2.")
+    );
+    assert!(short.contents.contains("pub fn px(&self) -> u32"));
+    let newest = find(&files, "view/price.rs");
+    assert!(
+        newest
+            .contents
+            .contains("pub struct PriceView<'a>(&'a [u8; 9]);")
+    );
+    assert!(newest.contents.contains("pub fn px(&self) -> u64"));
+
+    let dispatch = find(&files, "dispatch.rs");
+    for needle in [
+        "    fn price_short(&mut self, v: PriceShortView<'_>);\n",
+        "    fn price(&mut self, v: PriceView<'_>);\n",
+        "pub fn parse_match_at<V: HotVisitor>(iteration: u8, msg_type: u8, data: &[u8], v: &mut V) {\n    match msg_type {\n        b'Q' => match iteration {\n            1..=2 => dispatch_price_short(data, v),\n            _ => dispatch_price(data, v),\n        },\n        b'T' => dispatch_tick(data, v),\n        _ => v.cold(msg_type, data),\n    }\n}\n",
+        // without an iteration, the newest layout
+        "pub fn parse_match<V: HotVisitor>(msg_type: u8, data: &[u8], v: &mut V) {\n    match msg_type {\n        b'Q' => dispatch_price(data, v),\n        b'T' => dispatch_tick(data, v),\n",
+        "    table[b'Q' as usize] = Some(dispatch_price::<V>);\n",
+    ] {
+        assert!(dispatch.contents.contains(needle), "missing {needle}");
+    }
+
+    let message_type = find(&files, "message_type.rs");
+    for needle in [
+        "    table[b'Q' as usize] = nz(9);\n",
+        "pub const fn byte_len_at(msg_type: u8, iteration: u8) -> Option<NonZeroU16> {\n    match (msg_type, iteration) {\n        (b'Q', 1..=2) => nz(5),\n        _ => BYTE_LEN[msg_type as usize],\n    }\n}\n",
+    ] {
+        assert!(message_type.contents.contains(needle), "missing {needle}");
+    }
+
+    let module = find(&files, "toyp_v3/mod.rs");
+    assert!(module.contents.contains("byte_len_at"));
+    assert!(module.contents.contains("parse_match_at"));
+}
+
+// Every current venue has one layout per kind. Its dispatch must not gain an
+// iteration argument or a second entry point, which would change the hot path.
+#[test]
+fn schema_without_layouts_has_no_parse_match_at() {
+    let one_layout = TWO_LAYOUTS.replace(
+        r#"    layouts:
+      - name: PriceShort
+        until: 2
+        byte_len: 5
+        fields:
+          - { name: px, width: 4, class: u32 }
+      - name: Price
+        since: 3
+        byte_len: 9
+        fields:
+          - { name: px, width: 8, class: u64 }
+"#,
+        r#"    byte_len: 9
+    fields:
+      - { name: px, width: 8, class: u64 }
+"#,
+    );
+    let schema: SchemaFile = serde_yaml_ng::from_str(&one_layout).expect("fixture parses");
+    let plain = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
+
+    for file in &plain {
+        assert!(
+            !file.contents.contains("parse_match_at"),
+            "{:?}",
+            file.rel_path
+        );
+        assert!(
+            !file.contents.contains("byte_len_at"),
+            "{:?}",
+            file.rel_path
+        );
+    }
+    let dispatch = find(&plain, "dispatch.rs");
+    assert!(dispatch.contents.contains(
+        "pub fn parse_match<V: HotVisitor>(msg_type: u8, data: &[u8], v: &mut V) {\n    match msg_type {\n        b'Q' => dispatch_price(data, v),\n        b'T' => dispatch_tick(data, v),\n        _ => v.cold(msg_type, data),\n    }\n}\n"
+    ));
+    assert!(!dispatch.contents.contains("iteration"));
+}
+
+// An order-entry schema has builders and a baseline with one layout per kind.
+// Generating one with layouts would write a zero-length view without an error.
+#[test]
+fn layouts_in_a_schema_with_directions_are_refused() {
+    let directional = TWO_LAYOUTS
+        .replace(
+            "    byte: \"Q\"\n",
+            "    byte: \"Q\"\n    direction: from_exchange\n",
+        )
+        .replace(
+            "    byte: \"T\"\n",
+            "    byte: \"T\"\n    direction: from_exchange\n",
+        );
+    let schema: SchemaFile = serde_yaml_ng::from_str(&directional).expect("fixture parses");
     schema.validate().expect("fixture is a valid schema");
 
     let err = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap_err();

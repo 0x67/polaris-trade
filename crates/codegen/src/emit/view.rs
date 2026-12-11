@@ -1,12 +1,12 @@
 //! View-safe accessor emission: `view/mod.rs` wiring plus per-kind view structs.
 
 use super::{
-    doc_lines, doc_text, iteration::emit_field_values, naming::numeric_type_name, recv_kinds,
+    doc_lines, doc_text, iteration::emit_field_values, naming::numeric_type_name, recv_layouts,
 };
 use crate::schema::{Endianness, Field, Kind, SchemaFile, TypeClass, visitor_method};
 
 /// `view/mod.rs` body: provenance header, the view-safe intro doc (moved verbatim from
-/// the pre-split single-file `view.rs`), then per fixed kind in schema order a private
+/// the pre-split single-file `view.rs`), then per fixed layout in schema order a private
 /// `mod <method>;` decl and a `pub use <method>::<Name>View;` re-export, so
 /// `<ns>::view::<Name>View` resolves exactly as it did before the split.
 pub(super) fn emit_view_mod(s: &SchemaFile, header: &str) -> String {
@@ -17,8 +17,7 @@ pub(super) fn emit_view_mod(s: &SchemaFile, header: &str) -> String {
          //! stay raw `u8`, alpha fields return a borrowed untrimmed sub-slice.\n\n",
     );
 
-    let recv = recv_kinds(s);
-    let fixed: Vec<&Kind> = recv.iter().copied().filter(|k| !k.variable).collect();
+    let fixed = recv_layouts(s);
 
     for kind in &fixed {
         out.push_str(&format!("mod {};\n", visitor_method(&kind.name)));

@@ -1,13 +1,13 @@
 //! Per-kind criterion bench emission: view-fold benches plus builder-drive benches.
 
 use super::{
-    build_kinds, is_directional,
+    build_kinds, has_layout_choice, is_directional, layouts_as_kinds,
     naming::{
         byte_literal, emit_field_setter_call, emit_field_synthetic_binding,
         emit_tag_synthetic_binding, find_appendage_tag, synthetic_alpha_fn, synthetic_bytes_fn,
         synthetic_row_fn, tag_builder_append_call,
     },
-    recv_kinds,
+    newest_len, recv_kinds,
 };
 use crate::schema::{Kind, SchemaFile, TypeClass, visitor_method};
 
@@ -77,10 +77,22 @@ fn emit_bench_stubs_directionless(s: &SchemaFile, ns: &str, header: &str) -> Str
     out.push_str(synthetic_row_fn());
     out.push_str(fold_bytes_fn());
 
-    let fixed: Vec<_> = s.kinds.iter().filter(|k| !k.variable).collect();
+    let fixed: Vec<Kind> = s.kinds.iter().flat_map(layouts_as_kinds).collect();
+    let layout_choice = s.kinds.iter().find(|kind| kind.layouts.len() > 1);
 
     for kind in &fixed {
         out.push_str(&emit_bench_view_fn(kind));
+    }
+    if has_layout_choice(s) {
+        out.push_str("/// Counts the messages a dispatch delivered.\nstruct Count(u64);\n\nimpl HotVisitor for Count {\n");
+        for kind in &fixed {
+            out.push_str(&format!(
+                "    fn {}(&mut self, _: {}View<'_>) {{\n        self.0 += 1;\n    }}\n",
+                visitor_method(&kind.name),
+                kind.name
+            ));
+        }
+        out.push_str("}\n\n");
     }
 
     out.push_str(&format!(
@@ -93,6 +105,29 @@ fn emit_bench_stubs_directionless(s: &SchemaFile, ns: &str, header: &str) -> Str
             "    group.bench_function(\"{method}\", |b| {{\n        let row = synthetic_row({}, {size});\n        b.iter(|| black_box(view_{method}(&row)));\n    }});\n",
             byte_literal(kind.byte)
         ));
+    }
+    // the same newest-layout row through both entry points: what the iteration
+    // argument costs a kind that has to branch on it
+    if let Some(kind) = layout_choice {
+        let method = visitor_method(&kind.name);
+        let byte = byte_literal(kind.byte);
+        let size = newest_len(kind);
+        for (name, call) in [
+            (
+                "parse_match",
+                format!("parse_match(black_box({byte}), black_box(&row), &mut seen)"),
+            ),
+            (
+                "parse_match_at",
+                format!(
+                    "parse_match_at(black_box(LATEST), black_box({byte}), black_box(&row), &mut seen)"
+                ),
+            ),
+        ] {
+            out.push_str(&format!(
+                "    group.bench_function(\"dispatch_{method}_{name}\", |b| {{\n        let row = synthetic_row({byte}, {size});\n        let mut seen = Count(0);\n        b.iter(|| {call});\n        black_box(seen.0);\n    }});\n"
+            ));
+        }
     }
     out.push_str("    group.finish();\n}\n\n");
     out.push_str("criterion_group!(benches, bench_per_kind);\ncriterion_main!(benches);\n");

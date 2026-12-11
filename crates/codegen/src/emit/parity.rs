@@ -2,14 +2,15 @@
 //! hand-written owned baseline on synthetic rows.
 
 use super::{
-    build_kinds, is_directional,
+    build_kinds, has_layout_choice, is_directional,
     iteration::emit_value_parity,
+    layouts_as_kinds,
     naming::{
         byte_literal, emit_field_setter_call, emit_field_synthetic_binding,
         emit_tag_synthetic_binding, find_appendage_tag, pascal_case, synthetic_alpha_fn,
         synthetic_bytes_fn, synthetic_row_fn, tag_builder_append_call,
     },
-    recv_kinds,
+    newest_len, recv_kinds, recv_layouts,
 };
 use crate::schema::{AppendageTag, Field, Kind, SchemaFile, TypeClass, visitor_method};
 
@@ -43,7 +44,11 @@ fn emit_parity_tests_directionless(s: &SchemaFile, ns: &str, header: &str) -> St
     out.push_str(&format!("use proto_{}::{ns}::*;\n\n", s.venue));
     out.push_str(synthetic_row_fn());
 
-    for kind in s.kinds.iter().filter(|k| !k.variable) {
+    for (kind, decode) in s
+        .kinds
+        .iter()
+        .flat_map(|kind| layouts_with_baseline(s, kind))
+    {
         let method = visitor_method(&kind.name);
         out.push_str(&format!("#[test]\nfn parity_{method}() {{\n"));
         out.push_str(&format!(
@@ -52,8 +57,7 @@ fn emit_parity_tests_directionless(s: &SchemaFile, ns: &str, header: &str) -> St
             kind.name
         ));
         out.push_str(&format!(
-            "    let owned = match support::owned_{ns}::decode_owned({}, &row).expect(\"baseline decodes\") {{\n",
-            byte_literal(kind.byte)
+            "    let owned = match support::owned_{ns}::{decode}.expect(\"baseline decodes\") {{\n"
         ));
         out.push_str(&format!(
             "        support::owned_{ns}::OwnedMessage::{}(m) => m,\n",
@@ -78,6 +82,83 @@ fn emit_parity_tests_directionless(s: &SchemaFile, ns: &str, header: &str) -> St
         ));
     }
 
+    if has_layout_choice(s) {
+        out.push_str(&emit_layout_dispatch_parity(s));
+    }
+
+    out
+}
+
+/// each fixed layout of `kind` with the baseline call that decodes a `row` of
+/// it. One byte has several layouts, so the baseline of such a kind takes an
+/// iteration the layout serves; validate() gives every layout one.
+fn layouts_with_baseline(s: &SchemaFile, kind: &Kind) -> Vec<(Kind, String)> {
+    let byte = byte_literal(kind.byte);
+    let several = kind.layouts.len() > 1;
+    let iterations = s.iterations();
+
+    kind.layouts_resolved()
+        .iter()
+        .zip(layouts_as_kinds(kind))
+        .map(|(layout, as_kind)| {
+            if !several {
+                return (as_kind, format!("decode_owned({byte}, &row)"));
+            }
+            let served = iterations
+                .iter()
+                .map(|iteration| iteration.id)
+                .find(|id| kind.range.contains(*id) && layout.range.contains(*id))
+                .unwrap_or(0);
+            (as_kind, format!("decode_owned_at({served}, {byte}, &row)"))
+        })
+        .collect()
+}
+
+/// test that `parse_match_at` and `byte_len_at` pick the layout of each
+/// iteration: one row per iteration a kind with several layouts exists in, and
+/// one for iteration 0, which takes the newest.
+fn emit_layout_dispatch_parity(s: &SchemaFile) -> String {
+    let mut out = String::from(
+        "/// Records the visitor method a dispatch reached.\n\
+         #[derive(Default)]\nstruct Reached(&'static str);\n\nimpl HotVisitor for Reached {\n",
+    );
+    for layout in recv_layouts(s) {
+        let method = visitor_method(&layout.name);
+        out.push_str(&format!(
+            "    fn {method}(&mut self, _: {}View<'_>) {{\n        self.0 = \"{method}\";\n    }}\n",
+            layout.name
+        ));
+    }
+    out.push_str("}\n\n");
+
+    out.push_str(
+        "#[test]\nfn parse_match_at_picks_the_layout_of_the_iteration() {\n    for (iteration, msg_type, len, method) in [\n",
+    );
+    let iterations = s.iterations();
+    for kind in recv_kinds(s).into_iter().filter(|k| k.layouts.len() > 1) {
+        let byte = byte_literal(kind.byte);
+        for id in iterations
+            .iter()
+            .map(|iteration| iteration.id)
+            .filter(|id| kind.range.contains(*id))
+        {
+            if let Some(layout) = kind.layouts.iter().find(|l| l.range.contains(id)) {
+                out.push_str(&format!(
+                    "        ({id}, {byte}, {}, \"{}\"),\n",
+                    layout.byte_len,
+                    visitor_method(&layout.name)
+                ));
+            }
+        }
+        out.push_str(&format!(
+            "        (0, {byte}, {}, \"{}\"),\n",
+            newest_len(kind),
+            visitor_method(&kind.name)
+        ));
+    }
+    out.push_str(
+        "    ] {\n        assert_eq!(\n            byte_len_at(msg_type, iteration).map(|len| len.get()),\n            Some(len),\n            \"iteration {iteration}\"\n        );\n\n        let row = synthetic_row(msg_type, usize::from(len));\n        let mut reached = Reached::default();\n        parse_match_at(iteration, msg_type, &row, &mut reached);\n        assert_eq!(reached.0, method, \"iteration {iteration}\");\n    }\n}\n\n",
+    );
     out
 }
 
