@@ -204,6 +204,7 @@ typedef struct {
   uint8_t id;
   /*
    First trade date the revision applies to, `YYYYMMDD`; 0 when unknown.
+   Each date that is set is after the one set before it in the table.
    */
   uint32_t effective;
   /*

@@ -87,7 +87,8 @@ pub struct PluginVenue {
     /// The session model every adapter of the plugin reports.
     pub session: SessionModel,
     /// The revisions of the venue's protocol document, oldest first, with
-    /// nonzero ascending ids. Never empty.
+    /// nonzero ascending ids and ascending effective dates where set. Never
+    /// empty.
     pub iterations: Vec<Iteration>,
 }
 
@@ -464,7 +465,8 @@ unsafe fn static_streams(ptr: *const u16, len: usize) -> Option<&'static [Stream
 
 /// The `len` iterations at `ptr` as the host's own type, or what is wrong
 /// with them: none, a NULL or misaligned array, an id that is 0 or not above
-/// the one before it, or a label that is NULL or not UTF-8.
+/// the one before it, an effective date that is not after the one before it,
+/// or a label that is NULL or not UTF-8.
 ///
 /// # Safety
 ///
@@ -482,11 +484,20 @@ unsafe fn read_iterations(
 
     let mut table = Vec::with_capacity(len);
     let mut newest = 0;
+    let mut latest_effective = 0;
     for entry in entries {
         if entry.id <= newest {
             return Err("an iteration id that is 0 or not above the one before it");
         }
         newest = entry.id;
+
+        // a replay looks a capture date up from the end of the table
+        if entry.effective != 0 {
+            if entry.effective <= latest_effective {
+                return Err("an iteration effective date that is not after the one before it");
+            }
+            latest_effective = entry.effective;
+        }
         // SAFETY: the label is a static string of the loaded library, as the caller vouches.
         let doc_version = unsafe { static_str(entry.doc_version) }
             .ok_or("an iteration doc_version that is NULL or not UTF-8")?;
