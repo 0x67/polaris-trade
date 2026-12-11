@@ -2,6 +2,37 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.10.0](https://github.com/0x67/polaris-trade/compare/v0.9.0...v0.10.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **plugin:** carry the venue's iteration table across the plugin ABI ([#89](https://github.com/0x67/polaris-trade/issues/89))
+* **datafeed:** add iterations and a kind check to the venue descriptor
+* **mdc:** record the document iteration in header byte 14 ([#79](https://github.com/0x67/polaris-trade/issues/79))
+
+### Features
+
+* **codegen:** generate a view per layout and dispatch by iteration ([#90](https://github.com/0x67/polaris-trade/issues/90)) ([ee67d85](https://github.com/0x67/polaris-trade/commit/ee67d85c6da3ba121a049fab1b3eaedb20df5eaa))
+* **codegen:** generate the check of which message types an iteration has ([#84](https://github.com/0x67/polaris-trade/issues/84)) ([1214c43](https://github.com/0x67/polaris-trade/commit/1214c43539b55bff4eae0e64dc74e85e76cb4848))
+* **codegen:** generate the iteration table of each venue module ([#82](https://github.com/0x67/polaris-trade/issues/82)) ([620dc64](https://github.com/0x67/polaris-trade/commit/620dc6453c6c8875ab40d19f04261e11a49a9fe3))
+* **codegen:** generate value constants and validity checks for fields ([#83](https://github.com/0x67/polaris-trade/issues/83)) ([f20e90e](https://github.com/0x67/polaris-trade/commit/f20e90ed302bf6a4667aef0d532b0794de8654bf))
+* **codegen:** model iterations, kind ranges and field values in the schema ([#80](https://github.com/0x67/polaris-trade/issues/80)) ([558c3fd](https://github.com/0x67/polaris-trade/commit/558c3fd4f030c4f3f3f3c6e123c8899124a81fa1))
+* **codegen:** model per-iteration layouts of a kind in the schema ([#81](https://github.com/0x67/polaris-trade/issues/81)) ([fecdd0c](https://github.com/0x67/polaris-trade/commit/fecdd0c7fc8d47a981fad5804175ab87dc8c7ab3))
+* **datafeed:** add iterations and a kind check to the venue descriptor ([1630caa](https://github.com/0x67/polaris-trade/commit/1630caae407f68fa0f2e80bc337fe9020e00437a))
+* **datafeed:** count frames whose message type is outside the iteration ([#88](https://github.com/0x67/polaris-trade/issues/88)) ([daf323a](https://github.com/0x67/polaris-trade/commit/daf323a369578e563b8ee833ce7cf4119d9cd408))
+* **datafeed:** resolve the document iteration when a session starts ([#86](https://github.com/0x67/polaris-trade/issues/86)) ([d517ded](https://github.com/0x67/polaris-trade/commit/d517dedce6318dd0d49085a0840fdb961506f978))
+* **datafeed:** stamp the resolved iteration into capture headers ([#87](https://github.com/0x67/polaris-trade/issues/87)) ([f2ead07](https://github.com/0x67/polaris-trade/commit/f2ead076ee9bf7f973307699964d2c28856118b3))
+* **mdc:** record the document iteration in header byte 14 ([#79](https://github.com/0x67/polaris-trade/issues/79)) ([ac14874](https://github.com/0x67/polaris-trade/commit/ac14874b97b1a3bc5e0e8bad06918bb653ead1ef))
+* **plugin:** carry the venue's iteration table across the plugin ABI ([#89](https://github.com/0x67/polaris-trade/issues/89)) ([2c9f71b](https://github.com/0x67/polaris-trade/commit/2c9f71b92ca5f115ac6267c12b77f906e1c98788))
+* **venue-common:** add the iteration type for document revisions ([#78](https://github.com/0x67/polaris-trade/issues/78)) ([b1c95b2](https://github.com/0x67/polaris-trade/commit/b1c95b2d9089e47310cfb878a8028556aa092840))
+
+
+### Documentation
+
+* **codegen:** describe iterations and how to revise a schema ([#91](https://github.com/0x67/polaris-trade/issues/91)) ([ee0c5ef](https://github.com/0x67/polaris-trade/commit/ee0c5ef88da2d8ebede475c32f36ea4ef5c836df))
+* **formats:** drop dbn from the mdc and replay package descriptions ([#76](https://github.com/0x67/polaris-trade/issues/76)) ([a92e8cf](https://github.com/0x67/polaris-trade/commit/a92e8cfb8110737c17643788d0ac0ed2616d3c32))
+
 ## [0.9.0](https://github.com/0x67/polaris-trade/compare/v0.8.1...v0.9.0) (2026-12-10)
 
 
