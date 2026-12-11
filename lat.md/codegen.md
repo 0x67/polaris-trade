@@ -40,6 +40,19 @@ The parity test of a kind with several layouts calls the baseline as `decode_own
 
 Draft schemas for venues not yet bootstrapped live under `schemas-draft/<venue>/<protocol>/v<major>.yaml`, outside generator discovery (which walks `schemas/` only). A schema moves to `schemas/` only together with its venue crate shell and parity baseline, since write mode refuses schemas without a venue crate and the emitted parity test needs `tests/support/owned_<ns>.rs`. No current drafts: all three promoted schemas are drift-gated, the two feeds (nasdaq itch v5, sgx itch v2) plus the order-entry schema `schemas/nasdaq/ouch/v5.yaml`, whose generated module is assembled into its venue crate. A schema promoted before its module is generated is a legal pre-generation state the drift test tolerates. Onboarding pattern for the next venue: crate shell, doc-only baseline lane, then promote + regenerate via `--schema`.
 
+### Venue revision
+
+The steps for taking a new revision of a venue document into its schema. Nothing is hand-edited in a venue crate but the parity baseline.
+
+1. Compare the new document with the one the schema was written from: the message list, each message's offset and length table, and each field's value list.
+2. Add an entry to `iterations` and set the file's `doc_version` to the new one. Leave `effective` out until the venue gives a date; an undated entry is never chosen by a capture's date ([[session#Document iteration]]).
+3. Add `since` to a kind the venue added and `until` to one it withdrew. For a field, add a `values` entry with `since` for a new value and put `until` on a withdrawn one.
+4. A kind whose fields changed gets `layouts`: the old `byte_len` and `fields` move into an entry that ends at the previous iteration under a new name, and the new layout takes the kind's name.
+5. Regenerate, extend `tests/support/owned_<ns>.rs` for a new kind or layout (a kind with several layouts needs `decode_owned_at`), and run the venue crate's tests and the drift gate.
+6. Release. A capture the new build records stores its iteration in header byte 14 ([[mdc#Container header]]). A replay needs `effective` only for older files; set it once the venue announces the date.
+
+A venue whose adapter decodes differently per iteration reads the resolved id from `DatafeedConfig.iteration` in its `make` function, or from the `iteration` key of a plugin's `create` JSON ([[plugin#Vtable#Venue and create config]]). The crate README has one YAML example per kind of change.
+
 ## Record-schema DSL
 
 Second generator input DSL, separate from the venue-wire `SchemaFile`: it declares the normalized L0-L3 record layout that generates the `polaris-events` data types. Model and the padding walk live in [[crates/codegen/src/record_schema.rs#RecordSchema]]; validation in [[crates/codegen/src/record_schema/validation.rs#RecordSchema#validate]].

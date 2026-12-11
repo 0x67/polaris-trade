@@ -32,7 +32,7 @@ Success exits 0. Exit 1 means a schema failed to load or validate, a venue crate
 
 A wire schema `schemas/<venue>/<protocol>/v<major>.yaml` is written into the venue crate `crates/venues/<venue>`. Write mode refuses a schema whose venue crate directory does not exist: a venue crate is bootstrapped by hand. For namespace `<ns>` (`<protocol>_v<major>`) the output is:
 
-1. `src/<ns>/mod.rs`, `message_type.rs`, `dispatch.rs`, and `view/mod.rs` with one `view/<kind>.rs` per fixed kind.
+1. `src/<ns>/mod.rs`, `message_type.rs`, `dispatch.rs`, `iterations.rs`, and `view/mod.rs` with one `view/<kind>.rs` per fixed kind, or per layout of a kind that has several.
 2. `src/<ns>/build/mod.rs` and one `build/<kind>.rs` per `to_exchange` kind, for order-entry schemas.
 3. `src/<ns>/appendage.rs`, when the schema declares appendage tags.
 4. `tests/parity_<ns>.rs` and `benches/per_kind_<ns>.rs`.
@@ -61,6 +61,7 @@ A schema file is one YAML document.
 | `doc_version` | yes | string with a leading integer, such as `"5.0"` |
 | `major` | no | integer that overrides the module major derived from `doc_version` |
 | `endianness` | yes | `be` or `le`; `le` parses but generation rejects it |
+| `iterations` | no | the revisions of the venue document inside this major, oldest first; see `## Iterations` |
 | `kinds` | yes | list of message kinds |
 | `appendage_tags` | no | tag registry for order-entry schemas |
 
@@ -74,12 +75,14 @@ Keys of a `kinds` entry:
 | `variable` | no | `true` for a variable-length kind; it must omit `byte_len` and `fields` |
 | `fields` | fixed kinds | ordered list of fields; may be empty only for a kind with an appendage |
 | `doc` | no | prose emitted as rustdoc |
-| `since`, `defect` | no | notes for readers of the schema |
+| `since`, `until` | no | first and last iteration id the venue sends the kind in, both inclusive; needs `iterations` |
+| `layouts` | no | one field layout per iteration range, in place of `byte_len` and `fields`; see `## Iterations` |
+| `defect` | no | a note for readers of the schema |
 | `direction` | no | `to_exchange` or `from_exchange`; all kinds or none must declare it |
 | `appendage` | no | list of registry tag names carried by the kind's trailing TLV block |
 | `appendage_optional` | no | `true` when the venue may omit the appendage length field; needs a nonempty `appendage` |
 
-A `fields` entry has `name` (snake_case, unique within the kind, not a Rust keyword), `width` in bytes, `class` and an optional `doc`. The classes and their widths:
+A `fields` entry has `name` (snake_case, unique within the kind, not a Rust keyword), `width` in bytes, `class`, an optional `doc` and an optional `values` list (see `## Iterations`). The classes and their widths:
 
 | Class | Width |
 | --- | --- |
@@ -109,6 +112,75 @@ kinds:
 ```
 
 The `doc` keys of the committed file are left out here. The order-entry schema `schemas/nasdaq/ouch/v5.yaml` shows `direction`, `appendage_tags` and `appendage` in use.
+
+## Iterations
+
+A venue revises its protocol document without changing the protocol major. One schema file lists every revision of a major as an iteration, and the keys below say what changed in which. A schema without `iterations` is one iteration with id 1.
+
+```yaml
+doc_version: "3.0"
+iterations:
+  - { id: 1, doc_version: "1.0", effective: 20240102 }
+  - { id: 2, doc_version: "2.0", effective: 20250610 }
+  - { id: 3, doc_version: "3.0" }
+```
+
+1. `id` is 1 to 255, ascending, and need not be contiguous, so a venue's document number can be its id. A capture file stores the id, so an id is never renumbered.
+2. `effective` is the first trade date the revision applies to, `YYYYMMDD`. Leave it out until the venue announces the date.
+3. The last entry's `doc_version` equals the file's.
+
+A revision adds or withdraws a kind, changes the values of a field, or changes the fields of a kind:
+
+```yaml
+kinds:
+  # the venue added a kind in iteration 2 and withdrew one after iteration 1
+  - { name: Halt, byte: "H", since: 2, byte_len: 2, fields: [{ name: reason, width: 1, class: code }] }
+  - { name: Auction, byte: "A", until: 1, byte_len: 2, fields: [{ name: phase, width: 1, class: code }] }
+
+  # a field gained a value in iteration 2
+  - name: Quote
+    byte: "Q"
+    byte_len: 2
+    fields:
+      - name: status
+        width: 1
+        class: code
+        values:
+          - { value: "A", name: active }
+          - { value: "S", name: suspended, since: 2 }
+
+  # the fields of a kind changed in iteration 3
+  - name: Price
+    byte: "P"
+    layouts:
+      - { name: PriceShort, until: 2, byte_len: 5, fields: [{ name: price, width: 4, class: u32 }] }
+      - { name: Price, since: 3, byte_len: 9, fields: [{ name: price, width: 8, class: u64 }] }
+```
+
+1. A `values` entry has `value`, `name` (snake_case), and optional `since`, `until` and `doc`. The value is an integer or one character for a `code` field, an integer for an integer field, and a string no longer than the field for an `alpha` field. Any field may list values, in a schema with or without `iterations`.
+2. Exactly one layout covers each iteration the kind exists in, and the layout that covers the newest has the kind's name. A variable kind, a kind with an appendage and a schema with directions cannot use `layouts`.
+3. A type byte belongs to one kind in every iteration.
+
+The generator writes these items for them:
+
+| Item | Where | Meaning |
+| --- | --- | --- |
+| `ITERATIONS`, `LATEST` | `iterations.rs` | the table as `proto_common::Iteration` entries, and the newest id |
+| `is_live(msg_type, iteration)` | `message_type.rs` | whether the venue sends the type in the iteration |
+| `<FIELD>_<NAME>` and `<field>_is_valid(value, iteration)` | the view or builder of the kind | one constant per value, and whether a wire value is one the iteration has |
+| `<Layout>View`, a `HotVisitor` method per layout | `view/`, `dispatch.rs` | one decoder per layout |
+| `parse_match_at(iteration, msg_type, data, v)`, `byte_len_at(msg_type, iteration)` | `dispatch.rs`, `message_type.rs` | dispatch and length by iteration, only in a schema where a kind has several layouts |
+
+`parse_match`, `parse_lut` and `BYTE_LEN` take no iteration and use the newest layout. An accessor returns the raw wire value whether or not the schema lists it, so a message with a value the schema has not learned still decodes.
+
+### Revising a schema for a new venue document
+
+1. Compare the new document with the one the schema was written from: the message list, each message's offset and length table, and each field's value list.
+2. Add an entry to `iterations` and set the file's `doc_version` to the new one. Leave `effective` out until the venue gives a date.
+3. Add `since` to a kind the venue added and `until` to one it withdrew. Add a `values` entry with `since` for a new value, and `until` on a value the venue withdrew.
+4. Where the fields of a kind changed, move its `byte_len` and `fields` into a `layouts` entry that ends at the previous iteration under a new name, and write the new layout under the kind's name.
+5. Run `cargo run -p polaris-codegen`, extend the hand-written parity baseline for any new kind or layout, and run the venue crate's tests.
+6. Release, then set `effective` once the venue announces the date. A capture recorded by the new build stores its iteration in its header. A replay needs the date only for older files.
 
 ## Record schema keys
 

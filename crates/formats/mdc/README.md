@@ -12,7 +12,7 @@ The package is `polaris-format-mdc` and the library is imported as `md_capture`.
 use md_capture::{CaptureMeta, RawReader, RawWriter};
 
 fn main() -> Result<(), md_capture::CaptureError> {
-    let meta = CaptureMeta { venue: 1, date: 20260521, schema: 1, feed: 3 };
+    let meta = CaptureMeta { venue: 1, date: 20260521, schema: 1, feed: 3, iteration: 1 };
     let mut writer = RawWriter::new(Vec::new(), meta)?;
     writer.write_row(0, 1_779_350_400_000_000_000, b"one venue frame")?;
     let file = writer.finish()?;
@@ -28,7 +28,7 @@ fn main() -> Result<(), md_capture::CaptureError> {
 
 1. `RawWriter::new` writes the header and starts the zstd body. `finish` flushes the zstd stream and returns the inner writer, so call it before the file is closed.
 2. `RawReader::new` checks the header and returns it as a `CaptureMeta`. `read_row` returns `Ok(None)` at the end of the body.
-3. `read_header` reads the 16 header bytes alone, for a caller that routes a file by venue, date or feed without decompressing it.
+3. `read_header` reads the 16 header bytes alone, for a caller that routes a file by venue, date, feed or document iteration without decompressing it.
 4. `write_row` refuses a payload over `MAX_ROW_PAYLOAD` (64 MiB) with `CaptureError::RowTooLong`, and `read_row` fails a longer length field the same way before it allocates.
 
 ## Testing
