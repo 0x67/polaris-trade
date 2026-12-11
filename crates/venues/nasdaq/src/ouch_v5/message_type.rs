@@ -112,3 +112,8 @@ const fn build_byte_len() -> [Option<NonZeroU16>; 256] {
     table[b'Q' as usize] = nz(15);
     table
 }
+
+/// Whether the venue sends `msg_type` in `iteration`. Unknown bytes are not live.
+pub const fn is_live(msg_type: u8, _iteration: u8) -> bool {
+    matches!(msg_type, b'S' | b'A' | b'U' | b'C' | b'D' | b'E' | b'B' | b'J' | b'P' | b'I' | b'T' | b'M' | b'R' | b'X' | b'G' | b'K' | b'Q')
+}

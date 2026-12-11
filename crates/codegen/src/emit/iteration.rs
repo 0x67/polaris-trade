@@ -1,12 +1,13 @@
-//! `<ns>/iterations.rs`: the revisions of the venue document a schema records,
-//! as a constant table the datafeed reads through the venue descriptor.
+//! Emission for the revisions of a venue document: the `<ns>/iterations.rs`
+//! table the datafeed reads through the venue descriptor, the check of which
+//! type bytes a revision has, and the constants and checks for field values.
 
 use super::{
     doc_lines, doc_text,
     naming::{byte_literal, numeric_type_name},
 };
 use crate::schema::{
-    CodeLiteral, CodeValue, Field, IterationRange, SchemaFile, TypeClass, WireValue,
+    CodeLiteral, CodeValue, Field, IterationRange, Kind, SchemaFile, TypeClass, WireValue,
 };
 
 /// table of the schema's iterations, oldest first, and the id of the newest.
@@ -33,6 +34,47 @@ pub(super) fn emit_iterations(s: &SchemaFile, header: &str) -> String {
     let latest = iterations.last().map_or(1, |iteration| iteration.id);
     out.push_str("/// Id of the newest revision, the one a live session decodes under.\n");
     out.push_str(&format!("pub const LATEST: u8 = {latest};\n"));
+    out
+}
+
+/// `is_live(msg_type, iteration)`: whether the venue sends that type byte in
+/// that iteration, over the received kinds. Emitted for every schema so a
+/// venue descriptor can name it without knowing whether any kind has a range;
+/// with none, every known byte is live and `iteration` is unused.
+pub(super) fn emit_is_live(recv: &[&Kind]) -> String {
+    let mut out = String::from(
+        "/// Whether the venue sends `msg_type` in `iteration`. Unknown bytes are not live.\n",
+    );
+    let always: Vec<String> = recv
+        .iter()
+        .filter(|kind| iteration_pattern(&[kind.range]).is_none())
+        .map(|kind| byte_literal(kind.byte))
+        .collect();
+
+    // clippy asks for `matches!` over a match whose arms are all `true`
+    if always.len() == recv.len() {
+        out.push_str(&format!(
+            "pub const fn is_live(msg_type: u8, _iteration: u8) -> bool {{\n    matches!(msg_type, {})\n}}\n",
+            always.join(" | ")
+        ));
+        return out;
+    }
+
+    out.push_str(
+        "pub const fn is_live(msg_type: u8, iteration: u8) -> bool {\n    match msg_type {\n",
+    );
+    for kind in recv {
+        if let Some(pattern) = iteration_pattern(&[kind.range]) {
+            out.push_str(&format!(
+                "        {} => matches!(iteration, {pattern}),\n",
+                byte_literal(kind.byte)
+            ));
+        }
+    }
+    if !always.is_empty() {
+        out.push_str(&format!("        {} => true,\n", always.join(" | ")));
+    }
+    out.push_str("        _ => false,\n    }\n}\n");
     out
 }
 

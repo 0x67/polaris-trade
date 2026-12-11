@@ -37,8 +37,10 @@ kinds:
           - { value: RG, name: regular }
           - { value: TN, name: cash, since: 5, until: 6 }
       - { name: lots, width: 4, class: u32 }
+  # sent from iteration 5 on
   - name: Halt
     byte: "H"
+    since: 5
     byte_len: 2
     fields:
       - name: reason
@@ -47,3 +49,16 @@ kinds:
         values:
           - { value: "N", name: news }
           - { value: "V", name: volatility }
+  # withdrawn after iteration 4
+  - name: Auction
+    byte: "A"
+    until: 4
+    byte_len: 2
+    fields:
+      - { name: phase, width: 1, class: code }
+  # sent in iteration 5 only
+  - name: Notice
+    byte: "N"
+    since: 5
+    until: 5
+    variable: true
