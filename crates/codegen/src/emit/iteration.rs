@@ -131,6 +131,38 @@ fn value_arms(field: &Field) -> Vec<ValueArm> {
     arms
 }
 
+/// pattern that matches every arm's value. Three or more consecutive numbers
+/// become one range, which clippy asks for (`manual_range_patterns`); byte and
+/// string literals stay as written, in schema order, ahead of the numbers.
+fn value_pattern(arms: &[ValueArm]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut numbers: Vec<i128> = Vec::new();
+    for arm in arms {
+        match arm.literal.parse::<i128>() {
+            Ok(n) => numbers.push(n),
+            Err(_) => parts.push(arm.literal.clone()),
+        }
+    }
+    numbers.sort_unstable();
+
+    let mut rest = numbers.as_slice();
+    while let Some(&first) = rest.first() {
+        let run = rest
+            .iter()
+            .zip(first..)
+            .take_while(|(n, expected)| *n == expected)
+            .count();
+        if run >= 3 {
+            parts.push(format!("{first}..={}", rest[run - 1]));
+            rest = &rest[run..];
+        } else {
+            parts.push(first.to_string());
+            rest = &rest[1..];
+        }
+    }
+    parts.join(" | ")
+}
+
 /// pattern over `iteration` that matches the ids inside any of `ranges`. `None`
 /// means every iteration matches: one of the ranges is open on both sides. A range
 /// with no lower end starts at 0, because `matches!` refuses a pattern that
@@ -217,11 +249,10 @@ fn emit_value_check(field: &Field, ty: &str) -> String {
     // every value holds in every iteration: one `matches!`, since clippy asks
     // for it over a match whose arms are all `true`
     if conditions.iter().all(Option::is_none) {
-        let literals: Vec<&str> = arms.iter().map(|arm| arm.literal.as_str()).collect();
         out.push_str(&format!(
             "    pub {qualifier} {}_is_valid(value: {param}, _iteration: u8) -> bool {{\n        matches!(value, {})\n    }}\n\n",
             field.name,
-            literals.join(" | ")
+            value_pattern(&arms)
         ));
         return out;
     }
