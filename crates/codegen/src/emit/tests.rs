@@ -385,6 +385,40 @@ fn alpha_constant_is_padded_to_width() {
     );
 }
 
+// Clippy rejects `1 | 2 | 3` (`manual_range_patterns`), and a generated crate
+// builds with warnings denied, so a run of three or more numbers is one range.
+#[test]
+fn consecutive_values_check_as_a_range() {
+    let unranged = |n: i64, name: &str| value(CodeLiteral::Int(n), name, IterationRange::default());
+    let action = Field {
+        values: vec![
+            unranged(7, "seven"),
+            unranged(2, "two"),
+            unranged(1, "one"),
+            unranged(3, "three"),
+            unranged(8, "eight"),
+        ],
+        name: "action".to_string(),
+        width: 1,
+        class: TypeClass::Code,
+        doc: None,
+    };
+    let schema = toy_schema(
+        "toyv",
+        "toyp",
+        "7.0",
+        Endianness::Be,
+        vec![fixed_kind("Alpha", b'A', 2, vec![action])],
+    );
+    let files = generate(&schema, Path::new(TOY_CRATE), "toy.yaml", b"toy bytes").unwrap();
+
+    let view = find(&files, "view/alpha.rs").contents;
+    assert!(
+        view.contains("        matches!(value, 1..=3 | 7 | 8)\n"),
+        "{view}"
+    );
+}
+
 // An order-entry client sets these fields, so the constants and the check sit
 // on the builder of a to_exchange kind, in the type its setter takes, and the
 // generated test calls them there.
