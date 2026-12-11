@@ -16,7 +16,12 @@ use libloading::Library;
 use md_pipeline::{BundledTzdb, DynAdapter};
 use polaris_plugin::{Plugin, PluginError, PluginVenue, PolarisAdapterEntry};
 
-use crate::{FeedError, config::DatafeedConfig, session::SOURCE_STREAM, venue::VenueDescriptor};
+use crate::{
+    FeedError,
+    config::DatafeedConfig,
+    session::SOURCE_STREAM,
+    venue::{Iteration, VenueDescriptor},
+};
 
 /// The one symbol a plugin exports.
 const ENTRY: &str = "polaris_adapter_entry";
@@ -109,11 +114,21 @@ pub unsafe fn load(path: &Path) -> Result<&'static VenueDescriptor, PluginLoadEr
         session: venue.session,
         streams: venue.streams,
         soupbin_live: venue.soupbin_live,
+        iterations: PLUGIN_ITERATIONS,
+        is_live: None,
         make: Box::leak(Box::new(move |config: &DatafeedConfig| {
             make_adapter(&plugin, &path, config)
         })),
     })))
 }
+
+/// The plugin ABI does not report a venue's iterations, so a plugin venue is
+/// one revision with no name and no date.
+const PLUGIN_ITERATIONS: &[Iteration] = &[Iteration {
+    id: 1,
+    doc_version: "",
+    effective: 0,
+}];
 
 /// # Safety
 ///

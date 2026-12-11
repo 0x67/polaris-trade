@@ -1933,6 +1933,7 @@ dependencies = [
  "polaris-replay",
  "polaris-transport-core",
  "polaris-transport-socket",
+ "polaris-venue-common",
  "polaris-venue-nasdaq",
  "serde",
  "serde_json",

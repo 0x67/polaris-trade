@@ -30,6 +30,8 @@ The entries are `venue`, `create`, `record_types`, `session`, `feed`, `drain`, `
 
 The `venue` entry declares every field of a datafeed venue descriptor except how to build an adapter: name, tag, version, feed id, `soupbin_live`, streams and session model.
 
+It does not report the venue's iterations. The datafeed gives a plugin venue a table of one entry with id 1 (`PLUGIN_ITERATIONS` in [[crates/datafeed/src/plugin.rs]]).
+
 The host takes them once, before any adapter exists, as the tap and replay need them early ([[session#Config-driven venue selection]]). The streams are the adapter's `VenueAdapter::streams` in their order, so the first is the stream whose trades feed the session's bars. `create` takes NUL-terminated UTF-8 JSON: an object whose `venue_id` and `session_midnight_ns` the host sets from its deployment config, plus any key the plugin documents. [[crates/plugin/src/host.rs#Plugin#create]] refuses an adapter whose session model differs from the venue's.
 
 ## Strings and records

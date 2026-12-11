@@ -102,6 +102,8 @@ md-pipeline = { workspace = true, features = ["tz"] }
 md-replay = { workspace = true }
 md-capture = { workspace = true }
 proto-nasdaq = { workspace = true, features = ["adapter"] }
+# `Iteration`, the entry type of a venue descriptor's document-revision table
+proto-common = { workspace = true }
 # The plugin ABI's host side; `src/plugin.rs` opens the library and hands it
 # the vtable.
 polaris-plugin = { path = "../plugin" }
