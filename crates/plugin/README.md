@@ -47,9 +47,10 @@ adapter's `session()` returns, or the host refuses its adapters.
 
 `iterations` lists the revisions of the venue's protocol document, oldest
 first: the `ITERATIONS` table of a generated venue module, or a hand-written
-`&[polaris_plugin::Iteration]` with nonzero ascending ids. The host resolves
-which one a session runs under (the newest for a live session, the capture's
-for a replay) and passes its id to `create` as `iteration`.
+`&[polaris_plugin::Iteration]` with nonzero ascending ids, and ascending
+effective dates where an entry has one. The host resolves which one a session
+runs under (the newest for a live session, the capture's for a replay) and
+passes its id to `create` as `iteration`.
 
 Build the plugin with a profile that sets `panic = "unwind"`. Cargo reads
 profiles only from the root of the workspace it builds, so a plugin in its own

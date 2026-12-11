@@ -178,6 +178,7 @@ pub struct PolarisIteration {
     /// `create` receives the one a session runs under.
     pub id: u8,
     /// First trade date the revision applies to, `YYYYMMDD`; 0 when unknown.
+    /// Each date that is set is after the one set before it in the table.
     pub effective: u32,
     /// The venue's own version label for the document, such as `5.0`.
     pub doc_version: *const c_char,

@@ -575,15 +575,19 @@ fn an_unusable_vtable_is_refused_at_load() {
 }
 
 /// Iteration tables a host must refuse, in static storage as a plugin's are.
-struct Tables([[PolarisIteration; 2]; 3]);
+struct Tables([[PolarisIteration; 2]; 5]);
 
 // SAFETY: the labels are immutable static strings, and nothing writes the tables.
 unsafe impl Sync for Tables {}
 
 const fn iteration(id: u8, doc_version: *const c_char) -> PolarisIteration {
+    dated(id, 0, doc_version)
+}
+
+const fn dated(id: u8, effective: u32, doc_version: *const c_char) -> PolarisIteration {
     PolarisIteration {
         id,
-        effective: 0,
+        effective,
         doc_version,
     }
 }
@@ -592,6 +596,14 @@ static UNUSABLE: Tables = Tables([
     [iteration(0, c"1".as_ptr()), iteration(1, c"2".as_ptr())],
     [iteration(4, c"1".as_ptr()), iteration(4, c"2".as_ptr())],
     [iteration(1, c"1".as_ptr()), iteration(2, ptr::null())],
+    [
+        dated(1, 20_240_610, c"1".as_ptr()),
+        dated(2, 20_240_102, c"2".as_ptr()),
+    ],
+    [
+        dated(1, 20_240_102, c"1".as_ptr()),
+        dated(2, 20_240_102, c"2".as_ptr()),
+    ],
 ]);
 
 /// The test plugin's venue with `table` in place of its iterations.
@@ -621,19 +633,29 @@ extern "C" fn venue_with_a_null_label(out: *mut PolarisVenue) -> i32 {
     venue_with(out, &UNUSABLE.0[2])
 }
 
+extern "C" fn venue_with_an_earlier_date(out: *mut PolarisVenue) -> i32 {
+    venue_with(out, &UNUSABLE.0[3])
+}
+
+extern "C" fn venue_with_a_repeated_date(out: *mut PolarisVenue) -> i32 {
+    venue_with(out, &UNUSABLE.0[4])
+}
+
 // The host resolves a session's iteration from this table: 0 means unresolved
-// in a capture header and a config, the last entry is the newest, and an
-// empty table resolves nothing.
+// in a capture header and a config, the last entry is the newest, a capture
+// date is looked up from the end, and an empty table resolves nothing.
 // @lat: [[plugin#Tests#Iteration table]]
 #[test]
 fn an_iteration_table_the_host_cannot_resolve_from_is_refused() {
-    static VTABLES: OnceLock<[PolarisAdapterVtable; 4]> = OnceLock::new();
+    static VTABLES: OnceLock<[PolarisAdapterVtable; 6]> = OnceLock::new();
     let vtables = VTABLES.get_or_init(|| {
         [
             venue_without_iterations,
             venue_with_iteration_0,
             venue_with_a_repeated_id,
             venue_with_a_null_label,
+            venue_with_an_earlier_date,
+            venue_with_a_repeated_date,
         ]
         .map(|venue| PolarisAdapterVtable {
             venue: Some(venue),
@@ -658,6 +680,8 @@ fn an_iteration_table_the_host_cannot_resolve_from_is_refused() {
             "an iteration id that is 0 or not above the one before it",
             "an iteration id that is 0 or not above the one before it",
             "an iteration doc_version that is NULL or not UTF-8",
+            "an iteration effective date that is not after the one before it",
+            "an iteration effective date that is not after the one before it",
         ]
     );
 }
