@@ -229,6 +229,14 @@ pub struct DatafeedConfig<V = &'static VenueDescriptor> {
     /// rolling it at every session end. A nonzero value wins on replay; a live
     /// source refuses one at startup, since it would go stale at the first roll.
     pub session_midnight_ns: u64,
+    /// Iteration of the venue's document the session runs under, an id from
+    /// [`VenueDescriptor::iterations`]. `0`, the default, resolves it: a
+    /// replay takes the tag in an MDC1 capture header, then the iteration in
+    /// effect on the capture's date, then the venue's newest; a live source
+    /// takes the newest. A nonzero value wins on replay, for a capture whose
+    /// tag or date is wrong or missing. A live source refuses one at startup.
+    #[serde(default)]
+    pub iteration: u8,
     pub source: SourceConfig,
     /// In-process sink selection. Defaults to `SinkKind::Null` (discard).
     #[serde(default)]
@@ -292,6 +300,7 @@ impl ConfigFile {
             plugin: self.plugin,
             venue_id: self.venue_id,
             session_midnight_ns: self.session_midnight_ns,
+            iteration: self.iteration,
             source: self.source,
             sink: self.sink,
             taps: self.taps,
@@ -409,6 +418,7 @@ mod tests {
             sink: SinkKind::Null,
             taps: TapConfig::default(),
             ohlcv_resolutions: default_resolution_tokens(),
+            iteration: 0,
             order_capacity: 0,
             observability: None,
         };
@@ -453,6 +463,7 @@ mod tests {
                 ..TapConfig::default()
             },
             ohlcv_resolutions: default_resolution_tokens(),
+            iteration: 0,
             order_capacity: 0,
             observability: None,
         };
