@@ -2,6 +2,18 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.10.2](https://github.com/0x67/polaris-trade/compare/v0.10.1...v0.10.2) (2026-12-11)
+
+
+### Bug fixes
+
+* **plugin:** refuse an iteration table whose effective dates do not ascend ([#95](https://github.com/0x67/polaris-trade/issues/95)) ([eea6e2f](https://github.com/0x67/polaris-trade/commit/eea6e2f4f558981d66920a30dabef0cff3497a96))
+
+
+### Documentation
+
+* **venue-common:** describe the iteration type in the readme ([#97](https://github.com/0x67/polaris-trade/issues/97)) ([2b74ade](https://github.com/0x67/polaris-trade/commit/2b74ade285683a69b7c8649975979f6667afa72f))
+
 ## [0.10.1](https://github.com/0x67/polaris-trade/compare/v0.10.0...v0.10.1) (2026-12-11)
 
 
