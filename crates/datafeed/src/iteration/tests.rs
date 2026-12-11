@@ -1,19 +1,11 @@
 use std::{
-    fmt::{Debug, Write as _},
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::atomic::{AtomicU8, Ordering},
 };
 
 use md_pipeline::DynAdapter;
-use tracing::{
-    Event, Level, Metadata, Subscriber,
-    field::{Field, Visit},
-    span,
-};
+use tracing::Level;
 
 use super::*;
 use crate::{
@@ -23,6 +15,7 @@ use crate::{
         DatafeedConfig, LoadMode, PacingConfig, ReplayFormat, SinkKind, SourceConfig, TapConfig,
         default_resolution_tokens,
     },
+    log_capture::logged,
     venue::NASDAQ,
 };
 
@@ -165,44 +158,6 @@ fn live_config_with_iteration_is_refused() {
     }
 }
 
-/// Collects each event's level and its fields as `name=value` text.
-struct Capture(Arc<Mutex<Vec<(Level, String)>>>);
-
-struct FieldText(String);
-
-impl Visit for FieldText {
-    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-        let _ = write!(self.0, "{}={value:?} ", field.name());
-    }
-}
-
-impl Subscriber for Capture {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut fields = FieldText(String::new());
-        event.record(&mut fields);
-        self.0
-            .lock()
-            .expect("capture lock")
-            .push((*event.metadata().level(), fields.0));
-    }
-
-    fn enter(&self, _: &span::Id) {}
-
-    fn exit(&self, _: &span::Id) {}
-}
-
 /// the events `replay` logs for one input, and the id it returns
 fn replay_logged(
     venue: &VenueDescriptor,
@@ -210,12 +165,7 @@ fn replay_logged(
     tag: u8,
     date: u32,
 ) -> (u8, Vec<(Level, String)>) {
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let id = tracing::subscriber::with_default(Capture(Arc::clone(&events)), || {
-        replay(venue, configured, tag, date).expect("resolves")
-    });
-    let events = events.lock().expect("capture lock").clone();
-    (id, events)
+    logged(|| replay(venue, configured, tag, date).expect("resolves"))
 }
 
 // A run that guessed its iteration says so once, and a run that was told

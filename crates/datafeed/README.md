@@ -178,6 +178,7 @@ Until that call, every timer and counter returns after one atomic load.
 | --- | --- | --- | --- |
 | `pipeline.feed.latency`, `pipeline.book.apply.latency`, `pipeline.book.derive.latency`, `pipeline.egress.latency` | histogram | seconds | none |
 | `pipeline.records` | counter | records | none |
+| `pipeline.kind.out_of_iteration` | counter | frames | `stream`, `kind` (the message type byte) |
 | `client.sessions` | counter | events | `protocol`, `event` (`login`, `logout`, `eos`) |
 | `client.heartbeats` | counter | heartbeats sent | `protocol` |
 | `client.gaps` | counter | gaps | `protocol` |

@@ -28,6 +28,8 @@ mod anchor_roll;
 mod feed;
 mod iteration;
 mod live;
+#[cfg(test)]
+mod log_capture;
 mod obs;
 mod record;
 mod replay;
