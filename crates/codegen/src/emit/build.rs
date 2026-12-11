@@ -2,6 +2,7 @@
 
 use super::{
     build_kinds, doc_lines, doc_text,
+    iteration::emit_field_values,
     naming::{byte_literal, find_appendage_tag, numeric_type_name},
 };
 use crate::schema::{AppendageTag, Endianness, Field, Kind, SchemaFile, TypeClass, visitor_method};
@@ -81,6 +82,7 @@ fn emit_build_kind_fixed(kind: &Kind, endianness: Endianness, header: &str) -> S
     out.push_str("        Self { buf }\n    }\n\n");
 
     out.push_str(&emit_field_setters(&kind.fields, endianness, "self.buf"));
+    out.push_str(&emit_field_values(&kind.fields));
 
     out.push_str("    /// total bytes written: always `FIXED_LEN`, this kind has no appendage.\n");
     out.push_str("    pub fn finish(self) -> usize {\n        Self::FIXED_LEN\n    }\n");
@@ -135,6 +137,7 @@ fn emit_build_kind_appendage(s: &SchemaFile, kind: &Kind, header: &str) -> Strin
     ));
 
     out.push_str(&emit_field_setters(&kind.fields, s.endianness, "self.buf"));
+    out.push_str(&emit_field_values(&kind.fields));
 
     for tag_name in &kind.appendage {
         out.push_str(&emit_append_method(s, kind, tag_name, fixed_len));

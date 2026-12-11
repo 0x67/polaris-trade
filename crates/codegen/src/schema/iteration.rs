@@ -75,6 +75,15 @@ pub struct Layout {
     pub fields: Vec<Field>,
 }
 
+impl CodeValue {
+    /// name of the generated constant for this value of `field`:
+    /// `<FIELD>_<NAME>` in upper case.
+    #[must_use]
+    pub fn const_name(&self, field: &str) -> String {
+        format!("{field}_{}", self.name).to_ascii_uppercase()
+    }
+}
+
 impl CodeLiteral {
     /// resolve the literal for a field of `class` and `width`.
     ///
@@ -212,12 +221,15 @@ pub(super) fn validate_range(
     Ok(())
 }
 
-/// every value of `field` has a usable name, fits the field, and shares
-/// neither its wire value nor its name with another value in any iteration.
+/// every value of `field` has a usable name of its own, fits the field, and
+/// shares its wire value with no other value in any iteration. `consts` holds
+/// the constant names the layout has claimed so far; two fields whose values
+/// would generate one constant name are refused.
 pub(super) fn validate_values(
     schema: &SchemaFile,
     kind: &str,
     field: &Field,
+    consts: &mut HashSet<String>,
 ) -> Result<(), SchemaError> {
     let value_invalid = |detail: String| SchemaError::ValueInvalid {
         kind: kind.to_string(),
@@ -243,6 +255,13 @@ pub(super) fn validate_values(
                 token,
             });
         }
+        if !consts.insert(value.const_name(&field.name)) {
+            return Err(value_invalid(format!(
+                "value {} generates constant {}, which is already taken",
+                value.name,
+                value.const_name(&field.name)
+            )));
+        }
         validate_range(&schema.iterations, value.range, || {
             format!("kind {kind} field {} value {}", field.name, value.name)
         })?;
@@ -252,7 +271,7 @@ pub(super) fn validate_values(
             .map_err(value_invalid)?;
 
         for (other_wire, other) in &seen {
-            if *other_wire != wire && other.name != value.name {
+            if *other_wire != wire {
                 continue;
             }
             let shared = iterations

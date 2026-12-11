@@ -1904,6 +1904,7 @@ dependencies = [
 name = "polaris-codegen"
 version = "0.9.0"
 dependencies = [
+ "polaris-venue-common",
  "serde",
  "serde_yaml_ng",
  "sha2",

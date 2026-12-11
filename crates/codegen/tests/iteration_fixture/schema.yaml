@@ -1,0 +1,49 @@
+# Fixture for the generator's iteration features. No venue sends this feed: the
+# kinds exist to exercise every shape of the schema keys, and the module
+# generated from this file is compiled and run by tests/iteration_fixture.rs.
+venue: fixture
+protocol: feed
+doc_version: "6.0"
+major: 2
+endianness: be
+iterations:
+  - { id: 4, doc_version: "4.0", effective: 20250918 }
+  - { id: 5, doc_version: "5.0" }
+  - { id: 6, doc_version: "6.0", effective: 20260526 }
+kinds:
+  - name: Quote
+    byte: "Q"
+    byte_len: 11
+    fields:
+      - name: status
+        width: 1
+        class: code
+        values:
+          - { value: 1, name: active }
+          # one wire value with two meanings whose ranges do not meet
+          - { value: 3, name: cancelled, until: 4 }
+          - { value: 3, name: expired, since: 6, doc: "The quote passed its end time." }
+          - { value: "H", name: halted, since: 5 }
+      - name: time_in_force
+        width: 1
+        class: i8
+        values:
+          - { value: 0, name: day }
+          - { value: -1, name: session, since: 5, until: 5 }
+      - name: board
+        width: 4
+        class: alpha
+        values:
+          - { value: RG, name: regular }
+          - { value: TN, name: cash, since: 5, until: 6 }
+      - { name: lots, width: 4, class: u32 }
+  - name: Halt
+    byte: "H"
+    byte_len: 2
+    fields:
+      - name: reason
+        width: 1
+        class: code
+        values:
+          - { value: "N", name: news }
+          - { value: "V", name: volatility }

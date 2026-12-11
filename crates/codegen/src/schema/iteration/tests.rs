@@ -290,11 +290,40 @@ fn rejects_value_clash_in_one_iteration() {
         "          - { value: \"A\", name: ask }\n          - { value: 65, name: also_ask }\n",
     );
     assert_eq!((values.as_str(), iteration), ("ask, also_ask", 4));
+}
 
-    let (_, iteration) = value_clash(
-        "          - { value: 1, name: active }\n          - { value: 2, name: active, since: 7 }\n",
+fn value_invalid_detail(kinds: &str) -> String {
+    match schema(THREE, kinds) {
+        Err(SchemaError::ValueInvalid { detail, .. }) => detail,
+        other => panic!("expected ValueInvalid, got {other:?}"),
+    }
+}
+
+// Each value becomes a constant on the view type, so a name is taken once per
+// field even when the two ranges never meet, and two fields of one kind cannot
+// spell the same constant between them.
+#[test]
+fn rejects_values_that_generate_one_constant() {
+    let detail = value_invalid_detail(&one_field(
+        "code",
+        1,
+        "          - { value: 1, name: active, until: 5 }\n          - { value: 2, name: active, since: 7 }\n",
+    ));
+    assert!(detail.contains("V_ACTIVE"), "{detail}");
+
+    let detail = value_invalid_detail(
+        "  - name: Case\n    byte: \"C\"\n    byte_len: 3\n    fields:\n      - name: side\n        width: 1\n        class: code\n        values:\n          - { value: 1, name: kind_buy }\n      - name: side_kind\n        width: 1\n        class: code\n        values:\n          - { value: 1, name: buy }\n",
     );
-    assert_eq!(iteration, 7);
+    assert!(detail.contains("SIDE_KIND_BUY"), "{detail}");
+}
+
+// The check for a field's values is an associated function named after the
+// field, so a second field of that name would define it twice.
+#[test]
+fn rejects_field_named_like_a_value_check() {
+    let kinds = "  - name: Case\n    byte: \"C\"\n    byte_len: 3\n    fields:\n      - name: side\n        width: 1\n        class: code\n        values:\n          - { value: 1, name: buy }\n      - { name: side_is_valid, width: 1, class: code }\n";
+    let err = schema(THREE, kinds).expect_err("field shadows the check");
+    assert!(matches!(err, SchemaError::BadName { .. }), "{err:?}");
 }
 
 // A venue may give a wire value a new meaning in a later revision; the two

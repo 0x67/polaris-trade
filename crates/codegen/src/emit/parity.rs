@@ -3,6 +3,7 @@
 
 use super::{
     build_kinds, is_directional,
+    iteration::emit_value_parity,
     naming::{
         byte_literal, emit_field_setter_call, emit_field_synthetic_binding,
         emit_tag_synthetic_binding, find_appendage_tag, pascal_case, synthetic_alpha_fn,
@@ -69,6 +70,12 @@ fn emit_parity_tests_directionless(s: &SchemaFile, ns: &str, header: &str) -> St
         ));
         out.push_str(&emit_field_parity_asserts(&kind.fields));
         out.push_str("}\n\n");
+        out.push_str(&emit_value_parity(
+            s,
+            &format!("{}View", kind.name),
+            &method,
+            &kind.fields,
+        ));
     }
 
     out
@@ -105,10 +112,22 @@ fn emit_parity_tests_directional(s: &SchemaFile, ns: &str, header: &str) -> Stri
         } else {
             out.push_str(&emit_parity_from_exchange_appendage(s, kind, ns));
         }
+        out.push_str(&emit_value_parity(
+            s,
+            &format!("{}View", kind.name),
+            &visitor_method(&kind.name),
+            &kind.fields,
+        ));
     }
 
     for kind in build_kinds(s) {
         out.push_str(&emit_parity_to_exchange(s, kind, ns));
+        out.push_str(&emit_value_parity(
+            s,
+            &format!("{}Builder", kind.name),
+            &visitor_method(&kind.name),
+            &kind.fields,
+        ));
     }
 
     out

@@ -1,6 +1,8 @@
 //! View-safe accessor emission: `view/mod.rs` wiring plus per-kind view structs.
 
-use super::{doc_lines, doc_text, naming::numeric_type_name, recv_kinds};
+use super::{
+    doc_lines, doc_text, iteration::emit_field_values, naming::numeric_type_name, recv_kinds,
+};
 use crate::schema::{Endianness, Field, Kind, SchemaFile, TypeClass, visitor_method};
 
 /// `view/mod.rs` body: provenance header, the view-safe intro doc (moved verbatim from
@@ -76,6 +78,7 @@ fn emit_view_kind_fixed(kind: &Kind, endianness: Endianness, header: &str) -> St
     out.push_str("        })\n    }\n\n");
 
     out.push_str(&emit_field_accessors(&kind.fields, endianness, "self.0"));
+    out.push_str(&emit_field_values(&kind.fields));
 
     out.push_str("}\n\n");
 
@@ -153,6 +156,7 @@ fn emit_view_kind_appendage(kind: &Kind, endianness: Endianness, header: &str) -
         endianness,
         "self.fixed",
     ));
+    out.push_str(&emit_field_values(&kind.fields));
 
     out.push_str("    /// raw walk over the tail: `(tag, value bytes)` per element, stops\n");
     out.push_str("    /// cleanly on a truncated element, never panics.\n");

@@ -254,7 +254,7 @@ pub enum SchemaError {
     LayoutGap { kind: String, iteration: u8 },
 
     #[error(
-        "kind {kind} field {field}: values {values} share a wire value or a name in iteration {iteration}"
+        "kind {kind} field {field}: values {values} share a wire value in iteration {iteration}"
     )]
     ValueClashInIteration {
         kind: String,
@@ -674,6 +674,8 @@ impl SchemaFile {
             format!("{} layout {}", kind.name, layout.name)
         };
         let mut seen_field_names: HashSet<&str> = HashSet::new();
+        // a view with an appendage and every builder already has this constant
+        let mut value_consts: HashSet<String> = HashSet::from(["FIXED_LEN".to_string()]);
         let mut derived: u32 = 1; // type byte prefix
 
         for field in &layout.fields {
@@ -711,7 +713,17 @@ impl SchemaFile {
                 });
             }
 
-            iteration::validate_values(self, &label, field)?;
+            iteration::validate_values(self, &label, field, &mut value_consts)?;
+            let check = format!("{}_is_valid", field.name);
+            if !field.values.is_empty() && layout.fields.iter().any(|f| f.name == check) {
+                return Err(SchemaError::BadName {
+                    kind: label.clone(),
+                    detail: format!(
+                        "field {check} has the name of the generated check for the values of {}",
+                        field.name
+                    ),
+                });
+            }
 
             derived += u32::from(field.width);
         }
