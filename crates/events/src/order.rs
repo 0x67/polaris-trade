@@ -1,7 +1,9 @@
 //! Order identity for the trading records, whose order fields store an
-//! [`OrderId`] as a plain `u64`.
+//! [`OrderId`] as a plain `u64`, and the origin of an [`OrderReason`].
 
 use core::num::NonZeroU64;
+
+use crate::generated::OrderReason;
 
 /// Internal order id: the strategy id in the top 16 bits and that strategy's
 /// order sequence, from 1, in the low 48. Strategy id 0 numbers the orders that
@@ -54,6 +56,47 @@ impl OrderId {
     /// The order's place in its strategy's sequence, from 1.
     pub const fn seq(self) -> u64 {
         self.0.get() & Self::MAX_SEQ
+    }
+}
+
+/// Who caused an order event, read from the band of its [`OrderReason`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReasonOrigin {
+    /// No reason given.
+    None,
+    /// The host, band `0x01xx`.
+    Host,
+    /// Pre-trade risk, band `0x02xx`.
+    Risk,
+    /// The gateway, band `0x03xx`.
+    Gateway,
+    /// The venue, band `0x04xx`.
+    Venue,
+    /// An operator, band `0x05xx`.
+    Operator,
+}
+
+impl OrderReason {
+    /// Origin of this reason. A match over the variants with no wildcard arm,
+    /// so a new reason does not compile until it is given an origin.
+    pub const fn origin(self) -> ReasonOrigin {
+        match self {
+            OrderReason::None => ReasonOrigin::None,
+            OrderReason::InvalidRequest
+            | OrderReason::UnknownInstrument
+            | OrderReason::UnknownOrder
+            | OrderReason::OrderClosed
+            | OrderReason::HostHalted
+            | OrderReason::ReduceOnly
+            | OrderReason::Shutdown
+            | OrderReason::StrategyFaulted => ReasonOrigin::Host,
+            OrderReason::RiskLimit | OrderReason::RiskReduced => ReasonOrigin::Risk,
+            OrderReason::GatewayDown | OrderReason::Throttled => ReasonOrigin::Gateway,
+            OrderReason::VenueReject | OrderReason::VenueCancel | OrderReason::TooLate => {
+                ReasonOrigin::Venue
+            }
+            OrderReason::OperatorCancel | OrderReason::KillSwitch => ReasonOrigin::Operator,
+        }
     }
 }
 

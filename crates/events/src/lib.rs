@@ -8,7 +8,7 @@
 //! The record data types (records, typed enums, rtype bands, `Record` impls) are
 //! generated from `schemas/records/l0_l3.yaml` and live in `generated`. The
 //! hand-written modules carry only the logic layered on them: `Price`, `RecordFlags`,
-//! `decode_prefix`, `StatType::band`, `Definition::new`, `OrderId`.
+//! `decode_prefix`, `StatType::band`, `Definition::new`, `OrderId`, `OrderReason::origin`.
 
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
@@ -26,10 +26,11 @@ pub use action::StatBand;
 pub use flags::RecordFlags;
 pub use generated::{
     Action, AssetClass, Bbo, BidAskPair, BreakRefKind, Category, Control, ControlKind, Definition,
-    DefinitionTail, Fill, Imbalance, Level, LevelAction, Mbo, Mbp10, Ohlcv, OptionType,
-    OrderRequest, OrderRequestKind, OrderType, REGISTERED, RecordHeader, Side, StatType, Stats,
-    Status, TimeInForce, Trade, TradeBreak, TradingState, rtype,
+    DefinitionTail, Fill, Imbalance, Level, LevelAction, LiquiditySide, Mbo, Mbp10, Ohlcv,
+    OptionType, OrderEvent, OrderEventKind, OrderFill, OrderReason, OrderRequest, OrderRequestKind,
+    OrderState, OrderType, REGISTERED, RecordHeader, Side, StatType, Stats, Status, TimeInForce,
+    Trade, TradeBreak, TradingState, rtype,
 };
-pub use order::OrderId;
+pub use order::{OrderId, ReasonOrigin};
 pub use price::{Price, SentinelScheme};
 pub use record::{Record, decode_prefix};
