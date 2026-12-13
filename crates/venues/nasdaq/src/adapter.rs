@@ -238,6 +238,16 @@ impl VenueAdapter for NasdaqAdapter {
 }
 
 impl NasdaqAdapter {
+    /// Reserves the order table for `orders` resting orders, the peak the
+    /// session expects (the datafeed passes its `order_capacity`), so the
+    /// table neither grows nor rehashes mid-session. It reserves twice that
+    /// count: deletes leave deleted slots behind, and a table sized for the
+    /// peak alone fills with them and rehashes every so often, 10 ms to 40 ms
+    /// a time with 1.7 to 1.9 million orders resting on a full NASDAQ day.
+    pub fn reserve_orders(&mut self, orders: usize) {
+        self.orders.reserve(orders.saturating_mul(2));
+    }
+
     /// Resting order count. Mirrors `orderbook_engine::BookEngine::order_count`;
     /// stays bounded across a full session since fills evict on zero remaining.
     pub fn order_count(&self) -> usize {
@@ -950,3 +960,6 @@ impl HotVisitor for NasdaqAdapter {
         self.stats.unknown_kind += 1;
     }
 }
+
+#[cfg(test)]
+mod tests;
