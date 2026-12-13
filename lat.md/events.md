@@ -16,6 +16,12 @@ Every record is packed so `size_of` equals the exact sum of its fields: an expli
 
 Verbatim serialization ships `size_of` bytes, so implicit padding would ship uninitialized, non-reproducible bytes, and reading it is UB, breaking capture-hash reproducibility and double-run determinism. A `no_implicit_padding` unit test locks the exact size of every record, including [[crates/events/src/generated/header.rs#RecordHeader]] and [[crates/events/src/generated/records.rs#Mbp10]]; bodies pack 8-byte fields first so the pad stays trailing. Every constructor sets `_pad` to zero.
 
+## Partial-record marks
+
+[[crates/events/src/partial.rs]] holds the values an adapter leaves in a partial `Mbo` for a book that keeps the only order table; none of them is ever published.
+
+On a venue whose lifecycle messages leave out an order's side and price, the adapter emits what the wire contains and the book fills in the rest from the resting order. [[crates/events/src/partial.rs#DELETE_ALL]] in `qty` removes the whole resting order. [[crates/events/src/partial.rs#INHERIT]] in `_pad[0]` gives a replacement `Add` the replaced order's side, participant and, where the wire leaves it out, instrument. [[crates/events/src/partial.rs#NEEDS_COMPLETE]] in `_pad[1]` asks the adapter to finish the records after this one once the book has filled it in. The marks use the generator's zeroed `_pad`, so the published layout does not change, and [[crates/events/src/partial.rs#is_clean]] is the check that a record contains none of them. A const assertion ties both byte indices to the length of `Mbo::_pad`.
+
 ## rtype bands
 
 rtypes are allocated from fixed category bands so new record families are additive, never a layout break. See [[crates/events/src/generated/bands.rs#Category]].

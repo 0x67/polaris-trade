@@ -8,7 +8,8 @@
 //! The record data types (records, typed enums, rtype bands, `Record` impls) are
 //! generated from `schemas/records/l0_l3.yaml` and live in `generated`. The
 //! hand-written modules carry only the logic layered on them: `Price`, `RecordFlags`,
-//! `decode_prefix`, `StatType::band`, `Definition::new`, `OrderId`, `OrderReason::origin`.
+//! `decode_prefix`, `StatType::band`, `Definition::new`, `OrderId`, `OrderReason::origin`,
+//! and the `partial` marks an adapter leaves for the book that fills in its records.
 
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
@@ -19,6 +20,7 @@ pub mod flags;
 /// from `schemas/records/l0_l3.yaml`; a drift gate keeps the committed tree fresh.
 pub mod generated;
 pub mod order;
+pub mod partial;
 pub mod price;
 pub mod record;
 
