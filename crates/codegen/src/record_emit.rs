@@ -273,6 +273,8 @@ mod tests {
         assert!(header.contains("MD_STATIC_ASSERT(sizeof(OrderRequest) == 128"));
         assert!(header.contains("MD_STATIC_ASSERT(sizeof(OrderEvent) == 136"));
         assert!(header.contains("MD_STATIC_ASSERT(sizeof(OrderFill) == 152"));
+        assert!(header.contains("MD_STATIC_ASSERT(sizeof(RiskDecision) == 104"));
+        assert!(header.contains("MD_STATIC_ASSERT(sizeof(Position) == 120"));
         assert!(header.contains("#define MD_FLAG_RECONCILED 0x0100"));
         assert!(header.contains("uint8_t _pad[5];"));
         assert!(header.contains("BidAskPair levels[10];"));

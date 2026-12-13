@@ -34,8 +34,10 @@ The record types are generated from `schemas/records/l0_l3.yaml` at the reposito
 | `OrderRequest` | `0x50` | 128 | New, replace or cancel request from a strategy, an operator or a gateway session |
 | `OrderEvent` | `0x51` | 136 | One change in an order's life: what happened, the state after it, and why |
 | `OrderFill` | `0x52` | 152 | One execution of an order, with commission and liquidity side |
+| `RiskDecision` | `0x53` | 104 | A request that a risk check refused or reduced, with the limit and the observed value |
+| `Position` | `0x54` | 120 | One change of a position: net quantity, average cost and realized profit and loss |
 
-The rtype bands are fixed: control `0x00-0x0F`, book and tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F`, then reserved bands for quote and RFQ (`0x60-0x6F`) and AMM (`0x70-0x7F`). New record families take a new rtype in a band, so adding one does not change an existing layout.
+The rtype bands are fixed: control `0x00-0x0F`, book and tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F` (`0x55-0x5F` still unassigned), then reserved bands for quote and RFQ (`0x60-0x6F`) and AMM (`0x70-0x7F`). New record families take a new rtype in a band, so adding one does not change an existing layout.
 
 The trading records store an internal order id in their `u64` order fields, and `OrderId` reads one: the strategy id in the top 16 bits and that strategy's order sequence, from 1, in the low 48. A field holds 0 for no order, and a replace keeps the id.
 
