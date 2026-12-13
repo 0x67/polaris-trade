@@ -33,7 +33,7 @@ The adapter emits these `MarketEvent` variants:
 6. `TradeBreak`, from the `B` broken trade message.
 7. `Control`, from the `S` system event.
 
-Executed, cancel and delete messages do not repeat the side or symbol. The adapter keeps a table of resting orders keyed by order reference number.
+Executed, cancel and delete messages do not repeat the side or symbol. The adapter keeps a table of resting orders keyed by order reference number. `reserve_orders(n)` reserves that table up front for twice `n` resting orders, so it does not grow or rehash mid-session; deletes leave deleted slots behind, which is why it takes twice the peak. The datafeed calls it with its `order_capacity` setting.
 
 ## Features
 

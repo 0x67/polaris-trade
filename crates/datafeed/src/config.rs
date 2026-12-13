@@ -250,8 +250,9 @@ pub struct DatafeedConfig<V = &'static VenueDescriptor> {
     pub ohlcv_resolutions: Vec<String>,
     /// Resting orders to reserve room for when the session starts, so the
     /// book's slot pool does not grow mid-session. A venue adapter that keeps
-    /// its own order table can size it from this too. `0` (the default)
-    /// reserves nothing and the pool grows as orders arrive.
+    /// its own order table can size it from this too; the NASDAQ adapter
+    /// reserves its table for twice this count. `0` (the default) reserves
+    /// nothing and the pool grows as orders arrive.
     #[serde(default)]
     pub order_capacity: usize,
     /// Runtime observability. `None` (default) runs blind. Only the `datafeed`

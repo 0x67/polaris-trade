@@ -98,10 +98,12 @@ pub const NASDAQ: VenueDescriptor = VenueDescriptor {
 };
 
 fn make_nasdaq(config: &DatafeedConfig) -> Result<Box<dyn DynAdapter>, FeedError> {
-    Ok(Box::new(NasdaqAdapter::new(nasdaq::Config {
+    let mut adapter = NasdaqAdapter::new(nasdaq::Config {
         venue: VenueId(config.venue_id),
         session_midnight_ns: config.session_midnight_ns,
-    })))
+    });
+    adapter.reserve_orders(config.order_capacity);
+    Ok(Box::new(adapter))
 }
 
 /// Every venue this binary ships, found by config name.
