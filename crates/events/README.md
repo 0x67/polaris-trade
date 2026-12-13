@@ -31,8 +31,11 @@ The record types are generated from `schemas/records/l0_l3.yaml` at the reposito
 | `Stats` | `0x30` | 88 | Venue statistic, typed by `StatType` |
 | `Status` | `0x31` | 80 | Trading-state transition |
 | `Definition` | `0x40` | 176 | Point-in-time instrument definition, with a `DefinitionTail` of derivative and FX terms |
+| `OrderRequest` | `0x50` | 128 | New, replace or cancel request from a strategy, an operator or a gateway session |
 
 The rtype bands are fixed: control `0x00-0x0F`, book and tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F`, then reserved bands for quote and RFQ (`0x60-0x6F`) and AMM (`0x70-0x7F`). New record families take a new rtype in a band, so adding one does not change an existing layout.
+
+The trading records store an internal order id in their `u64` order fields, and `OrderId` reads one: the strategy id in the top 16 bits and that strategy's order sequence, from 1, in the low 48. A field holds 0 for no order, and a replace keeps the id.
 
 ## Header fields
 
@@ -56,7 +59,7 @@ The rtype bands are fixed: control `0x00-0x0F`, book and tape `0x10-0x2F`, stats
 cargo nextest run -p polaris-events
 ```
 
-The tests in `src/record.rs` pin the size and padding of every record, the rtype bands, the skip-unknown-tail rule and a round trip of each record kind.
+The tests in `src/record/tests.rs` pin the size and padding of every market-data record, the rtype bands, the skip-unknown-tail rule and a round trip of each record kind. `src/record/exec_tests.rs` pins the layout and enum values of the trading records, and `src/order/tests.rs` the bit layout of `OrderId`.
 
 ## License
 

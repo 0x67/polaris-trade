@@ -64,4 +64,6 @@ fn decode_short<T: Record>(image: &[u8]) -> Option<T> {
 }
 
 #[cfg(test)]
+mod exec_tests;
+#[cfg(test)]
 mod tests;
