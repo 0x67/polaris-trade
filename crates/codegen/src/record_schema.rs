@@ -47,14 +47,14 @@ impl EnumRepr {
 
 /// Reserved rtype category. Bands are fixed so a future record family is an additive
 /// allocation, never a layout break. Mirrors the emitted `md-events` `Category`;
-/// `of_rtype` here is the source the generator projects into `generated/rtype.rs`.
+/// `of_rtype` here is the source the generator projects into `generated/bands.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum Category {
     Control,
     BookTape,
     Stats,
     Reference,
-    ExecReserved,
+    Exec,
     QuoteRfqReserved,
     AmmReserved,
     Unassigned,
@@ -68,7 +68,7 @@ impl Category {
             0x10..=0x2F => Category::BookTape,
             0x30..=0x3F => Category::Stats,
             0x40..=0x4F => Category::Reference,
-            0x50..=0x5F => Category::ExecReserved,
+            0x50..=0x5F => Category::Exec,
             0x60..=0x6F => Category::QuoteRfqReserved,
             0x70..=0x7F => Category::AmmReserved,
             _ => Category::Unassigned,
@@ -77,10 +77,7 @@ impl Category {
 
     /// bands held open for future record families; no record may occupy one.
     pub const fn is_reserved(self) -> bool {
-        matches!(
-            self,
-            Category::ExecReserved | Category::QuoteRfqReserved | Category::AmmReserved
-        )
+        matches!(self, Category::QuoteRfqReserved | Category::AmmReserved)
     }
 }
 

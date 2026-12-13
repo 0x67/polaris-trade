@@ -32,7 +32,7 @@ The record types are generated from `schemas/records/l0_l3.yaml` at the reposito
 | `Status` | `0x31` | 80 | Trading-state transition |
 | `Definition` | `0x40` | 176 | Point-in-time instrument definition, with a `DefinitionTail` of derivative and FX terms |
 
-The rtype bands are fixed: control `0x00-0x0F`, book and tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, then reserved bands for execution (`0x50-0x5F`), quote and RFQ (`0x60-0x6F`) and AMM (`0x70-0x7F`). New record families take a new rtype in a band, so adding one does not change an existing layout.
+The rtype bands are fixed: control `0x00-0x0F`, book and tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F`, then reserved bands for quote and RFQ (`0x60-0x6F`) and AMM (`0x70-0x7F`). New record families take a new rtype in a band, so adding one does not change an existing layout.
 
 ## Header fields
 

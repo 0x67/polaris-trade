@@ -109,23 +109,15 @@ fn rtype_bands() {
     for &(rt, cat) in REGISTERED {
         assert_eq!(Category::of_rtype(rt), cat, "rtype {rt:#x} out of band");
         assert!(
-            !matches!(
-                cat,
-                Category::ExecReserved | Category::QuoteRfqReserved | Category::AmmReserved
-            ),
+            !(0x60..=0x7F).contains(&rt),
             "rtype {rt:#x} occupies a reserved band"
         );
         assert!(seen.insert(rt), "duplicate rtype {rt:#x}");
     }
-    // reserved bands map to their reserved categories and stay unoccupied
-    assert_eq!(Category::of_rtype(0x50), Category::ExecReserved);
+    assert_eq!(Category::of_rtype(0x50), Category::Exec);
+    assert_eq!(Category::of_rtype(0x5F), Category::Exec);
     assert_eq!(Category::of_rtype(0x60), Category::QuoteRfqReserved);
     assert_eq!(Category::of_rtype(0x70), Category::AmmReserved);
-    assert!(
-        !REGISTERED
-            .iter()
-            .any(|&(rt, _)| (0x50..=0x7F).contains(&rt))
-    );
 }
 
 // Fill's layout is locked the same way RecordHeader's is: offsets pinned
