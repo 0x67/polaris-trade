@@ -28,8 +28,8 @@ pub use generated::{
     Action, AssetClass, Bbo, BidAskPair, BreakRefKind, Category, Control, ControlKind, Definition,
     DefinitionTail, Fill, Imbalance, Level, LevelAction, LiquiditySide, Mbo, Mbp10, Ohlcv,
     OptionType, OrderEvent, OrderEventKind, OrderFill, OrderReason, OrderRequest, OrderRequestKind,
-    OrderState, OrderType, REGISTERED, RecordHeader, Side, StatType, Stats, Status, TimeInForce,
-    Trade, TradeBreak, TradingState, rtype,
+    OrderState, OrderType, Position, REGISTERED, RecordHeader, RiskDecision, RiskOutcome, RiskUnit,
+    Side, StatType, Stats, Status, TimeInForce, Trade, TradeBreak, TradingState, rtype,
 };
 pub use order::{OrderId, ReasonOrigin};
 pub use price::{Price, SentinelScheme};

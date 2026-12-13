@@ -230,6 +230,22 @@ enums:
       - { name: Taker, value: 2, doc: "The order took liquidity." }
       - { name: Auction, value: 3, doc: "Matched in an auction." }
 
+  - name: RiskOutcome
+    repr: u8
+    doc: "What a risk check did to a request. No variant is 0."
+    variants:
+      - { name: Denied, value: 1, doc: "Refused the request." }
+      - { name: Reduced, value: 2, doc: "Lowered the request's quantity." }
+
+  - name: RiskUnit
+    repr: u8
+    doc: "Unit of a risk decision's limit and observed values. No variant is 0."
+    variants:
+      - { name: Quantity, value: 1, doc: "Quantity in the instrument's Definition.qty_scale units." }
+      - { name: Price, value: 2, doc: "Price at the 1e-9 scale." }
+      - { name: Amount, value: 3, doc: "Money amount: mantissa with value_exp, in ccy." }
+      - { name: Count, value: 4, doc: "Plain count, such as orders per second." }
+
 # RecordFlags bit registry. The RecordFlags type stays hand-written logic; these bit
 # definitions are emitted to the C header (and downstream), never to generated Rust.
 flags:
@@ -540,3 +556,44 @@ records:
       - { name: side, class: enum, ty: Side, doc: "Bid to buy, Ask to sell." }
       - { name: liquidity, class: enum, ty: LiquiditySide }
       - { name: venue_liquidity, class: u8, doc: "The venue's raw liquidity flag, 0 when none." }
+
+  - name: RiskDecision
+    rtype: 0x53
+    band: Exec
+    doc: |
+      One request that a risk check refused or reduced; cancels are never refused,
+      so they get none. hdr.ts_event and hdr.ts_recv are the local time of the
+      decision, hdr.venue_seq is 0, hdr.venue and hdr.instrument_id are the
+      request's, and hdr.ts_egress and hdr.egress_seq stay 0 until the egress
+      sequencer stamps them.
+    fields:
+      - { name: order_id, class: u64, doc: "OrderId of the request." }
+      - { name: limit, class: i64, doc: "The configured limit, in unit." }
+      - { name: observed, class: i64, doc: "The value the request would have reached, in unit." }
+      - { name: request_seq, class: u32, doc: "With order_id, the request decided on." }
+      - { name: ccy, class: bytes, width: 8, doc: "Currency code of an Amount, zero bytes otherwise." }
+      - { name: check_id, class: u16, doc: "Check number from the risk engine's registry." }
+      - { name: outcome, class: enum, ty: RiskOutcome }
+      - { name: unit, class: enum, ty: RiskUnit }
+      - { name: value_exp, class: i8, doc: "Decimal exponent for an Amount: limit and observed are mantissas times 10^value_exp. 0 for other units." }
+
+  - name: Position
+    rtype: 0x54
+    band: Exec
+    doc: |
+      One change of a position, keyed by account, client account, strategy and
+      instrument. hdr.ts_event and hdr.ts_recv are the local time of the change,
+      hdr.venue_seq is 0, hdr.venue and hdr.instrument_id are the ids the
+      instrument's Definition uses, and hdr.ts_egress and hdr.egress_seq stay 0
+      until the egress sequencer stamps them.
+    fields:
+      - { name: order_id, class: u64, doc: "OrderId of the fill that changed the position, 0 for a load at start." }
+      - { name: match_id, class: u64, doc: "That fill's match_id, 0 for a load at start." }
+      - { name: net_qty, class: i64, doc: "Net quantity, long positive, in the instrument's Definition.qty_scale units." }
+      - { name: avg_cost, class: price, doc: "Average cost of the open quantity, null when flat." }
+      - { name: realized_pnl, class: i64, doc: "Realized profit and loss, as a mantissa." }
+      - { name: account_id, class: u32, doc: "Firm trading account." }
+      - { name: client_account_id, class: u32, doc: "Client account, 0 when the firm trades for itself." }
+      - { name: ccy, class: bytes, width: 8, doc: "Currency code of realized_pnl." }
+      - { name: strategy_id, class: u16, doc: "Strategy whose orders built the position, 0 for orders no strategy made." }
+      - { name: pnl_exp, class: i8, doc: "Decimal exponent: amount = realized_pnl x 10^pnl_exp." }

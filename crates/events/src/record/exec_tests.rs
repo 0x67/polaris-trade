@@ -2,7 +2,8 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::{
     Category, LiquiditySide, OrderEvent, OrderEventKind, OrderFill, OrderReason, OrderRequest,
-    OrderRequestKind, OrderState, OrderType, Record, TimeInForce, rtype,
+    OrderRequestKind, OrderState, OrderType, Position, Record, RiskDecision, RiskOutcome, RiskUnit,
+    TimeInForce, rtype,
 };
 
 // The order request is the contract between strategies, risk, the journal and
@@ -137,6 +138,20 @@ fn exec_enum_discriminants() {
         .map(|v| v as u8),
         [0, 1, 2, 3]
     );
+    assert_eq!(
+        [RiskOutcome::Denied, RiskOutcome::Reduced].map(|v| v as u8),
+        [1, 2]
+    );
+    assert_eq!(
+        [
+            RiskUnit::Quantity,
+            RiskUnit::Price,
+            RiskUnit::Amount,
+            RiskUnit::Count
+        ]
+        .map(|v| v as u8),
+        [1, 2, 3, 4]
+    );
 }
 
 #[test]
@@ -193,4 +208,48 @@ fn order_fill_layout() {
     assert_eq!(OrderFill::RTYPE, rtype::ORDER_FILL);
     assert_eq!(rtype::ORDER_FILL, 0x52);
     assert_eq!(Category::of_rtype(rtype::ORDER_FILL), Category::Exec);
+}
+
+#[test]
+fn risk_decision_layout() {
+    assert_eq!(size_of::<RiskDecision>(), 104);
+    assert_eq!(align_of::<RiskDecision>(), 8);
+    assert_eq!(offset_of!(RiskDecision, hdr), 0);
+    assert_eq!(offset_of!(RiskDecision, order_id), 56);
+    assert_eq!(offset_of!(RiskDecision, limit), 64);
+    assert_eq!(offset_of!(RiskDecision, observed), 72);
+    assert_eq!(offset_of!(RiskDecision, request_seq), 80);
+    assert_eq!(offset_of!(RiskDecision, ccy), 84);
+    assert_eq!(offset_of!(RiskDecision, check_id), 92);
+    assert_eq!(offset_of!(RiskDecision, outcome), 94);
+    assert_eq!(offset_of!(RiskDecision, unit), 95);
+    assert_eq!(offset_of!(RiskDecision, value_exp), 96);
+    assert_eq!(
+        offset_of!(RiskDecision, _pad) + 7,
+        size_of::<RiskDecision>()
+    );
+    assert_eq!(RiskDecision::RTYPE, rtype::RISK_DECISION);
+    assert_eq!(rtype::RISK_DECISION, 0x53);
+    assert_eq!(Category::of_rtype(rtype::RISK_DECISION), Category::Exec);
+}
+
+#[test]
+fn position_layout() {
+    assert_eq!(size_of::<Position>(), 120);
+    assert_eq!(align_of::<Position>(), 8);
+    assert_eq!(offset_of!(Position, hdr), 0);
+    assert_eq!(offset_of!(Position, order_id), 56);
+    assert_eq!(offset_of!(Position, match_id), 64);
+    assert_eq!(offset_of!(Position, net_qty), 72);
+    assert_eq!(offset_of!(Position, avg_cost), 80);
+    assert_eq!(offset_of!(Position, realized_pnl), 88);
+    assert_eq!(offset_of!(Position, account_id), 96);
+    assert_eq!(offset_of!(Position, client_account_id), 100);
+    assert_eq!(offset_of!(Position, ccy), 104);
+    assert_eq!(offset_of!(Position, strategy_id), 112);
+    assert_eq!(offset_of!(Position, pnl_exp), 114);
+    assert_eq!(offset_of!(Position, _pad) + 5, size_of::<Position>());
+    assert_eq!(Position::RTYPE, rtype::POSITION);
+    assert_eq!(rtype::POSITION, 0x54);
+    assert_eq!(Category::of_rtype(rtype::POSITION), Category::Exec);
 }

@@ -20,7 +20,7 @@ Verbatim serialization ships `size_of` bytes, so implicit padding would ship uni
 
 rtypes are allocated from fixed category bands so new record families are additive, never a layout break. See [[crates/events/src/generated/bands.rs#Category]].
 
-Control `0x00-0x0F`, book/tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F`, then the reserved RFQ `0x60-0x6F` and AMM `0x70-0x7F` bands, which the schema validation keeps empty. A reader decodes known fields and skips any unknown appended tail using the header length.
+Control `0x00-0x0F`, book/tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F` (records at `0x50-0x54`, `0x55-0x5F` unassigned), then the reserved RFQ `0x60-0x6F` and AMM `0x70-0x7F` bands, which the schema validation keeps empty. A reader decodes known fields and skips any unknown appended tail using the header length.
 
 ## Price convention
 
@@ -51,6 +51,10 @@ The header rules are in each record's doc. On a request, `ts_event` and `ts_recv
 [[crates/events/src/generated/records.rs#OrderFill]] (`0x52`, 152 bytes) is one execution, named apart from the market-data `Fill` at `0x18`. `order_id` with `match_id` is the key for duplicate detection. The commission is a mantissa with a decimal exponent and an 8-byte currency code, and a negative commission is a rebate. Events and fills of one order share one `event_seq` counter, so a fill and a cancel confirmation come in a defined order.
 
 On events and fills, `ts_event` is the venue's timestamp when it sent one and `venue_seq` the venue session's sequence; both fall back to the local time and 0 for an event the host makes. `RecordFlags::RECONCILED` (bit 8) marks a record the host built from a venue state query at start or after a reconnect.
+
+[[crates/events/src/generated/records.rs#RiskDecision]] (`0x53`, 104 bytes) records one request that a risk check refused or reduced, keyed by `(order_id, request_seq)`. It has the check number, the configured `limit` and the `observed` value the request would have reached, both in a `RiskUnit`: quantity, price at 1e-9, an amount as a mantissa with `value_exp` and `ccy`, or a plain count. Cancels are never refused, so they get none.
+
+[[crates/events/src/generated/records.rs#Position]] (`0x54`, 120 bytes) is one change of a position, keyed by account, client account, strategy and instrument. `net_qty` is an `i64`, long positive, in `qty_scale` units; `avg_cost` is null when flat; realized profit and loss is a mantissa with `pnl_exp` and `ccy`. `order_id` and `match_id` name the fill that changed it, both 0 for a position loaded at start.
 
 ### Order reasons
 
