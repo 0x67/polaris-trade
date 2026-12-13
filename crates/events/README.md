@@ -32,6 +32,8 @@ The record types are generated from `schemas/records/l0_l3.yaml` at the reposito
 | `Status` | `0x31` | 80 | Trading-state transition |
 | `Definition` | `0x40` | 176 | Point-in-time instrument definition, with a `DefinitionTail` of derivative and FX terms |
 | `OrderRequest` | `0x50` | 128 | New, replace or cancel request from a strategy, an operator or a gateway session |
+| `OrderEvent` | `0x51` | 136 | One change in an order's life: what happened, the state after it, and why |
+| `OrderFill` | `0x52` | 152 | One execution of an order, with commission and liquidity side |
 
 The rtype bands are fixed: control `0x00-0x0F`, book and tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F`, then reserved bands for quote and RFQ (`0x60-0x6F`) and AMM (`0x70-0x7F`). New record families take a new rtype in a band, so adding one does not change an existing layout.
 
@@ -46,7 +48,7 @@ The trading records store an internal order id in their `u64` order fields, and 
 3. `venue` is a `u16` venue id and `instrument_id` is the stable instrument id.
 4. `ts_event`, `ts_recv` and `ts_egress` are `u64` timestamps. `ts_egress` is 0 until the egress sequencer stamps it.
 5. `venue_seq` is the venue's sequence number. `egress_seq` is the per-stream egress sequence and is 0 until the egress sequencer stamps it.
-6. `flags` is a `RecordFlags` value: `SNAPSHOT`, `GAP_SUSPECT`, `BAD_TS`, `MBP_SYNTHESIZED`, `VENUE_ESCAPE`, `NON_PRINTABLE`, `SUSPECT` and `VENUE_CLEAR`. `VENUE_CLEAR` marks a book reset that the venue ordered with its own book-clear message, as opposed to a reset for feed recovery. The same bits are `MD_FLAG_*` defines in the C header.
+6. `flags` is a `RecordFlags` value: `SNAPSHOT`, `GAP_SUSPECT`, `BAD_TS`, `MBP_SYNTHESIZED`, `VENUE_ESCAPE`, `NON_PRINTABLE`, `SUSPECT`, `VENUE_CLEAR` and `RECONCILED`. `VENUE_CLEAR` marks a book reset that the venue ordered with its own book-clear message, as opposed to a reset for feed recovery. `RECONCILED` marks a trading record the host built from a venue state query at start or after a reconnect. The same bits are `MD_FLAG_*` defines in the C header.
 7. The trailing `_pad` is 6 zero bytes. An explicit pad takes the place of implicit `#[repr(C)]` padding in every record, so `size_of` is the exact byte count and serialized records are reproducible.
 
 ## C header

@@ -160,6 +160,76 @@ enums:
       - { name: Fok, value: 4, doc: "Fill or kill: fills in full at once or not at all." }
       - { name: Gtd, value: 5, doc: "Good till the request's expire_ns." }
 
+  - name: OrderEventKind
+    repr: u8
+    doc: "What happened to an order, as FIX ExecType. No variant is 0."
+    variants:
+      - { name: Submitted, value: 1, doc: "Sent toward the venue." }
+      - { name: Accepted, value: 2, doc: "The venue accepted the order." }
+      - { name: Denied, value: 3, doc: "Refused before it reached the venue; reason gives the origin." }
+      - { name: Rejected, value: 4, doc: "Refused by the venue." }
+      - { name: ReplacePending, value: 5, doc: "A replace was sent and waits for the venue's answer." }
+      - { name: Replaced, value: 6, doc: "The venue applied a replace." }
+      - { name: ReplaceRejected, value: 7, doc: "The venue refused a replace; the order is unchanged." }
+      - { name: CancelPending, value: 8, doc: "A cancel was sent and waits for the venue's answer." }
+      - { name: Canceled, value: 9, doc: "The order was canceled." }
+      - { name: CancelRejected, value: 10, doc: "The venue refused a cancel; the order is unchanged." }
+      - { name: Expired, value: 11, doc: "The order's time in force ran out." }
+      - { name: Suspended, value: 12, doc: "The venue suspended the order." }
+      - { name: Resumed, value: 13, doc: "The venue lifted a suspension." }
+      - { name: Restated, value: 14, doc: "The venue changed the order without a request, such as a quantity reduction." }
+
+  - name: OrderState
+    repr: u8
+    doc: "An order's state after an event, as FIX OrdStatus. No variant is 0."
+    variants:
+      - { name: PendingNew, value: 1, doc: "Sent, not yet accepted by the venue." }
+      - { name: Accepted, value: 2, doc: "Live on the venue, nothing filled." }
+      - { name: PartiallyFilled, value: 3, doc: "Live and partly filled." }
+      - { name: Filled, value: 4, doc: "Filled in full." }
+      - { name: PendingReplace, value: 5, doc: "A replace waits for the venue's answer." }
+      - { name: PendingCancel, value: 6, doc: "A cancel waits for the venue's answer." }
+      - { name: Canceled, value: 7, doc: "Canceled." }
+      - { name: Rejected, value: 8, doc: "Refused by the venue." }
+      - { name: Denied, value: 9, doc: "Refused before it reached the venue." }
+      - { name: Expired, value: 10, doc: "Its time in force ran out." }
+      - { name: Suspended, value: 11, doc: "Suspended by the venue." }
+
+  - name: OrderReason
+    repr: u16
+    doc: |
+      Reason for an order event, banded by origin: 0x01xx host, 0x02xx risk,
+      0x03xx gateway, 0x04xx venue, 0x05xx operator. The venue's own code travels
+      raw in venue_reason.
+    variants:
+      - { name: None, value: 0x0000, doc: "No reason given." }
+      - { name: InvalidRequest, value: 0x0101, doc: "The request failed the host's checks." }
+      - { name: UnknownInstrument, value: 0x0102, doc: "The instrument id has no definition." }
+      - { name: UnknownOrder, value: 0x0103, doc: "No order has this id." }
+      - { name: OrderClosed, value: 0x0104, doc: "The order is already done." }
+      - { name: HostHalted, value: 0x0105, doc: "The host has halted trading." }
+      - { name: ReduceOnly, value: 0x0106, doc: "Only orders that reduce a position are accepted." }
+      - { name: Shutdown, value: 0x0107, doc: "The host is shutting down." }
+      - { name: StrategyFaulted, value: 0x0108, doc: "The strategy that made the order faulted." }
+      - { name: RiskLimit, value: 0x0201, doc: "A risk check refused the request." }
+      - { name: RiskReduced, value: 0x0202, doc: "A risk check lowered the quantity." }
+      - { name: GatewayDown, value: 0x0301, doc: "The gateway has no session to the venue." }
+      - { name: Throttled, value: 0x0302, doc: "Refused by the gateway's rate limit." }
+      - { name: VenueReject, value: 0x0401, doc: "The venue refused; venue_reason has its code." }
+      - { name: VenueCancel, value: 0x0402, doc: "The venue canceled the order on its own." }
+      - { name: TooLate, value: 0x0403, doc: "The venue got the request after the order was done." }
+      - { name: OperatorCancel, value: 0x0501, doc: "An operator canceled the order." }
+      - { name: KillSwitch, value: 0x0502, doc: "The kill switch canceled the order." }
+
+  - name: LiquiditySide
+    repr: u8
+    doc: "Whether an execution added or took liquidity."
+    variants:
+      - { name: Unknown, value: 0, doc: "The venue did not say." }
+      - { name: Maker, value: 1, doc: "The order rested and was executed against." }
+      - { name: Taker, value: 2, doc: "The order took liquidity." }
+      - { name: Auction, value: 3, doc: "Matched in an auction." }
+
 # RecordFlags bit registry. The RecordFlags type stays hand-written logic; these bit
 # definitions are emitted to the C header (and downstream), never to generated Rust.
 flags:
@@ -171,6 +241,7 @@ flags:
   - { name: NON_PRINTABLE, bit: 5, doc: "Book-mutating execution suppressed from tape/volume/OHLCV." }
   - { name: SUSPECT, bit: 6, doc: "Applied but policy-flagged suspect; book state still mutated." }
   - { name: VENUE_CLEAR, bit: 7, doc: "Book reset ordered by the venue's own clear message, not a recovery reset." }
+  - { name: RECONCILED, bit: 8, doc: "Synthesized by the host from a venue state query at start or after a reconnect, not from a live venue message." }
 
 structs:
   - name: BidAskPair
@@ -410,3 +481,62 @@ records:
       - { name: side, class: enum, ty: Side, doc: "Bid to buy, Ask to sell." }
       - { name: order_type, class: enum, ty: OrderType }
       - { name: time_in_force, class: enum, ty: TimeInForce }
+
+  - name: OrderEvent
+    rtype: 0x51
+    band: Exec
+    doc: |
+      One change in an order's life: kind says what happened and state what the
+      order is now. hdr.ts_event is the venue's timestamp when the venue sent one and
+      the local time otherwise, hdr.ts_recv is the local time the record was made,
+      hdr.venue_seq is the venue session's sequence for an event the venue sent and 0
+      for a local one, hdr.venue and hdr.instrument_id are the ids the instrument's
+      Definition uses, and hdr.ts_egress and hdr.egress_seq stay 0 until the egress
+      sequencer stamps them. Quantities are in the instrument's Definition.qty_scale
+      units.
+    fields:
+      - { name: order_id, class: u64, doc: "Internal order id (OrderId)." }
+      - { name: venue_order_id, class: u64, doc: "The venue's order id, 0 until the venue assigns one." }
+      - { name: tag, class: u64, doc: "Echoed from the new-order request." }
+      - { name: price, class: price, doc: "Limit price in force after this event." }
+      - { name: qty, class: u64, doc: "Total order quantity after this event." }
+      - { name: cum_qty, class: u64, doc: "Quantity filled so far." }
+      - { name: leaves_qty, class: u64, doc: "Quantity still open, 0 once the order is done." }
+      - { name: request_seq, class: u32, doc: "The request that caused the event, 0 when the venue or the host acted alone." }
+      - { name: event_seq, class: u32, doc: "Per-order sequence shared with OrderFill." }
+      - { name: venue_reason, class: u32, doc: "The venue's raw reason code, 0 when none." }
+      - { name: reason, class: enum, ty: OrderReason }
+      - { name: kind, class: enum, ty: OrderEventKind }
+      - { name: state, class: enum, ty: OrderState, doc: "State after the event." }
+      - { name: side, class: enum, ty: Side, doc: "Bid to buy, Ask to sell." }
+
+  - name: OrderFill
+    rtype: 0x52
+    band: Exec
+    doc: |
+      One execution of an order, named apart from Fill (0x18), the market-data
+      attribution record. order_id with match_id is the key for duplicate detection.
+      hdr.ts_event is the venue's execution time when the venue sent one and the
+      local time otherwise, hdr.ts_recv is the local time the record was made,
+      hdr.venue_seq is the venue session's sequence, hdr.venue and hdr.instrument_id
+      are the ids the instrument's Definition uses, and hdr.ts_egress and
+      hdr.egress_seq stay 0 until the egress sequencer stamps them. Quantities are in
+      the instrument's Definition.qty_scale units.
+    fields:
+      - { name: order_id, class: u64, doc: "Internal order id (OrderId)." }
+      - { name: venue_order_id, class: u64, doc: "The venue's order id." }
+      - { name: match_id, class: u64, doc: "The venue's match or execution id." }
+      - { name: tag, class: u64, doc: "Echoed from the new-order request." }
+      - { name: price, class: price, doc: "Price of this execution." }
+      - { name: qty, class: u64, doc: "Quantity of this execution." }
+      - { name: cum_qty, class: u64, doc: "Filled so far, this execution included." }
+      - { name: leaves_qty, class: u64, doc: "Still open after this execution." }
+      - { name: commission, class: i64, doc: "Commission the venue reported, as a mantissa; negative for a rebate, 0 when none was reported." }
+      - { name: account_id, class: u32, doc: "Firm trading account." }
+      - { name: client_account_id, class: u32, doc: "Client account, 0 when the firm trades for itself." }
+      - { name: event_seq, class: u32, doc: "Per-order sequence shared with OrderEvent." }
+      - { name: commission_ccy, class: bytes, width: 8, doc: "Currency code of the commission, zero bytes when none was reported." }
+      - { name: commission_exp, class: i8, doc: "Decimal exponent: amount = commission x 10^commission_exp." }
+      - { name: side, class: enum, ty: Side, doc: "Bid to buy, Ask to sell." }
+      - { name: liquidity, class: enum, ty: LiquiditySide }
+      - { name: venue_liquidity, class: u8, doc: "The venue's raw liquidity flag, 0 when none." }

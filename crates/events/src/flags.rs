@@ -28,6 +28,10 @@ impl RecordFlags {
     /// on the book views derived from it, so a consumer can keep showing its
     /// last view of the book.
     pub const VENUE_CLEAR: RecordFlags = RecordFlags(1 << 7);
+    /// Synthesized by the host from a venue state query at start or after a
+    /// reconnect, not from a live venue message. Marks reconciled order events,
+    /// fills and positions without a field in each record.
+    pub const RECONCILED: RecordFlags = RecordFlags(1 << 8);
 
     /// Empty flag set.
     pub const NONE: RecordFlags = RecordFlags(0);
@@ -60,6 +64,7 @@ mod tests {
             RecordFlags::NON_PRINTABLE,
             RecordFlags::SUSPECT,
             RecordFlags::VENUE_CLEAR,
+            RecordFlags::RECONCILED,
         ];
         let mut union = RecordFlags::NONE;
         for f in all {
@@ -69,5 +74,7 @@ mod tests {
         let set = RecordFlags::SNAPSHOT.with(RecordFlags::MBP_SYNTHESIZED);
         assert!(set.contains(RecordFlags::MBP_SYNTHESIZED));
         assert!(!set.contains(RecordFlags::GAP_SUSPECT));
+        // the first bit of the high byte; the C header defines the same value
+        assert_eq!(RecordFlags::RECONCILED.0, 0x0100);
     }
 }
