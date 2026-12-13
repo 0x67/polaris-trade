@@ -195,7 +195,7 @@ The generator writes these items for them:
 | `header` | the shared record prefix: `name`, optional `doc`, `fields` |
 | `records` | `name`, `rtype`, `band`, optional `doc`, `fields` |
 
-A record field has `name`, `class` and an optional `doc`. The classes are `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `price`, `flags`, `bytes` (with `width`), `enum` and `struct` (with `ty`), and `array` (with `count` and an `elem` of `class` plus `ty` or `width`). `band` is one of `Control`, `BookTape`, `Stats`, `Reference`, `ExecReserved`, `QuoteRfqReserved`, `AmmReserved` or `Unassigned`. Padding is never authored: the generator inserts `_pad` where `repr(C)` alignment needs it.
+A record field has `name`, `class` and an optional `doc`. The classes are `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `price`, `flags`, `bytes` (with `width`), `enum` and `struct` (with `ty`), and `array` (with `count` and an `elem` of `class` plus `ty` or `width`). `band` is one of `Control`, `BookTape`, `Stats`, `Reference`, `Exec`, `QuoteRfqReserved`, `AmmReserved` or `Unassigned`. Padding is never authored: the generator inserts `_pad` where `repr(C)` alignment needs it.
 
 ## Testing
 

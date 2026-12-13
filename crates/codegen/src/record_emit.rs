@@ -99,7 +99,7 @@ fn band_name(c: Category) -> &'static str {
         Category::BookTape => "BookTape",
         Category::Stats => "Stats",
         Category::Reference => "Reference",
-        Category::ExecReserved => "ExecReserved",
+        Category::Exec => "Exec",
         Category::QuoteRfqReserved => "QuoteRfqReserved",
         Category::AmmReserved => "AmmReserved",
         Category::Unassigned => "Unassigned",

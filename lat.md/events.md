@@ -20,7 +20,7 @@ Verbatim serialization ships `size_of` bytes, so implicit padding would ship uni
 
 rtypes are allocated from fixed category bands so new record families are additive, never a layout break. See [[crates/events/src/generated/bands.rs#Category]].
 
-Control `0x00-0x0F`, book/tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, then reserved execution/RFQ/AMM bands. A reader decodes known fields and skips any unknown appended tail using the header length.
+Control `0x00-0x0F`, book/tape `0x10-0x2F`, stats `0x30-0x3F`, reference `0x40-0x4F`, execution `0x50-0x5F`, then the reserved RFQ `0x60-0x6F` and AMM `0x70-0x7F` bands, which the schema validation keeps empty. A reader decodes known fields and skips any unknown appended tail using the header length.
 
 ## Price convention
 

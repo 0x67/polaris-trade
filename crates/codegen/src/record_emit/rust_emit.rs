@@ -204,7 +204,7 @@ pub(super) fn emit_rust_rtype(s: &RecordSchema, prov: &str) -> String {
          \x20   BookTape,\n\
          \x20   Stats,\n\
          \x20   Reference,\n\
-         \x20   ExecReserved,\n\
+         \x20   Exec,\n\
          \x20   QuoteRfqReserved,\n\
          \x20   AmmReserved,\n\
          \x20   Unassigned,\n\
@@ -217,7 +217,7 @@ pub(super) fn emit_rust_rtype(s: &RecordSchema, prov: &str) -> String {
          \x20           0x10..=0x2F => Category::BookTape,\n\
          \x20           0x30..=0x3F => Category::Stats,\n\
          \x20           0x40..=0x4F => Category::Reference,\n\
-         \x20           0x50..=0x5F => Category::ExecReserved,\n\
+         \x20           0x50..=0x5F => Category::Exec,\n\
          \x20           0x60..=0x6F => Category::QuoteRfqReserved,\n\
          \x20           0x70..=0x7F => Category::AmmReserved,\n\
          \x20           _ => Category::Unassigned,\n\

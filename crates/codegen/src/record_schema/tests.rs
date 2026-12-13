@@ -345,63 +345,72 @@ records:
     ));
 }
 
+/// A one-record schema with `rtype` declared in `band`.
+fn one_record(rtype: u8, band: &str) -> RecordSchema {
+    let yaml = format!(
+        r#"
+schema_version: "1"
+header:
+  name: RecordHeader
+  fields:
+    - {{ name: length, class: u8 }}
+    - {{ name: rtype, class: u8 }}
+    - {{ name: venue, class: u16 }}
+    - {{ name: instrument_id, class: u32 }}
+records:
+  - name: Sample
+    rtype: {rtype:#04x}
+    band: {band}
+    fields:
+      - {{ name: qty, class: u64 }}
+"#
+    );
+    RecordSchema::parse(&yaml).unwrap()
+}
+
+// Both ends of the execution band load under `Exec`.
+#[test]
+fn exec_band_accepts_records() {
+    for rtype in [0x50, 0x5F] {
+        if let Err(e) = one_record(rtype, "Exec").validate() {
+            panic!("rtype {rtype:#04x} in the execution band was rejected: {e}");
+        }
+    }
+}
+
 // An rtype in the wrong band or a reserved band, or a duplicate rtype, is rejected;
 // this reproduces the `REGISTERED` invariant the hand-written tests lock.
 #[test]
 fn rejects_rtype_out_of_band() {
-    let wrong_band = r#"
-schema_version: "1"
-header:
-  name: RecordHeader
-  fields:
-    - { name: length, class: u8 }
-    - { name: rtype, class: u8 }
-    - { name: venue, class: u16 }
-    - { name: instrument_id, class: u32 }
-records:
-  - name: Sample
-    rtype: 0x30
-    band: BookTape
-    fields:
-      - { name: qty, class: u64 }
-"#;
-    match RecordSchema::parse(wrong_band)
-        .unwrap()
-        .validate()
-        .unwrap_err()
-    {
-        RecordSchemaError::RtypeBand {
-            actual, declared, ..
-        } => {
-            assert_eq!(actual, Category::Stats);
-            assert_eq!(declared, Category::BookTape);
+    for (rtype, declared, actual) in [
+        (0x30, Category::BookTape, Category::Stats),
+        (0x4F, Category::Exec, Category::Reference),
+    ] {
+        match one_record(rtype, &format!("{declared:?}"))
+            .validate()
+            .unwrap_err()
+        {
+            RecordSchemaError::RtypeBand {
+                actual: got_actual,
+                declared: got_declared,
+                ..
+            } => {
+                assert_eq!(got_actual, actual);
+                assert_eq!(got_declared, declared);
+            }
+            other => panic!("expected RtypeBand for {rtype:#04x}, got {other:?}"),
         }
-        other => panic!("expected RtypeBand, got {other:?}"),
     }
 
-    let reserved = r#"
-schema_version: "1"
-header:
-  name: RecordHeader
-  fields:
-    - { name: length, class: u8 }
-    - { name: rtype, class: u8 }
-    - { name: venue, class: u16 }
-    - { name: instrument_id, class: u32 }
-records:
-  - name: Sample
-    rtype: 0x55
-    band: ExecReserved
-    fields:
-      - { name: qty, class: u64 }
-"#;
-    assert!(matches!(
-        RecordSchema::parse(reserved)
-            .unwrap()
-            .validate()
-            .unwrap_err(),
-        RecordSchemaError::RtypeReserved { .. }
-    ));
+    for (rtype, band) in [(0x60, "QuoteRfqReserved"), (0x7F, "AmmReserved")] {
+        assert!(
+            matches!(
+                one_record(rtype, band).validate().unwrap_err(),
+                RecordSchemaError::RtypeReserved { .. }
+            ),
+            "rtype {rtype:#04x} in a reserved band was accepted"
+        );
+    }
 
     let dup = r#"
 schema_version: "1"
