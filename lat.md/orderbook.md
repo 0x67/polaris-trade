@@ -78,3 +78,31 @@ Cross-id replacement is represented as full cancel of the old id followed by add
 Full-depth parity needs read-only inspection beyond MBP10 without exposing mutable engine internals.
 
 The `testing` feature enables `order_state`, `level_state`, and `instrument_order_count`; `BookEngine::queue_position` remains the FIFO check. Production builds compile no audit observer branch, and the accessors do not mutate state.
+
+### Publishing derived views only on change
+
+The session publishes a full MBP10 and BBO after every MBO segment. Publishing them only when they change is not built; any version must keep every consumer's view correct at every point in the stream.
+
+[[crates/datafeed/src/session.rs#route_mbo_segment]] derives once per source event, and [[crates/datafeed/src/session.rs#publish_book_derive]] publishes both records whether or not the view moved. On the 2020-01-30 NASDAQ day, 12.6% of published MBP10 records and 50.0% of BBO records repeated the instrument's previous one, 45.2 of 285.9 GB of record output. An MBP10 is 480 bytes, so a change at one level resends all ten.
+
+**When to build**
+
+1. With the first consumer that reads the full-rate record stream over a socket, where the bytes cost something.
+2. In-process hosts (the C ABI poll, an embedded session, a plugin) pay a copy and no wire, so they gain little.
+3. A TUI or a web backend redraws at tens of frames a second and keeps only the latest state on its own side, so it gains nothing.
+
+**Correctness rule**
+
+Let the view at egress position i be an instrument's last MBP10 and BBO at or before i. For every instrument and every position of the full stream, the view a consumer rebuilds from the change-only stream must equal the view it rebuilds from the full stream. Skipping a record that equals the last one published meets this only when:
+
+1. The comparison covers the whole view, keyed by stream and instrument: every depth row with its sizes and counts, the depth count and the `VENUE_CLEAR` flag. A shortcut such as "the change was below level 10" breaks the rule.
+2. The first record of each instrument and every `Action::Reset` record are always published.
+3. The last-published state lives and resets with the egress sequence. A redial that keeps the `EgressSequencer` keeps it; a new sequence clears it.
+4. A skipped record takes no `egress_seq`, so a gap in the sequence still means loss ([[pipeline#Egress]]).
+5. A consumer that joins mid-stream gets a full snapshot first, and a quiet stream carries a heartbeat or a time watermark, so silence reads as no change and not as a stalled feed.
+
+**Test before merge**
+
+1. A change-only mode lands with a test that runs the full and change-only streams over the same capture, walks both, and asserts the rebuilt views match at every record of the full stream. The full stream is the reference.
+2. Per-level `Level` deltas (80 bytes) in place of MBP10 snapshots would save more. A lost delta leaves the view wrong until a resync, while a lost change-only MBP10 is replaced by the next one, so deltas also need the resync path before they ship.
+3. [[broadcast#Sequence store]] and [[broadcast#Client session]] already replay from any sequence, serve late joiners and send heartbeats for SoupBinTCP. A network sink for polaris records can follow the same design.
