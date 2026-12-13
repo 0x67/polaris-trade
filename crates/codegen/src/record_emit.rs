@@ -270,6 +270,7 @@ mod tests {
         assert!(header.contains("#define MD_FLAG_SUSPECT 0x0040"));
         assert!(header.contains("MD_STATIC_ASSERT(sizeof(RecordHeader) == 56"));
         assert!(header.contains("MD_STATIC_ASSERT(sizeof(Mbp10) == 480"));
+        assert!(header.contains("MD_STATIC_ASSERT(sizeof(OrderRequest) == 128"));
         assert!(header.contains("uint8_t _pad[5];"));
         assert!(header.contains("BidAskPair levels[10];"));
         // C++ consumability: extern "C" guard, and no system includes so header-parsing

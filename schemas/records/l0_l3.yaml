@@ -23,7 +23,9 @@ enums:
 
   - name: Side
     repr: u8
-    doc: "Book side. Byte values match the DBN convention (B / A / N)."
+    doc: |
+      Book side, and the order side on trading records (Bid buys, Ask sells; None is
+      not a valid order side). Byte values match the DBN convention (B / A / N).
     variants:
       - { name: Bid, value: 66, doc: "Buy side, DBN 'B'." }
       - { name: Ask, value: 65, doc: "Sell side, DBN 'A'." }
@@ -132,6 +134,31 @@ enums:
       - { name: None, value: 0 }
       - { name: Call, value: 1 }
       - { name: Put, value: 2 }
+
+  - name: OrderRequestKind
+    repr: u8
+    doc: "What an order request asks for. Starts at 1, so a zero-filled request is invalid."
+    variants:
+      - { name: New, value: 1, doc: "A new order." }
+      - { name: Replace, value: 2, doc: "New price or quantity for a live order; the order id stays." }
+      - { name: Cancel, value: 3, doc: "Cancel what is left of a live order." }
+
+  - name: OrderType
+    repr: u8
+    doc: "Order type. No variant is 0."
+    variants:
+      - { name: Limit, value: 1, doc: "Executes at the limit price or better." }
+      - { name: Market, value: 2, doc: "Executes at the best price available; no limit price." }
+
+  - name: TimeInForce
+    repr: u8
+    doc: "How long an order is live. No variant is 0."
+    variants:
+      - { name: Day, value: 1, doc: "Until the end of the trading day." }
+      - { name: Gtc, value: 2, doc: "Good till canceled." }
+      - { name: Ioc, value: 3, doc: "Immediate or cancel: fills what it can at once and cancels the rest." }
+      - { name: Fok, value: 4, doc: "Fill or kill: fills in full at once or not at all." }
+      - { name: Gtd, value: 5, doc: "Good till the request's expire_ns." }
 
 # RecordFlags bit registry. The RecordFlags type stays hand-written logic; these bit
 # definitions are emitted to the C header (and downstream), never to generated Rust.
@@ -357,3 +384,29 @@ records:
       - { name: status_flags, class: bytes, width: 8 }
       - { name: call_auction, class: u8 }
       - { name: tail, class: struct, ty: DefinitionTail }
+
+  - name: OrderRequest
+    rtype: 0x50
+    band: Exec
+    doc: |
+      Order request: a new order, a replace or a cancel, as a strategy, an operator
+      or a gateway session submits it. hdr.ts_event and hdr.ts_recv are the local
+      time the request was made, hdr.venue_seq is 0, hdr.venue is the destination
+      venue, and hdr.instrument_id is the id the instrument's Definition uses.
+      hdr.ts_egress and hdr.egress_seq stay 0 until the egress sequencer stamps them.
+      Quantities are in the instrument's Definition.qty_scale units.
+    fields:
+      - { name: order_id, class: u64, doc: "Internal order id (OrderId): strategy id in the top 16 bits, that strategy's order sequence in the low 48. Set by the host; a replace keeps it." }
+      - { name: parent_order_id, class: u64, doc: "OrderId of the parent order, 0 when the order has none." }
+      - { name: price, class: price, doc: "Limit price; null for Market and Cancel." }
+      - { name: qty, class: u64, doc: "Total order quantity, the new total on Replace, 0 on Cancel." }
+      - { name: expire_ns, class: u64, doc: "Expiry in ns since the Unix epoch for Gtd, 0 otherwise." }
+      - { name: tag, class: u64, doc: "Free value of the submitter, echoed on every event and fill of the order." }
+      - { name: account_id, class: u32, doc: "Firm trading account." }
+      - { name: client_account_id, class: u32, doc: "Client account, 0 when the firm trades for itself." }
+      - { name: submitter_id, class: u32, doc: "Trader or system that entered the request." }
+      - { name: request_seq, class: u32, doc: "1 for New, one more for each later request on the order. Set by the host." }
+      - { name: kind, class: enum, ty: OrderRequestKind }
+      - { name: side, class: enum, ty: Side, doc: "Bid to buy, Ask to sell." }
+      - { name: order_type, class: enum, ty: OrderType }
+      - { name: time_in_force, class: enum, ty: TimeInForce }

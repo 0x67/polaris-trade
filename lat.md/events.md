@@ -36,6 +36,22 @@ The envelope is the `i64` range at that scale: a `1e-9` tick, a largest real pri
 
 `rtype 0x18`, book/tape band. `fill_ref`/`ref_kind` reuse [[crates/events/src/generated/records.rs#TradeBreak]]'s own `BreakRefKind`, so a later break on the same match number or secondary trade id joins directly to the `Fill` it reverses, the same way it already joins `Trade.trade_ref`. One side may be zero-sentinel where the venue does not attribute it.
 
+## Trading records
+
+The execution band `0x50-0x5F` holds the records that strategies, risk, the journal and the gateways exchange. Their layouts are pinned in `crates/events/src/record/exec_tests.rs`.
+
+[[crates/events/src/generated/records.rs#OrderRequest]] (`0x50`, 128 bytes) is one new, replace or cancel request. A request on an order is the pair `(order_id, request_seq)`: `request_seq` is 1 for the new order and grows by one with each replace or cancel. `parent_order_id`, `account_id`, `client_account_id` and `submitter_id` are opaque integers; names such as a venue's account codes stay in reference data and gateway config.
+
+`OrderRequestKind`, `OrderType` and `TimeInForce` start at 1, so a zero-filled request slot doesn't decode as a valid request. Order side reuses `Side`: `Bid` buys, `Ask` sells, and `None` is not a valid order side.
+
+The header rules are in each record's doc. On a request, `ts_event` and `ts_recv` are the local time it was made, `venue_seq` is 0, `venue` is the destination venue, `instrument_id` is the id the instrument's `Definition` uses, and `ts_egress` and `egress_seq` stay 0 until the egress sequencer stamps them. Quantities are `u64` in the instrument's `Definition.qty_scale` units.
+
+### Order identity
+
+[[crates/events/src/order.rs#OrderId]] puts the strategy id in the top 16 bits and that strategy's order sequence, from 1, in the low 48. Strategy id 0 numbers the orders no strategy made.
+
+A replace keeps the id, so one id covers an order across its replaces and the request has no separate field for the order it changes. A record field stores the packed `u64` and uses 0 for no order. [[crates/events/src/order.rs#OrderId#from_raw]] refuses 0 and any value whose sequence part is 0, which [[crates/events/src/order.rs#OrderId#new]] never produces. 48 bits allow 2.8e14 orders per strategy, and 16 bits allow 65,535 strategies. `crates/events/src/order/tests.rs` pins the bit layout.
+
 ## Definition tail growth
 
 [[crates/events/src/generated/records.rs#Definition]] gained an appended `status_flags`/`call_auction` tail: `status_flags` is a 64-bit bitset (bit `i` set when the venue's instrument status matched the configured status flag vocabulary's rule `i`), `call_auction` is a 0/1 call-auction membership flag.
@@ -60,4 +76,4 @@ The decoded value has `tail` set to `DefinitionTail::ABSENT`; zero fill would be
 
 The record data types (records, enums, `rtype` bands, `Category`, `REGISTERED`, `Record` impls) are generated into `crate::generated` and re-exported at the crate root, so `md_events::Mbo` is a generated type. See [[codegen#Record-schema DSL]].
 
-The hand-written modules keep only the logic layered on the generated data: the [[crates/events/src/record.rs#Record]] trait and [[crates/events/src/record.rs#decode_prefix]], `Price`/`SentinelScheme`, `RecordFlags`, [[crates/events/src/action.rs#StatBand]] with `StatType::band`, and `Definition::new`. The swap that retired the hand-written definitions was gated by a conformance test proving the generated types size, alignment, and per-field-offset identical (and populated-byte identical); going forward the layout is guarded by the retargeted `layout_locked`/`no_implicit_padding`/`rtype_bands`/`fill_layout` tests in `crates/events/src/record/tests.rs` plus the codegen drift gate. A `record_round_trips` test encodes and decodes every wire kind through [[crates/events/src/record.rs#decode_prefix|decode_prefix]] with full field equality; the whole package also runs under Miri (the `miri-events` CI job). The container crate [[mdc]] is left out of Miri because its zstd call is C FFI, outside the interpreter; it holds no `unsafe` of its own. [[clients#Fuzzing]] covers the adversarial layer on top.
+The hand-written modules keep only the logic layered on the generated data: the [[crates/events/src/record.rs#Record]] trait and [[crates/events/src/record.rs#decode_prefix]], `Price`/`SentinelScheme`, `RecordFlags`, [[crates/events/src/action.rs#StatBand]] with `StatType::band`, `Definition::new`, and [[crates/events/src/order.rs#OrderId]]. The swap that retired the hand-written definitions was gated by a conformance test proving the generated types size, alignment, and per-field-offset identical (and populated-byte identical); going forward the layout is guarded by the retargeted `layout_locked`/`no_implicit_padding`/`rtype_bands`/`fill_layout` tests in `crates/events/src/record/tests.rs` plus the codegen drift gate. A `record_round_trips` test encodes and decodes every wire kind through [[crates/events/src/record.rs#decode_prefix|decode_prefix]] with full field equality; the whole package also runs under Miri (the `miri-events` CI job). The container crate [[mdc]] is left out of Miri because its zstd call is C FFI, outside the interpreter; it holds no `unsafe` of its own. [[clients#Fuzzing]] covers the adversarial layer on top.
