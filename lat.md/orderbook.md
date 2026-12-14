@@ -45,6 +45,18 @@ The same `book_ops` workload measured the Fx pooled-slot plus priority-chain pat
 
 The atomic replacement benchmark applies a full cancel-plus-add source batch to the book, then derives once off it. `derive_ops` now times that combined book-apply-plus-depth-read path; its numbers are re-measured on the perf box rather than carried from the earlier derive-only shape.
 
+## One-table books
+
+[[crates/orderbook/src/onetable/per_venue.rs#VenueTableBook]] keeps a venue's only order table and writes into each order event what the venue's lifecycle messages leave out.
+
+On a venue whose cancels, fills and replaces identify only the order, an adapter otherwise stores every resting order to fill in the side and price before `BookEngine` sees the event, and the book stores each order again. The one-table book takes the partial record the adapter emits (marks in [[events#Partial-record marks]]) and fills in the instrument, side, price, the quantity a `DELETE_ALL` cancel leaves out and a zero participant from the resting order. A record's own nonzero participant stays, `FillWithPrice` keeps its execution price, and `Modify` brings its own price and quantity. An `INHERIT` add takes instrument, side and participant from the order the previous event found. An unknown id answers `UnknownOrder` with `DELETE_ALL` turned into 0 and side `None`, and an `INHERIT` add after it rests on instrument 0 with side `None`, as the adapter-table builds emitted.
+
+`VenueTableBook` is for a venue whose order ids are unique across its instruments: one map from order id to pool slot, and per instrument the ladders and a clear epoch. A `Reset` clears the instrument's ladders and bumps its epoch; each order's tag stores its instrument and the epoch it rested in, so an order from an earlier epoch reads as unknown and leaves the table the next time an event names it. An id the table already stores leaves the book before the new order rests. A lifecycle event hashes the order id once and the instrument once.
+
+The fill-in runs before the gate, which reads the filled-in instrument's state; a `Gate::Drop` event comes back filled in and leaves the book unchanged. Its outcomes are `BookEngine`'s, and its `testing` feature has `BookEngine`'s audit methods (`order_state`, `level_state`, `queue_position`, `instrument_order_count`). `onetable/ladders.rs` has the ladders, the pool and the queue linking, which repeats the engine's with 32-bit slots; an order is 40 bytes.
+
+`onetable::tests::venue_book_matches_engine` runs 10,000 seeded streams of adds, cancels, fills, modifies, replaces, unknown ids, resets, trades and gate changes through `BookEngine` with complete records and through the one-table book with the partial ones, comparing outcomes, filled records, best prices, depth and audit state after every event. Each fill-in rule has its own test, written once for every one-table book. The `book_model` fuzz target drives `VenueTableBook` with the same ops as the engine, and `book_ops` times it on the engine's add and cancel churn.
+
 ## Status machine
 
 [[crates/orderbook/src/status.rs#StatusMachine]] tracks each instrument's current trading state and classifies every applied [[crates/orderbook/src/status.rs#Transition]] (halt entry/exit, session open/close) over the superset `TradingState` enum.
@@ -77,7 +89,7 @@ Cross-id replacement is represented as full cancel of the old id followed by add
 
 Full-depth parity needs read-only inspection beyond MBP10 without exposing mutable engine internals.
 
-The `testing` feature enables `order_state`, `level_state`, and `instrument_order_count`; `BookEngine::queue_position` remains the FIFO check. Production builds compile no audit observer branch, and the accessors do not mutate state.
+The `testing` feature enables `order_state`, `level_state`, and `instrument_order_count`; `BookEngine::queue_position` remains the FIFO check. The one-table books have the same methods behind the same feature, `queue_position` included. Production builds compile no audit observer branch, and the accessors do not mutate state.
 
 ### Publishing derived views only on change
 

@@ -1,5 +1,7 @@
-//! Book-op microbench comparing the two `LevelBook` containers. Custom harness
-//! (no criterion) so it builds offline and depends only on md-events. Full run:
+//! Book-op microbench comparing the two `LevelBook` containers, and the
+//! one-table `VenueTableBook` on the partial records a venue without the
+//! adapter's table sends. Custom harness (no criterion) so it builds offline
+//! and depends only on md-events. Full run:
 //! `cargo bench --bench book_ops`. Smoke: `cargo bench --bench book_ops -- --test`.
 
 use std::{
@@ -9,9 +11,12 @@ use std::{
     time::Instant,
 };
 
-use md_events::{Action, BreakRefKind, Mbo, RecordFlags, RecordHeader, Side, TradingState, rtype};
+use md_events::{
+    Action, BreakRefKind, Mbo, RecordFlags, RecordHeader, Side, TradingState, partial::DELETE_ALL,
+    rtype,
+};
 use orderbook_engine::{
-    BTreeLevelBook, BookEngine, SoaLevelBook,
+    BTreeLevelBook, BookEngine, SoaLevelBook, VenueTableBook,
     level::LevelBook,
     policy::{BoardId, BreakScope, Gate, PurposeSet, VenuePolicy},
 };
@@ -86,6 +91,30 @@ where
     }
 }
 
+// The same churn through `VenueTableBook`, each cancel naming the order alone.
+fn run_venue_table(name: &str, ops: u64, prices: i64, smoke: bool) {
+    let mut book: VenueTableBook<NoopPolicy> = VenueTableBook::new(NoopPolicy);
+    let start = Instant::now();
+    for i in 0..ops {
+        let price = 1_000_000 + (i as i64 % prices);
+        book.apply_mbo(&mut mbo(i, Action::Add, price, 1));
+        if i >= prices as u64 {
+            let mut cancel = mbo(i - prices as u64, Action::Cancel, 0, DELETE_ALL);
+            cancel.hdr.instrument_id = 0;
+            cancel.side = Side::None;
+            book.apply_mbo(&mut cancel);
+        }
+    }
+    let elapsed = start.elapsed();
+    let best = book.best(1, Side::Bid);
+    assert!(best.is_some(), "{name}: book emptied unexpectedly");
+    black_box(best);
+    if !smoke {
+        let per = elapsed.as_nanos() as f64 / ops as f64;
+        println!("{name:>12}: {ops} ops over {prices} prices, {per:.1} ns/op");
+    }
+}
+
 struct PlainBook<S: BuildHasher> {
     orders: HashMap<(u32, Side, u64), (i64, u64), S>,
     levels: SoaLevelBook,
@@ -152,6 +181,7 @@ fn main() {
     run_engine::<SoaLevelBook, FxBuildHasher>("fx/soa/pool", ops, 1_000, smoke);
     run_engine::<BTreeLevelBook, FxBuildHasher>("fx/btree/pool", ops, 1_000, smoke);
     run_plain::<FxBuildHasher>("fx/soa/plain", ops, 1_000, smoke);
+    run_venue_table("fx/soa/venue", ops, 1_000, smoke);
     if smoke {
         println!("book_ops smoke ok");
     }
