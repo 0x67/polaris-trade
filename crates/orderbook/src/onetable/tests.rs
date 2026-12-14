@@ -914,3 +914,30 @@ fn venue_book_matches_engine() {
 fn instrument_book_matches_engine() {
     matches_engine::<InstrumentBook>();
 }
+
+// Runs the seeded venue streams through `VenueTableBook` and `OrderIndex`
+// with the partial records: the index must fill in every record as the book
+// does and keep the same orders. Gate changes stay out, since the index has
+// no gate.
+#[test]
+fn order_index_fills_like_venue_book() {
+    for seed in 0..SEEDS {
+        let mut stream = Stream::new(seed, false);
+        let mut book = VenueBook::with_state_policy();
+        let mut index = OrderIndex::new();
+        let mut event = 0;
+        while event < EVENTS {
+            for step in stream.steps() {
+                event += 1;
+                if let Step::Order { partial, .. } = step {
+                    let (_, filled) = apply(&mut book, partial);
+                    let mut indexed = partial;
+                    index.apply_mbo(&mut indexed);
+                    assert_eq!(indexed, filled, "{}: filled record", At { seed, event });
+                }
+            }
+        }
+        let at = At { seed, event };
+        assert_eq!(index.order_count(), book.order_count(), "{at}: order count");
+    }
+}
