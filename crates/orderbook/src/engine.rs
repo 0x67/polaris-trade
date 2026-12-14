@@ -452,11 +452,12 @@ where
         self.retire(instrument, Side::None)
     }
 
-    // Drops one side's book, or both when `side` is `Side::None`, returning
-    // its orders' slots to the pool in one pass over that side's order map.
+    // Drops one side's book, or every book of the instrument when `side` is
+    // `Side::None`, orders that rested without a side included, returning
+    // their slots to the pool in one pass over each order map.
     fn retire(&mut self, instrument: u32, side: Side) -> BookOutcome {
         let sides = match side {
-            Side::None => [Side::Bid, Side::Ask].as_slice(),
+            Side::None => [Side::Bid, Side::Ask, Side::None].as_slice(),
             Side::Bid => [Side::Bid].as_slice(),
             Side::Ask => [Side::Ask].as_slice(),
         };
@@ -942,9 +943,16 @@ mod tests {
                 e.apply_mbo(&mbo(inst, oid, side, Action::Add, price, 5));
             }
         }
+        // an add whose side the venue never sent rests without one
+        e.apply_mbo(&mbo(1, 7, Side::None, Action::Add, 100, 5));
 
         e.apply_mbo(&mbo(1, 0, Side::None, Action::Reset, 0, 0));
 
+        assert_eq!(
+            e.instrument_order_count(1),
+            0,
+            "the sideless order goes too"
+        );
         assert_eq!(e.order_count(), 6, "instrument 2 keeps its six orders");
         assert_eq!(e.best(1, Side::Bid), None);
         assert_eq!(e.best(1, Side::Ask), None);
