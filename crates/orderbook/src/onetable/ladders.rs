@@ -41,8 +41,9 @@ fn as_usize(slot: Option<u32>) -> Option<usize> {
 pub(super) struct Order {
     pub(super) price: i64,
     pub(super) qty: u64,
-    /// Insert sequence in `InstrumentTableBook`; instrument << 32 | clear
-    /// epoch in `VenueTableBook`.
+    /// Instrument << 32 | clear epoch in `VenueTableBook`; 0 in
+    /// `InstrumentTableBook`, whose order maps already sit under the
+    /// instrument.
     pub(super) tag: u64,
     pub(super) prev: SlotLink,
     pub(super) next: SlotLink,

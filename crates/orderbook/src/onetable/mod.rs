@@ -10,6 +10,7 @@
 mod audit;
 mod depth;
 mod ladders;
+mod per_instrument;
 mod per_venue;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ mod tests;
 use std::collections::HashMap;
 
 use md_events::{Action, Mbo, RecordFlags, TradingState, partial::DELETE_ALL};
+pub use per_instrument::InstrumentTableBook;
 pub use per_venue::VenueTableBook;
 use rustc_hash::FxBuildHasher;
 

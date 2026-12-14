@@ -91,8 +91,10 @@ macro_rules! table_book {
 }
 
 table_book!(VenueTableBook, false);
+table_book!(InstrumentTableBook, true);
 
 type VenueBook = VenueTableBook<StatePolicy>;
+type InstrumentBook = InstrumentTableBook<StatePolicy>;
 
 const P1: [u8; 7] = *b"PART001";
 const P2: [u8; 7] = *b"PART002";
@@ -170,6 +172,7 @@ fn delete_all_takes_resting_qty_on<B: TableBook>() {
 #[test]
 fn delete_all_takes_resting_qty() {
     delete_all_takes_resting_qty_on::<VenueBook>();
+    delete_all_takes_resting_qty_on::<InstrumentBook>();
 }
 
 fn record_participant_is_kept_on<B: TableBook>() {
@@ -190,6 +193,7 @@ fn record_participant_is_kept_on<B: TableBook>() {
 #[test]
 fn record_participant_is_kept() {
     record_participant_is_kept_on::<VenueBook>();
+    record_participant_is_kept_on::<InstrumentBook>();
 }
 
 fn fill_with_price_keeps_record_price_on<B: TableBook>() {
@@ -212,6 +216,7 @@ fn fill_with_price_keeps_record_price_on<B: TableBook>() {
 #[test]
 fn fill_with_price_keeps_record_price() {
     fill_with_price_keeps_record_price_on::<VenueBook>();
+    fill_with_price_keeps_record_price_on::<InstrumentBook>();
 }
 
 fn inherit_add_takes_previous_order_on<B: TableBook>() {
@@ -238,6 +243,7 @@ fn inherit_add_takes_previous_order_on<B: TableBook>() {
 #[test]
 fn inherit_add_takes_previous_order() {
     inherit_add_takes_previous_order_on::<VenueBook>();
+    inherit_add_takes_previous_order_on::<InstrumentBook>();
 }
 
 fn unknown_order_clears_sentinel_on<B: TableBook>() {
@@ -252,6 +258,7 @@ fn unknown_order_clears_sentinel_on<B: TableBook>() {
 #[test]
 fn unknown_order_clears_sentinel() {
     unknown_order_clears_sentinel_on::<VenueBook>();
+    unknown_order_clears_sentinel_on::<InstrumentBook>();
 }
 
 fn inherit_after_unknown_rests_on_instrument_zero_on<B: TableBook>() {
@@ -275,6 +282,7 @@ fn inherit_after_unknown_rests_on_instrument_zero_on<B: TableBook>() {
 #[test]
 fn inherit_after_unknown_rests_on_instrument_zero() {
     inherit_after_unknown_rests_on_instrument_zero_on::<VenueBook>();
+    inherit_after_unknown_rests_on_instrument_zero_on::<InstrumentBook>();
 }
 
 #[test]
@@ -296,6 +304,26 @@ fn reset_makes_orders_stale() {
     assert_eq!(book.pool.free.len(), 1);
 }
 
+#[test]
+fn reset_frees_instrument_orders() {
+    let mut book = InstrumentBook::with_state_policy();
+    apply(&mut book, add(1, 10, Side::Bid, 100, 5));
+    apply(&mut book, add(1, 11, Side::Ask, 101, 5));
+    apply(&mut book, add(2, 12, Side::Bid, 100, 5));
+
+    apply(&mut book, mbo(Action::Reset, 1, 0, Side::None, 0, 0));
+
+    assert_eq!(book.instrument_order_count(1), 0);
+    assert_eq!(book.best(1, Side::Bid), None);
+    assert_eq!(book.order_count(), 1);
+    assert_eq!(book.pool.free.len(), 2);
+    let (outcome, _) = apply(
+        &mut book,
+        lifecycle::<InstrumentBook>(Action::Cancel, 1, 10, DELETE_ALL),
+    );
+    assert_eq!(outcome.result, ApplyResult::UnknownOrder);
+}
+
 fn reused_id_replaces_live_order_on<B: TableBook>() {
     let mut book = B::with_state_policy();
     apply(&mut book, add(1, 10, Side::Bid, 100, 5));
@@ -315,6 +343,7 @@ fn reused_id_replaces_live_order_on<B: TableBook>() {
 #[test]
 fn reused_id_replaces_live_order() {
     reused_id_replaces_live_order_on::<VenueBook>();
+    reused_id_replaces_live_order_on::<InstrumentBook>();
 }
 
 fn dropped_event_is_filled_on<B: TableBook>() {
@@ -346,6 +375,7 @@ fn dropped_event_is_filled_on<B: TableBook>() {
 #[test]
 fn dropped_event_is_filled() {
     dropped_event_is_filled_on::<VenueBook>();
+    dropped_event_is_filled_on::<InstrumentBook>();
 }
 
 // ---- differential streams against BookEngine ----
@@ -878,4 +908,9 @@ fn matches_engine<B: TableBook>() {
 #[test]
 fn venue_book_matches_engine() {
     matches_engine::<VenueBook>();
+}
+
+#[test]
+fn instrument_book_matches_engine() {
+    matches_engine::<InstrumentBook>();
 }
