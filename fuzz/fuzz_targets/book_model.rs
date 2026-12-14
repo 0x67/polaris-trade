@@ -5,11 +5,12 @@
 //! a plain `BTreeMap` model that tracks the same state without ever calling
 //! the engine. A mismatch is an engine conservation bug.
 //!
-//! The same ops drive `VenueTableBook` with the partial records a venue
-//! without the adapter's table sends: lifecycle events name the order alone,
-//! and a cancel of the whole order carries `DELETE_ALL`. Its outcomes must
-//! equal the engine's, the fields it fills in must equal the resting order's,
-//! and its state must match the same model.
+//! The same ops drive `VenueTableBook` and `InstrumentTableBook` with the
+//! partial records a venue without the adapter's table sends: lifecycle events
+//! name the order alone (and the instrument, for the second book), and a
+//! cancel of the whole order carries `DELETE_ALL`. Their outcomes must equal
+//! the engine's, the fields they fill in must equal the resting order's, and
+//! their state must match the same model.
 //!
 //! Reads `AuditOrderState` / `AuditLevelState` via the engine's `testing`
 //! feature. Policy gating is not under test here: the target supplies a local
@@ -21,11 +22,13 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
-use md_events::{Action, BreakRefKind, Mbo, RecordFlags, RecordHeader, Side, TradingState, rtype};
-use md_events::partial::DELETE_ALL;
+use md_events::{
+    Action, BreakRefKind, Mbo, RecordFlags, RecordHeader, Side, TradingState, partial::DELETE_ALL,
+    rtype,
+};
 use orderbook_engine::{
-    AuditLevelState, AuditOrderState, BoardId, BookEngine, BreakScope, Gate, PurposeSet,
-    VenueTableBook, VenuePolicy,
+    AuditLevelState, AuditOrderState, BoardId, BookEngine, BookOutcome, BreakScope, Gate,
+    InstrumentTableBook, PurposeSet, VenuePolicy, VenueTableBook,
 };
 
 const INST: u32 = 1;
@@ -123,20 +126,12 @@ fn mbo(action: Action, side: Side, id: u64, price: i64, qty: u64) -> Mbo {
     }
 }
 
-// `VenueTableBook` keys orders by id alone, so the side goes into the id.
-fn venue_id(ask: bool, id: u64) -> u64 {
+// The table books key orders by id alone, so the side goes into the id.
+fn table_id(ask: bool, id: u64) -> u64 {
     id << 1 | u64::from(ask)
 }
 
-// A lifecycle event as the venue sends it: no instrument, side or price
-// unless the event brings its own.
-fn partial(action: Action, id: u64, price: i64, qty: u64) -> Mbo {
-    let mut ev = mbo(action, Side::None, id, price, qty);
-    ev.hdr.instrument_id = 0;
-    ev
-}
-
-/// The reads `Reference::check` compares, from either book.
+/// The reads `Reference::check` compares, from any of the books.
 trait Audited {
     fn orders(&self) -> usize;
     fn order(&self, ask: bool, id: u64) -> Option<AuditOrderState>;
@@ -159,20 +154,40 @@ impl Audited for BookEngine<AcceptAll> {
     }
 }
 
-impl Audited for VenueTableBook<AcceptAll> {
-    fn orders(&self) -> usize {
-        self.order_count()
-    }
-    fn order(&self, ask: bool, id: u64) -> Option<AuditOrderState> {
-        self.order_state(INST, side_of(ask), venue_id(ask, id))
-    }
-    fn level(&self, ask: bool, price: i64) -> Option<AuditLevelState> {
-        self.level_state(INST, side_of(ask), price)
-    }
-    fn best_of(&self, side: Side) -> Option<(i64, u64)> {
-        self.best(INST, side)
-    }
+/// A one-table book and the instrument its venue's lifecycle records carry.
+trait TableBook: Audited {
+    const WIRE_INSTRUMENT: u32;
+    fn apply(&mut self, ev: &mut Mbo) -> BookOutcome;
 }
+
+macro_rules! table_book {
+    ($book:ident, $wire_instrument:expr) => {
+        impl Audited for $book<AcceptAll> {
+            fn orders(&self) -> usize {
+                self.order_count()
+            }
+            fn order(&self, ask: bool, id: u64) -> Option<AuditOrderState> {
+                self.order_state(INST, side_of(ask), table_id(ask, id))
+            }
+            fn level(&self, ask: bool, price: i64) -> Option<AuditLevelState> {
+                self.level_state(INST, side_of(ask), price)
+            }
+            fn best_of(&self, side: Side) -> Option<(i64, u64)> {
+                self.best(INST, side)
+            }
+        }
+
+        impl TableBook for $book<AcceptAll> {
+            const WIRE_INSTRUMENT: u32 = $wire_instrument;
+            fn apply(&mut self, ev: &mut Mbo) -> BookOutcome {
+                self.apply_mbo(ev)
+            }
+        }
+    };
+}
+
+table_book!(VenueTableBook, 0);
+table_book!(InstrumentTableBook, INST);
 
 /// Independent book model. Key `(ask, order_id)` mirrors the engine's
 /// `(instrument, side, order_id)` with instrument fixed and side as a bool.
@@ -258,18 +273,67 @@ impl Reference {
     }
 }
 
-// Applies the complete record to the engine and the partial one to the
-// table book: the outcomes must match, and a found order's side, price and
-// quantity must be filled in.
-fn apply_both(
-    engine: &mut BookEngine<AcceptAll>,
-    table: &mut VenueTableBook<AcceptAll>,
+// The engine and the two table books, driven with the same ops.
+struct Books {
+    engine: BookEngine<AcceptAll>,
+    venue: VenueTableBook<AcceptAll>,
+    instrument: InstrumentTableBook<AcceptAll>,
+}
+
+// A record every book takes whole, under the table books' order id.
+fn apply_whole(books: &mut Books, ev: Mbo, ask: bool) {
+    books.engine.apply_mbo(&ev);
+    let mut table_ev = ev;
+    table_ev.order_id = table_id(ask, ev.order_id);
+    books.venue.apply(&mut table_ev.clone());
+    books.instrument.apply(&mut table_ev);
+}
+
+// Applies the complete record to the engine and to each table book the
+// partial one its venue sends: no side, price unless the event brings its
+// own, and `wire_qty`. The outcomes must match, and a found order's side,
+// price and quantity must be filled in.
+fn apply_lifecycle(
+    books: &mut Books,
     complete: &Mbo,
-    mut partial: Mbo,
+    ask: bool,
+    wire_qty: u64,
     resting: Option<(Side, i64, u64)>,
 ) {
-    let outcome = engine.apply_mbo(complete);
-    assert_eq!(table.apply_mbo(&mut partial), outcome, "outcome");
+    let outcome = books.engine.apply_mbo(complete);
+    fill_in(&mut books.venue, outcome, complete, ask, wire_qty, resting);
+    fill_in(
+        &mut books.instrument,
+        outcome,
+        complete,
+        ask,
+        wire_qty,
+        resting,
+    );
+}
+
+fn fill_in<B: TableBook>(
+    table: &mut B,
+    outcome: BookOutcome,
+    complete: &Mbo,
+    ask: bool,
+    wire_qty: u64,
+    resting: Option<(Side, i64, u64)>,
+) {
+    let wire_price = match complete.action {
+        Action::Modify => complete.price,
+        _ => 0,
+    };
+    let mut partial = mbo(
+        complete.action,
+        Side::None,
+        table_id(ask, complete.order_id),
+        wire_price,
+        wire_qty,
+    );
+    partial.hdr.instrument_id = B::WIRE_INSTRUMENT;
+
+    assert_eq!(table.apply(&mut partial), outcome, "outcome");
     match resting {
         Some((side, price, qty)) => {
             assert_eq!(partial.hdr.instrument_id, INST, "filled instrument");
@@ -285,12 +349,7 @@ fn apply_both(
     }
 }
 
-fn apply(
-    op: &Op,
-    engine: &mut BookEngine<AcceptAll>,
-    table: &mut VenueTableBook<AcceptAll>,
-    reference: &mut Reference,
-) {
+fn apply(op: &Op, books: &mut Books, reference: &mut Reference) {
     match *op {
         Op::Add {
             ask,
@@ -299,8 +358,7 @@ fn apply(
             qty,
         } => {
             let (s, i, p, q) = (side_of(ask), u64::from(id), price_of(price), qty_of(qty));
-            engine.apply_mbo(&mbo(Action::Add, s, i, p, q));
-            table.apply_mbo(&mut mbo(Action::Add, s, venue_id(ask, i), p, q));
+            apply_whole(books, mbo(Action::Add, s, i, p, q), ask);
             reference.add(ask, i, p, q);
         }
         Op::Modify {
@@ -311,9 +369,7 @@ fn apply(
         } => {
             let (s, i, p, q) = (side_of(ask), u64::from(id), price_of(price), qty_of(qty));
             let resting = reference.orders.get(&(ask, i)).map(|&(rp, rq)| (s, rp, rq));
-            let complete = mbo(Action::Modify, s, i, p, q);
-            let wire = partial(Action::Modify, venue_id(ask, i), p, q);
-            apply_both(engine, table, &complete, wire, resting);
+            apply_lifecycle(books, &mbo(Action::Modify, s, i, p, q), ask, q, resting);
             reference.modify(ask, i, p, q);
         }
         Op::Cancel { ask, id, qty } => {
@@ -325,28 +381,28 @@ fn apply(
                 _ => q,
             };
             // engine reads the resting price from the order, ignores this one
-            let complete = mbo(Action::Cancel, s, i, 0, q);
-            let wire = partial(Action::Cancel, venue_id(ask, i), 0, wire_qty);
-            apply_both(engine, table, &complete, wire, resting);
+            apply_lifecycle(
+                books,
+                &mbo(Action::Cancel, s, i, 0, q),
+                ask,
+                wire_qty,
+                resting,
+            );
             reference.reduce(ask, i, q);
         }
         Op::Fill { ask, id, qty } => {
             let (s, i, q) = (side_of(ask), u64::from(id), qty_of(qty));
             let resting = reference.orders.get(&(ask, i)).map(|&(rp, rq)| (s, rp, rq));
-            let complete = mbo(Action::Fill, s, i, 0, q);
-            let wire = partial(Action::Fill, venue_id(ask, i), 0, q);
-            apply_both(engine, table, &complete, wire, resting);
+            apply_lifecycle(books, &mbo(Action::Fill, s, i, 0, q), ask, q, resting);
             reference.reduce(ask, i, q);
         }
         Op::Trade { ask, price, qty } => {
             // off-book print: engine applies but the book stays unchanged
             let (s, p, q) = (side_of(ask), price_of(price), qty_of(qty));
-            engine.apply_mbo(&mbo(Action::Trade, s, 0, p, q));
-            table.apply_mbo(&mut mbo(Action::Trade, s, 0, p, q));
+            apply_whole(books, mbo(Action::Trade, s, 0, p, q), ask);
         }
         Op::Reset => {
-            engine.apply_mbo(&mbo(Action::Reset, Side::Bid, 0, 0, 0));
-            table.apply_mbo(&mut mbo(Action::Reset, Side::Bid, 0, 0, 0));
+            apply_whole(books, mbo(Action::Reset, Side::Bid, 0, 0, 0), false);
             reference.reset();
         }
     }
@@ -354,16 +410,20 @@ fn apply(
 
 fuzz_target!(|data: &[u8]| {
     let mut u = Unstructured::new(data);
-    let mut engine: BookEngine<AcceptAll> = BookEngine::new(AcceptAll);
-    let mut table: VenueTableBook<AcceptAll> = VenueTableBook::new(AcceptAll);
+    let mut books = Books {
+        engine: BookEngine::new(AcceptAll),
+        venue: VenueTableBook::new(AcceptAll),
+        instrument: InstrumentTableBook::new(AcceptAll),
+    };
     let mut reference = Reference::default();
     for _ in 0..MAX_OPS {
         if u.is_empty() {
             break;
         }
         let Ok(op) = Op::arbitrary(&mut u) else { break };
-        apply(&op, &mut engine, &mut table, &mut reference);
-        reference.check(&engine);
-        reference.check(&table);
+        apply(&op, &mut books, &mut reference);
+        reference.check(&books.engine);
+        reference.check(&books.venue);
+        reference.check(&books.instrument);
     }
 });

@@ -4,7 +4,7 @@
 use md_events::Side;
 
 use super::{
-    VenueTableBook,
+    InstrumentTableBook, VenueTableBook,
     ladders::{Ladders, Pool, slot_of},
     per_venue::instrument_of,
 };
@@ -62,6 +62,53 @@ impl<P: VenuePolicy, L: LevelBook> VenueTableBook<P, L> {
                 instrument_of(tag) == instrument && self.is_live(tag)
             })
             .count()
+    }
+}
+
+impl<P: VenuePolicy, L: LevelBook> InstrumentTableBook<P, L> {
+    // the slot of an order resting on `instrument`'s `side`
+    fn resting_slot(&self, instrument: u32, side: Side, order_id: u64) -> Option<u32> {
+        let slot = *self.books.get(&instrument)?.orders.get(&order_id)?;
+        (self.pool.get(slot).side == side).then_some(slot)
+    }
+
+    /// One resting order.
+    pub fn order_state(
+        &self,
+        instrument: u32,
+        side: Side,
+        order_id: u64,
+    ) -> Option<AuditOrderState> {
+        let order = self
+            .pool
+            .get(self.resting_slot(instrument, side, order_id)?);
+        Some(AuditOrderState {
+            price: order.price,
+            qty: order.qty,
+        })
+    }
+
+    /// One price level's aggregate and its queue's length.
+    pub fn level_state(&self, instrument: u32, side: Side, price: i64) -> Option<AuditLevelState> {
+        level_state(
+            &self.books.get(&instrument)?.ladders,
+            &self.pool,
+            side,
+            price,
+        )
+    }
+
+    /// Zero-based queue position of an order at its price level.
+    pub fn queue_position(&self, instrument: u32, side: Side, order_id: u64) -> Option<usize> {
+        let slot = self.resting_slot(instrument, side, order_id)?;
+        queue_position(&self.books.get(&instrument)?.ladders, &self.pool, slot)
+    }
+
+    /// Number of resting orders for one instrument.
+    pub fn instrument_order_count(&self, instrument: u32) -> usize {
+        self.books
+            .get(&instrument)
+            .map_or(0, |book| book.orders.len())
     }
 }
 
