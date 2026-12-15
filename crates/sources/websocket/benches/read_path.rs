@@ -1,10 +1,17 @@
 //! Read-path microbench over a local socket: cost of an empty poll and
-//! messages per second through `recv_batch`, for `WebSocketSource` and for a
-//! `SequencedSource` over a `WebSocketLink`. Custom harness (no criterion).
+//! messages per second through `recv_batch`, for `WebSocketSource` without and
+//! with a keepalive, and for a `SequencedSource` over a `WebSocketLink`.
+//! Custom harness (no criterion).
 //! Full run: `cargo bench -p polaris-source-websocket --bench read_path`.
 //! Smoke: `cargo bench -p polaris-source-websocket --bench read_path -- --test`.
 
-use std::{io::Write, net::TcpListener, sync::mpsc, thread, time::Instant};
+use std::{
+    io::Write,
+    net::TcpListener,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use bytes::Bytes;
 use md_pipeline::{IngestSource, StreamId};
@@ -14,8 +21,8 @@ use source_sequenced::{
     v1::{FeedMessage, Kind},
 };
 use source_websocket::{
-    ChannelConfig, Connect, ConnectPlan, WebSocketConfig, WebSocketLink, WebSocketLinkConfig,
-    WebSocketSource,
+    ChannelConfig, ClientMessage, Connect, ConnectPlan, Keepalive, WebSocketConfig, WebSocketLink,
+    WebSocketLinkConfig, WebSocketSource,
 };
 
 const PAYLOAD_LEN: u8 = 64;
@@ -85,7 +92,7 @@ fn sequenced(url: String) -> SequencedSource<WebSocketLink> {
     src
 }
 
-fn source(url: String) -> WebSocketSource {
+fn source(url: String, keepalive: Option<Keepalive>) -> WebSocketSource {
     let channel = ChannelConfig {
         stream: StreamId(0),
         connect: Connect::Fixed(ConnectPlan {
@@ -93,9 +100,47 @@ fn source(url: String) -> WebSocketSource {
             headers: Vec::new(),
             subscribe: Vec::new(),
         }),
-        keepalive: None,
+        keepalive,
     };
     WebSocketSource::connect(WebSocketConfig::new(vec![channel])).expect("connect")
+}
+
+/// A keepalive whose interval outlasts the run, so the clock read and the
+/// timer check are its only cost.
+fn idle_keepalive() -> Keepalive {
+    Keepalive {
+        message: ClientMessage::Text("ping".to_string()),
+        interval: Duration::from_hours(1),
+        timeout: Duration::from_hours(1),
+    }
+}
+
+fn empty_poll<S: IngestSource>(name: &str, src: &mut S, polls: u32) {
+    let mut out = Vec::with_capacity(64);
+    let t0 = Instant::now();
+    for _ in 0..polls {
+        let n = src.recv_batch(&mut out, 64).expect("idle poll");
+        assert_eq!(n, 0);
+    }
+    let ns = t0.elapsed().as_secs_f64() * 1e9 / f64::from(polls);
+    println!("{name:<18}{ns:>10.1} ns/poll ({polls} polls)");
+}
+
+fn read_burst<S: IngestSource>(name: &str, src: &mut S, go: &mpsc::Sender<()>, messages: u32) {
+    let mut out = Vec::with_capacity(64);
+    go.send(()).expect("go");
+    let mut got = 0usize;
+    let t0 = Instant::now();
+    while got < usize::try_from(messages).expect("fits") {
+        out.clear();
+        got += src.recv_batch(&mut out, 64).expect("burst poll");
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    println!(
+        "{name:<18}{:>10.1} ns/msg, {:.2} Mmsg/s ({messages} x {PAYLOAD} B)",
+        secs * 1e9 / f64::from(messages),
+        f64::from(messages) / secs / 1e6,
+    );
 }
 
 fn main() {
@@ -106,57 +151,19 @@ fn main() {
         (200_000, 500_000)
     };
 
-    let (url, _go) = serve(0);
-    let mut src = source(url);
-    let mut out = Vec::with_capacity(64);
-    let t0 = Instant::now();
-    for _ in 0..polls {
-        let n = src.recv_batch(&mut out, 64).expect("idle poll");
-        assert_eq!(n, 0);
-    }
-    let ns = t0.elapsed().as_secs_f64() * 1e9 / f64::from(polls);
-    println!("empty_poll        {ns:>10.1} ns/poll ({polls} polls)");
+    for (prefix, keepalive) in [("", None), ("ka_", Some(idle_keepalive()))] {
+        let (url, _go) = serve(0);
+        let mut src = source(url, keepalive.clone());
+        empty_poll(&format!("{prefix}empty_poll"), &mut src, polls);
 
-    let (url, go) = serve(messages);
-    let mut src = source(url);
-    go.send(()).expect("go");
-    let mut got = 0usize;
-    let t0 = Instant::now();
-    while got < usize::try_from(messages).expect("fits") {
-        out.clear();
-        got += src.recv_batch(&mut out, 64).expect("burst poll");
+        let (url, go) = serve(messages);
+        let mut src = source(url, keepalive);
+        read_burst(&format!("{prefix}read_burst"), &mut src, &go, messages);
     }
-    let secs = t0.elapsed().as_secs_f64();
-    println!(
-        "read_burst        {:>10.1} ns/msg, {:.2} Mmsg/s ({messages} x {PAYLOAD} B)",
-        secs * 1e9 / f64::from(messages),
-        f64::from(messages) / secs / 1e6,
-    );
 
     let (url, _go) = serve_feed(0);
-    let mut src = sequenced(url);
-    let t0 = Instant::now();
-    for _ in 0..polls {
-        let n = src.recv_batch(&mut Vec::new(), 64).expect("idle poll");
-        assert_eq!(n, 0);
-    }
-    let ns = t0.elapsed().as_secs_f64() * 1e9 / f64::from(polls);
-    println!("seq_empty_poll    {ns:>10.1} ns/poll ({polls} polls)");
+    empty_poll("seq_empty_poll", &mut sequenced(url), polls);
 
     let (url, go) = serve_feed(messages);
-    let mut src = sequenced(url);
-    let mut out = Vec::with_capacity(64);
-    go.send(()).expect("go");
-    let mut got = 0usize;
-    let t0 = Instant::now();
-    while got < usize::try_from(messages).expect("fits") {
-        out.clear();
-        got += src.recv_batch(&mut out, 64).expect("burst poll");
-    }
-    let secs = t0.elapsed().as_secs_f64();
-    println!(
-        "seq_read_burst    {:>10.1} ns/msg, {:.2} Mmsg/s ({messages} x {PAYLOAD} B)",
-        secs * 1e9 / f64::from(messages),
-        f64::from(messages) / secs / 1e6,
-    );
+    read_burst("seq_read_burst", &mut sequenced(url), &go, messages);
 }
