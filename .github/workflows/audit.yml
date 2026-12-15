@@ -14,5 +14,8 @@ on:
 jobs:
   # RustSec advisory scan of the committed Cargo.lock. New advisories can hit
   # an unchanged lockfile, hence the daily schedule on top of Cargo changes.
+  # the release PR and its merge commit change only workspace versions in
+  # Cargo.lock, so the scan would match main's; the schedule still runs.
   audit:
+    if: github.head_ref != 'release-please--branches--main' && !startsWith(github.event.head_commit.message, 'chore(release):')
     uses: 0x67/ci/.github/workflows/rust-audit.yml@main

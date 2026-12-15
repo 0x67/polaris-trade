@@ -12,8 +12,14 @@ permissions:
   pull-requests: read
 
 jobs:
+  # every job but release-check skips the release PR and the `chore(release):`
+  # commit it merges as: the release moves only version lines, the changelog
+  # and lockfile versions, on code main already tested. the anchor below holds
+  # that condition once; the other jobs refer to it.
+
   # whole workspace, default features, on the stable matrix: Linux and Windows.
   rust:
+    if: &not-release ${{ github.head_ref != 'release-please--branches--main' && !startsWith(github.event.head_commit.message, 'chore(release):') }}
     uses: 0x67/ci/.github/workflows/rust-ci.yml@main
     with:
       # no macOS leg: development happens on macOS, where the pre-push hook
@@ -24,6 +30,7 @@ jobs:
   # lefthook.yml verbatim; driver-dpdk stays out, macOS/Windows have no libdpdk.
   # the polaris-replay gzip backends are checked one at a time in replay-gzip.
   rust-features:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-ci.yml@main
     with:
       concurrency-key: features
@@ -34,6 +41,7 @@ jobs:
   # opt-in gzip backends for the replay path; the default miniz backend is
   # built by the workspace jobs above. zlib-ng needs cmake and a C compiler.
   replay-gzip:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
       extra-commands: |
@@ -55,6 +63,7 @@ jobs:
   # client with `tokio`, whose tests the rust job runs with default features
   # only.
   member-defaults:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
       install-nextest: true
@@ -82,6 +91,7 @@ jobs:
   # tree goes to a file first: under `set -e`, bash ignores a failing `!`
   # pipeline, and an `if` on the pipeline would hide a failed `cargo tree`.
   datafeed-embedded:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
       install-nextest: true
@@ -95,6 +105,7 @@ jobs:
   # DPDK driver leg: needs libdpdk, Linux only. Checked apart from the
   # workspace jobs above so a missing system lib never blocks the portable path.
   dpdk:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-features.yml@main
     with:
       extra-commands: |
@@ -105,12 +116,14 @@ jobs:
   # pool and ring arithmetic under Miri. one job per slice: a shared miri-args
   # string would apply one crate's test filter to the other's tests too.
   miri-pool:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main
     with:
       miri-args: -p polaris-transport-core --test miri_pool
       advisory: true
 
   miri-bypass:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main
     with:
       miri-args: -p polaris-transport-core --features testing --test bypass
@@ -119,6 +132,7 @@ jobs:
   # the session's read into spare capacity (`recv_into`, then `set_len`),
   # driven over the in-memory pipe of the test support module.
   miri-broadcast:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main
     with:
       miri-args: -p polaris-broadcast --test session
@@ -126,6 +140,7 @@ jobs:
 
   # runner is already the Linux target Miri interprets here, so no --target flag.
   miri-afxdp-ring:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main
     with:
       miri-args: -p polaris-transport-afxdp --lib ring
@@ -135,6 +150,7 @@ jobs:
   # excluded: polaris-format-mdc compresses through the zstd C library, a
   # foreign call Miri cannot execute; that crate holds no unsafe of its own.
   miri-events:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main
     with:
       miri-args: -p polaris-events
@@ -146,6 +162,7 @@ jobs:
   # reach indirectly (write_record building the body) runs under Miri in the
   # uncompressed container and stream suites.
   miri-pbn:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main
     with:
       miri-args: -p polaris-format-pbn --lib
@@ -160,8 +177,19 @@ jobs:
   # datafeed-ffi lib tests replay the committed NASDAQ fixture file, so Miri
   # needs host file access.
   miri-datafeed-ffi:
+    if: *not-release
     uses: 0x67/ci/.github/workflows/rust-miri.yml@main
     with:
       miri-args: -p polaris-datafeed-ffi -p polaris-plugin --lib
       miri-flags: -Zmiri-disable-isolation
       advisory: true
+
+  # the release PR's own check: one Linux build and test run under --locked,
+  # which fails when a version bump leaves a manifest and Cargo.lock apart.
+  release-check:
+    if: github.head_ref == 'release-please--branches--main'
+    uses: 0x67/ci/.github/workflows/rust-features.yml@main
+    with:
+      install-nextest: true
+      extra-commands: |
+        cargo nextest run --workspace --locked
