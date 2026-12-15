@@ -39,10 +39,14 @@ pub struct SoupBinClient<T> {
 }
 
 impl<T> SoupBinClient<T> {
-    pub(crate) fn new(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
+    pub(crate) fn new(
+        transport: T,
+        cfg: SoupBinClientConfig,
+        now: Instant,
+    ) -> Result<Self, SoupBinError> {
         Ok(Self {
             transport,
-            session: Session::new(cfg)?,
+            session: Session::new(cfg, now)?,
         })
     }
 
@@ -86,8 +90,9 @@ impl<T: StreamRecv + StreamSend + AsyncReady> SoupBinClient<T> {
     /// without the `compressed` feature. Transport drops with client on
     /// error, closing socket.
     pub async fn connect(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
-        let mut client = Self::new(transport, cfg)?;
-        client.session.queue_login(Instant::now());
+        let now = Instant::now();
+        let mut client = Self::new(transport, cfg, now)?;
+        client.session.queue_login(now);
         client.write_out().await?;
         client.login().await?;
         Ok(client)

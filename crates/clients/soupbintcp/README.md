@@ -28,7 +28,7 @@ let cfg = SoupBinClientConfig {
     password: "SECRET".into(),
     ..SoupBinClientConfig::default()
 };
-let mut client = SoupBinClient::start(tcp, cfg)?;
+let mut client = SoupBinClient::start(tcp, cfg, Instant::now())?;
 loop {
     match client.poll(Instant::now()) {
         Ok(Some(SoupBinMessage::Data(frame))) => handle(frame.sequence(), frame.as_ref()),

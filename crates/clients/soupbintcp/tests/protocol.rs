@@ -70,7 +70,7 @@ fn run_sync(case: &Case, addr: SocketAddr) {
     let mut tcp = MioTcp::connect(&tcp_config(case, addr)).expect("connect");
     let mut set = ReadySet::new(NonZeroUsize::MIN).expect("ready set");
     set.register(&mut tcp, ReadyToken(0)).expect("register");
-    let client = SoupBinClient::start(tcp, case.cfg.clone()).expect("start");
+    let client = SoupBinClient::start(tcp, case.cfg.clone(), Instant::now()).expect("start");
     let mut d = SyncDriver {
         name,
         client,

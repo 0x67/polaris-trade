@@ -139,7 +139,7 @@ impl<T: StreamRecv + StreamTrySend> SoupBinUpstream<T> {
         });
         login.requested_sequence_number = stored.map_or(1, |_| store.next_sequence());
 
-        match SoupBinClient::start(transport, login) {
+        match SoupBinClient::start(transport, login, now) {
             Ok(client) => self.link = Link::Connected(client),
             Err(err) => {
                 tracing::warn!(%err, "upstream login could not be sent");

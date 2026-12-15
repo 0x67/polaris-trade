@@ -99,8 +99,7 @@ impl Session {
             reason = "fails only in a build without the feature"
         )
     )]
-    pub(crate) fn new(cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
-        let now = Instant::now();
+    pub(crate) fn new(cfg: SoupBinClientConfig, now: Instant) -> Result<Self, SoupBinError> {
         let (inflate, recv_staging) = match cfg.compression {
             Compression::Plain => (None, BytesMut::new()),
             #[cfg(feature = "compressed")]
@@ -419,15 +418,20 @@ fn land<T: StreamRecv>(
 /// returns `None`). No runtime.
 impl<T: StreamRecv + StreamTrySend> SoupBinClient<T> {
     /// Queue login request over connected `transport` and write what fits.
+    /// `now` must come from the clock later `poll` calls use: the login
+    /// timeout counts from it.
     ///
     /// # Errors
     ///
     /// [`SoupBinError::Transport`] when first write fails;
     /// [`SoupBinError::CompressionUnavailable`] for a zlib stream in a build
     /// without the `compressed` feature.
-    pub fn start(transport: T, cfg: SoupBinClientConfig) -> Result<Self, SoupBinError> {
-        let now = Instant::now();
-        let mut client = Self::new(transport, cfg)?;
+    pub fn start(
+        transport: T,
+        cfg: SoupBinClientConfig,
+        now: Instant,
+    ) -> Result<Self, SoupBinError> {
+        let mut client = Self::new(transport, cfg, now)?;
         client.session.queue_login(now);
         client.session.flush(&mut client.transport, now)?;
         Ok(client)
@@ -569,11 +573,14 @@ mod tests {
 
     #[test]
     fn next_deadline_skips_heartbeat_while_writes_queued() {
-        let mut session = Session::new(SoupBinClientConfig {
-            heartbeat_interval: Duration::from_millis(1),
-            heartbeat_timeout: Duration::from_secs(30),
-            ..Default::default()
-        })
+        let mut session = Session::new(
+            SoupBinClientConfig {
+                heartbeat_interval: Duration::from_millis(1),
+                heartbeat_timeout: Duration::from_secs(30),
+                ..Default::default()
+            },
+            Instant::now(),
+        )
         .unwrap();
         session.state = ClientState::Streaming;
         // send backpressure: bytes stay queued past heartbeat interval
@@ -588,9 +595,14 @@ mod tests {
     fn login_timeout_drops_unsent_login() {
         let cfg = SoupBinClientConfig::default();
         let timeout = cfg.login_timeout;
-        let mut client = SoupBinClient::start(Stalled, cfg).unwrap();
-        let late = Instant::now() + timeout + Duration::from_secs(1);
+        // an hour off the real clock: the timeout must count from `start`'s
+        // instant, as it does for a host on a replay or test clock
+        let start = Instant::now() + Duration::from_hours(1);
+        let mut client = SoupBinClient::start(Stalled, cfg, start).unwrap();
+        let late = start + timeout;
 
+        let early = client.poll(start + timeout.saturating_sub(Duration::from_millis(1)));
+        assert!(matches!(early, Ok(None)), "{early:?}");
         let first = client.poll(late);
         assert!(
             matches!(first, Err(SoupBinError::LoginTimeout { .. })),
@@ -607,7 +619,7 @@ mod tests {
             compression: Compression::Zlib,
             ..Default::default()
         };
-        let started = SoupBinClient::start(Stalled, cfg);
+        let started = SoupBinClient::start(Stalled, cfg, Instant::now());
         assert!(
             matches!(started, Err(SoupBinError::CompressionUnavailable)),
             "a session that would read the zlib stream as plain packets"
@@ -654,10 +666,13 @@ mod tests {
                 pending: payload.clone(),
                 last_dst_len: 0,
             };
-            let mut session = Session::new(SoupBinClientConfig {
-                decode_buf_capacity: 4096,
-                ..Default::default()
-            })
+            let mut session = Session::new(
+                SoupBinClientConfig {
+                    decode_buf_capacity: 4096,
+                    ..Default::default()
+                },
+                Instant::now(),
+            )
             .unwrap();
             // warm to steady state so ingest's own reserve is no-op
             session.decode_buf.reserve(session.cfg.decode_buf_capacity);
@@ -678,10 +693,13 @@ mod tests {
                 pending: b"0123456789".repeat(20),
                 last_dst_len: 0,
             };
-            let mut session = Session::new(SoupBinClientConfig {
-                decode_buf_capacity: 64,
-                ..Default::default()
-            })
+            let mut session = Session::new(
+                SoupBinClientConfig {
+                    decode_buf_capacity: 64,
+                    ..Default::default()
+                },
+                Instant::now(),
+            )
             .unwrap();
 
             for _ in 0..20 {
