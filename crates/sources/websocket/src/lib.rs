@@ -41,6 +41,8 @@
 mod config;
 mod connect;
 mod error;
+#[cfg(test)]
+mod keepalive;
 mod redact;
 #[cfg(feature = "sequenced")]
 mod sequenced;
@@ -49,8 +51,8 @@ mod source;
 pub mod testing;
 
 pub use config::{
-    ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, ConnectPlanner, PlanError,
-    WebSocketConfig,
+    ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, ConnectPlanner, Keepalive,
+    PlanError, WebSocketConfig,
 };
 pub use error::WebSocketError;
 #[cfg(feature = "sequenced")]
