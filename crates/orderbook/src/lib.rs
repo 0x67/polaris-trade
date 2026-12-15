@@ -19,6 +19,6 @@ pub use engine::{ApplyResult, BookDepth, BookEngine, BookOutcome};
 #[cfg(any(test, feature = "testing"))]
 pub use engine::{AuditLevelState, AuditOrderState};
 pub use level::{BTreeLevelBook, LevelBook, SoaLevelBook};
-pub use onetable::{InstrumentTableBook, VenueTableBook};
+pub use onetable::{InstrumentTableBook, OrderIndex, VenueTableBook};
 pub use policy::{BoardId, BoardPurposeMap, BreakScope, Gate, PurposeSet, VenuePolicy};
 pub use status::{StatusMachine, Transition};

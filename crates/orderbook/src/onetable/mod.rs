@@ -9,6 +9,7 @@
 #[cfg(any(test, feature = "testing"))]
 mod audit;
 mod depth;
+mod index;
 mod ladders;
 mod per_instrument;
 mod per_venue;
@@ -17,6 +18,7 @@ mod tests;
 
 use std::collections::HashMap;
 
+pub use index::OrderIndex;
 use md_events::{Action, Mbo, RecordFlags, TradingState, partial::DELETE_ALL};
 pub use per_instrument::InstrumentTableBook;
 pub use per_venue::VenueTableBook;
@@ -64,11 +66,16 @@ fn gate<P: VenuePolicy>(policy: &P, states: &States, ev: &Mbo) -> Option<bool> {
     }
 }
 
-// An event naming an order the book does not store: a delete removed nothing.
-fn unknown<P: VenuePolicy>(policy: &P, states: &States, ev: &mut Mbo) -> (ApplyResult, bool) {
+// A delete of an order the table does not store removed nothing.
+fn clear_delete_all(ev: &mut Mbo) {
     if ev.qty == DELETE_ALL {
         ev.qty = 0;
     }
+}
+
+// An event naming an order the book does not store.
+fn unknown<P: VenuePolicy>(policy: &P, states: &States, ev: &mut Mbo) -> (ApplyResult, bool) {
+    clear_delete_all(ev);
     match gate(policy, states, ev) {
         Some(suspect) => (ApplyResult::UnknownOrder, suspect),
         None => (ApplyResult::Dropped, false),

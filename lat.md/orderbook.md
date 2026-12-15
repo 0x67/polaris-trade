@@ -59,6 +59,8 @@ The fill-in runs before the gate, which reads the filled-in instrument's state; 
 
 `onetable::tests::venue_book_matches_engine` and `instrument_book_matches_engine` run 10,000 seeded streams of adds, cancels, fills, modifies, replaces, unknown ids, resets, trades and gate changes through `BookEngine` with complete records and through the one-table book with the partial ones its venue type sends, comparing outcomes, filled records, best prices, depth and audit state after every event. Each fill-in rule has its own test, written once for every one-table book. The `book_model` fuzz target drives both books with the same ops as the engine, and `book_ops` times them on the engine's add and cancel churn.
 
+[[crates/orderbook/src/onetable/index.rs#OrderIndex]] is the order table without a book, for code that drains an adapter and has none. It fills in records as `VenueTableBook` does, from one map keyed by order id whose entries store the instrument, clear epoch, side, price, quantity and participant inline, and it has no gate. Clear epochs sit in a vector indexed by instrument id, since the registry assigns ids upward from 1. A lookup hashes the order id only. `reserve_orders` reserves what it is asked for: a doubled reserve made the index slower than the adapter table it replaces. `onetable::tests::order_index_fills_like_venue_book` runs the venue streams, gate changes left out, through both and requires the same filled records and order count.
+
 ## Status machine
 
 [[crates/orderbook/src/status.rs#StatusMachine]] tracks each instrument's current trading state and classifies every applied [[crates/orderbook/src/status.rs#Transition]] (halt entry/exit, session open/close) over the superset `TradingState` enum.
