@@ -17,7 +17,9 @@ mod tests;
 #[cfg(feature = "tz")]
 mod tz;
 
-pub use contract::{AdapterFault, AdapterStats, DynAdapter, VenueAdapter};
+pub use contract::{
+    AdapterFault, AdapterStats, COMPLETE_SPAN, DynAdapter, OrderTable, VenueAdapter,
+};
 pub use event::MarketEvent;
 pub use session::{ClosureModel, NoTzdb, RollModel, SessionModel, TzResolver};
 #[cfg(feature = "tz")]
