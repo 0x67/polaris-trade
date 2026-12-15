@@ -385,6 +385,13 @@ impl MdCaptureTap {
         Ok(())
     }
 
+    /// Close the open file, so the next frame opens the next `_rN` part of
+    /// its window. A stream source's reset calls it: no part then holds
+    /// frames from both sides of a rebuild, so each part replays alone.
+    pub(crate) fn end_part(&mut self) -> Result<(), CaptureTapError> {
+        self.finish_open_writers()
+    }
+
     /// Flush and close the open writer, whose close writes the final
     /// manifest; every earlier file was listed as it closed. Zstd frames are
     /// only valid once finished, so a session must call this before dropping
@@ -436,6 +443,14 @@ pub enum AnyTap {
 }
 
 impl AnyTap {
+    /// Ends the open capture part; see `MdCaptureTap::end_part`.
+    pub(crate) fn end_part(&mut self) -> Result<(), CaptureTapError> {
+        match self {
+            AnyTap::Noop(_) => Ok(()),
+            AnyTap::Md(tap) => tap.end_part(),
+        }
+    }
+
     /// Flush and close writers at session end (no-op for the noop tap).
     pub fn finish(self) -> Result<(), CaptureTapError> {
         match self {

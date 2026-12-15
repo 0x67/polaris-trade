@@ -169,6 +169,35 @@ pub enum ConfigError {
          `compressed` feature"
     )]
     CompressionUnavailable,
+    #[error("source kind {kind} needs a datafeed build with the `{feature}` feature")]
+    SourceUnavailable {
+        kind: &'static str,
+        feature: &'static str,
+    },
+    /// The config names an environment variable for a credential, and the
+    /// variable is unset or not valid unicode.
+    #[error("environment variable {var} is unset or not valid unicode")]
+    EnvUnset { var: String },
+    /// A broker feed has the wrong number of channels: opaque framing takes
+    /// one per venue stream, and sequenced framing takes one.
+    #[error(
+        "{venue} {framing} websocket feed needs {expected} channels, the config has {channels}"
+    )]
+    StreamChannelMismatch {
+        venue: &'static str,
+        framing: &'static str,
+        channels: usize,
+        expected: usize,
+    },
+    /// `SourceConfig::Host` and `FeedSessionBuilder::build_with_source` go
+    /// together, and the session was built with one but not the other.
+    #[error(
+        "source kind {kind} does not fit the build call: only build_with_source runs kind host, and it runs nothing else"
+    )]
+    HostSourceMismatch { kind: &'static str },
+    /// A `binary_hex` subscribe message is not an even-length hex string.
+    #[error("binary_hex subscribe message of channel {url} is not an even-length hex string")]
+    BinaryHexInvalid { url: String },
 }
 
 /// every id of a venue's table with its document version, for the error an

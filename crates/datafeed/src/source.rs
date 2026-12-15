@@ -56,6 +56,19 @@ pub enum SourceError {
         stream: StreamId,
         declared: &'static [StreamId],
     },
+    /// A WebSocket broker feed did not open.
+    #[cfg(feature = "source-websocket")]
+    #[error(transparent)]
+    WebSocket(#[from] source_websocket::WebSocketError),
+    /// A gRPC broker feed did not open.
+    #[cfg(feature = "source-grpc")]
+    #[error(transparent)]
+    Grpc(#[from] source_grpc::GrpcError),
+    /// A stream source closed while the session's stop flag was clear: a
+    /// broker feed used up its `reconnect.attempts`, or a host source ended.
+    /// A stop the host asked for ends the session with `FeedError::Closed`.
+    #[error("{kind} feed closed before the session was stopped")]
+    FeedLost { kind: &'static str },
 }
 
 /// One frame pulled off a live SoupBinTCP session: owned payload bytes, the

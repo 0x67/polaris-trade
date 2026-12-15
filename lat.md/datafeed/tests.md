@@ -115,6 +115,12 @@ The mock writes plain packets, and the client config asks for the plain stream (
 
 `poll_returns_a_fault_after_the_records_routed_before_it` replays an MDC1 capture that opens the feed, lists a security and trades against a resting order, with its last row on stream 1. The first poll returns the four frames' records, the second the OHLCV bars that the faulting step flushed, the third `SourceError::UndeclaredStream`, and the fourth `Closed`. `sink_session_returns_the_fault_once_after_publishing_the_flush` replays the same capture through a `SinkSession`: the fault returns on the second poll with the flushed bars already in the sink, and `Closed` follows.
 
+## Stream sources
+
+A stream source must route what a replay of the same messages routes, with its resets and losses applied in order.
+
+The `stream::tests` unit tests build sessions against a port where no broker listens. A set anchor, iteration or capture date, and a `Host` source through `build_with_sink`, are refused in every build, and a build without `source-grpc` refuses a gRPC source by name. With `source-websocket`, a channel count that does not fit NASDAQ, an unset header variable and a subscribe message that is not hex are refused; with `source-grpc`, a session whose broker is away keeps polling `Ok(0)`, and one with an attempt limit ends with `SourceError::FeedLost` and then `Closed`.
+
 ## Host process state
 
 `tests/host_process.rs` is unix-only and holds two cases: one builds, polls and closes a replay `FeedSession`, the other runs a replay config through `app::run_config` with a never-set stop flag.

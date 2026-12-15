@@ -7,7 +7,9 @@
 //! `pipeline.egress.latency`, each sample in seconds, and the counter
 //! `pipeline.records`, records routed. None of those carries a label. The
 //! counter `pipeline.kind.out_of_iteration`, frames whose message type the
-//! session's iteration does not have, is labelled `stream` and `kind`. A host with its own
+//! session's iteration does not have, is labelled `stream` and `kind`. The
+//! counter `source.reconnect.failures`, failed reconnect attempts of a broker
+//! feed, is labelled `source` with the config's source kind. A host with its own
 //! recorder builds with `observability` alone, installs the recorder, then calls
 //! `transport_core::telemetry::set_metrics_enabled(true)`; the binary's
 //! `exporter` feature is the only path that links the `observability` crate.
@@ -44,6 +46,10 @@ pub const THROUGHPUT: &str = "pipeline.records";
 /// ASCII). Nonzero means the session runs under the wrong iteration.
 #[cfg(feature = "observability")]
 pub const KIND_OUT_OF_ITERATION: &str = "pipeline.kind.out_of_iteration";
+/// Counter of failed reconnect attempts of a broker feed, labelled `source`
+/// (the config's source kind, such as `grpc`).
+#[cfg(feature = "observability")]
+pub const RECONNECT_FAILURES: &str = "source.reconnect.failures";
 
 #[cfg(feature = "observability")]
 mod imp {
@@ -97,6 +103,15 @@ mod imp {
         }
     }
 
+    /// Add `n` failed reconnect attempts of a `source` feed while the gate is
+    /// on. Called once per poll that saw new failures, never per frame.
+    #[cold]
+    pub fn record_reconnect_failures(source: &'static str, n: u64) {
+        if metrics_enabled() {
+            metrics::counter!(super::RECONNECT_FAILURES, "source" => source).increment(n);
+        }
+    }
+
     /// Give the installed recorder a unit and a description for every metric a
     /// feed session records: the pipeline's, the transport's and the
     /// `SoupBinTCP` client's. A recorder takes them when it first sees the
@@ -105,8 +120,8 @@ mod imp {
         use metrics::{Unit, describe_counter, describe_histogram};
 
         use super::{
-            KIND_OUT_OF_ITERATION, STAGE_BOOK_APPLY, STAGE_BOOK_DERIVE, STAGE_EGRESS, STAGE_FEED,
-            THROUGHPUT,
+            KIND_OUT_OF_ITERATION, RECONNECT_FAILURES, STAGE_BOOK_APPLY, STAGE_BOOK_DERIVE,
+            STAGE_EGRESS, STAGE_FEED, THROUGHPUT,
         };
 
         describe_histogram!(
@@ -135,6 +150,11 @@ mod imp {
             Unit::Count,
             "Frames whose message type the session's document iteration does not have"
         );
+        describe_counter!(
+            RECONNECT_FAILURES,
+            Unit::Count,
+            "Failed reconnect attempts of a broker feed"
+        );
         transport_core::telemetry::describe_metrics();
         client_soupbintcp::describe_metrics();
     }
@@ -158,11 +178,17 @@ mod imp {
     /// No-op counter of frames outside the session's iteration.
     #[inline]
     pub fn record_kind_out_of_iteration(_stream: md_pipeline::StreamId, _kind: u8) {}
+
+    /// No-op counter of failed reconnect attempts.
+    #[inline]
+    pub fn record_reconnect_failures(_source: &'static str, _n: u64) {}
 }
 
 #[cfg(feature = "observability")]
 pub use imp::describe_metrics;
-pub use imp::{record_kind_out_of_iteration, record_records, stage_timer};
+pub use imp::{
+    record_kind_out_of_iteration, record_reconnect_failures, record_records, stage_timer,
+};
 
 // The gate is process-wide and these tests set it both ways, so they rely on
 // nextest running each test in its own process.

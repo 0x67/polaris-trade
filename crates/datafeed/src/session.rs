@@ -308,6 +308,20 @@ where
     Ok(rec)
 }
 
+/// Stamps and publishes a control record a source raised outside any frame,
+/// such as a gap the source accepted as lost.
+pub(crate) fn publish_control<S, C>(
+    seq: &mut EgressSequencer<S, C>,
+    stream: StreamId,
+    control: md_events::Control,
+) -> Result<(), SessionError>
+where
+    S: OutputSink,
+    C: EgressClock,
+{
+    publish_record(seq, stream, control).map(drop)
+}
+
 /// Publishes a derived `Mbp10`/`Bbo` pair when the book purposes produced
 /// one (both are `None` together when the instrument's board excludes BOOK
 /// participation).
