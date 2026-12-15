@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+    # no crate includes a markdown file, so a docs-only PR has nothing to
+    # build; lat.yml checks lat.md/
+    paths-ignore:
+      - '**/*.md'
 
 # paths-filter in the reusable prepare job lists PR files; the repo default
 # token is read-only and omits pull-requests.
