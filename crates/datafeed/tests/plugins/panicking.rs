@@ -4,8 +4,8 @@
 //! a loader that does not copy them from the plugin is caught.
 
 use md_pipeline::{
-    AdapterStats, ClosureModel, CoverageMatrix, MarketEvent, RollModel, SessionModel, StreamId,
-    VenueAdapter,
+    AdapterStats, ClosureModel, CoverageMatrix, MarketEvent, OrderTable, RollModel, SessionModel,
+    StreamId, VenueAdapter,
 };
 use polaris_plugin::{Iteration, export::Venue};
 
@@ -79,6 +79,7 @@ polaris_plugin::export_adapter!(
                 effective: 0,
             },
         ],
+        order_table: OrderTable::InAdapter,
     },
     config: config,
 );

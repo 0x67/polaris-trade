@@ -4,8 +4,8 @@
 use std::ffi::CString;
 
 use md_pipeline::{
-    ClosureModel, IngestError, IngestFrame, IngestSource, RollModel, SessionModel, VenueAdapter,
-    VenueId,
+    ClosureModel, IngestError, IngestFrame, IngestSource, OrderTable, RollModel, SessionModel,
+    VenueAdapter, VenueId,
 };
 use md_replay::BinaryFileReplay;
 use polaris_plugin::{Plugin, export::Venue};
@@ -40,6 +40,7 @@ polaris_plugin::export_adapter!(
         soupbin_live: false,
         session: SESSION,
         iterations: proto_nasdaq::itch_v5::ITERATIONS,
+        order_table: OrderTable::InAdapter,
     },
     config: config,
 );

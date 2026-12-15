@@ -1,7 +1,9 @@
 //! The export and the host wrapper over one test plugin in this test binary.
 //! Its adapter emits one `Control` per frame whose `aux` is the payload length,
 //! counts an empty frame as malformed, panics on the payload `panic`, and
-//! emits a record with a zero header length on the payload `bad`.
+//! emits a record with a zero header length on the payload `bad`. Its
+//! `complete` writes the side of the `Mbo` it gets into the aggressor of each
+//! `Trade` after it, and panics on order id `PANIC_ORDER`.
 
 use core::{
     ffi::{CStr, c_char},
@@ -10,10 +12,13 @@ use core::{
 };
 use std::sync::OnceLock;
 
-use md_events::{Control, ControlKind, RecordFlags, RecordHeader, rtype};
+use md_events::{
+    Action, BreakRefKind, Control, ControlKind, Fill, Mbo, RecordFlags, RecordHeader, Side, Trade,
+    rtype,
+};
 use md_pipeline::{
-    AdapterFault, AdapterStats, ClosureModel, CoverageMatrix, DynAdapter, MarketEvent, RollModel,
-    SessionModel, StreamId, VenueAdapter,
+    AdapterFault, AdapterStats, COMPLETE_SPAN, ClosureModel, CoverageMatrix, DynAdapter,
+    MarketEvent, OrderTable, RollModel, SessionModel, StreamId, VenueAdapter,
 };
 
 use crate::{
@@ -23,7 +28,7 @@ use crate::{
     PolarisSessionModel, PolarisVenue,
     export::{Venue, c_session},
     export_adapter,
-    host::rust_session,
+    host::{decode, rust_session},
 };
 
 const STREAMS: [StreamId; 2] = [StreamId(0), StreamId(1)];
@@ -158,6 +163,66 @@ impl VenueAdapter for TestAdapter {
     fn set_session_anchor(&mut self, anchor_ns: u64) {
         self.anchor_ns = anchor_ns;
     }
+
+    fn complete(&mut self, events: &mut [MarketEvent], i: usize) {
+        let MarketEvent::Mbo(filled) = events[i] else {
+            return;
+        };
+        assert!(
+            filled.order_id != PANIC_ORDER,
+            "the test adapter panics on request"
+        );
+        for event in &mut events[i + 1..] {
+            if let MarketEvent::Trade(trade) = event {
+                trade.aggressor = filled.side;
+            }
+        }
+    }
+}
+
+const PANIC_ORDER: u64 = 0xDEAD;
+
+/// A filled-in execution of `order_id` and `trades` trades after it, whose
+/// aggressor `complete` writes.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "records are a few words long"
+)]
+fn execution(order_id: u64, trades: u64) -> Vec<MarketEvent> {
+    let header = |rtype, size: usize| RecordHeader {
+        length: (size / 4) as u8,
+        rtype,
+        venue: 3,
+        instrument_id: 11,
+        ts_event: 5,
+        ts_recv: 6,
+        ts_egress: 0,
+        venue_seq: 7,
+        egress_seq: 0,
+        flags: RecordFlags::NONE,
+        _pad: [0; 6],
+    };
+    let mut events = vec![MarketEvent::Mbo(Mbo {
+        hdr: header(rtype::MBO, size_of::<Mbo>()),
+        order_id,
+        price: 1_000,
+        qty: 5,
+        action: Action::Fill,
+        side: Side::Ask,
+        participant: [0; 7],
+        _pad: [0; 7],
+    })];
+    for trade_ref in 0..trades {
+        events.push(MarketEvent::Trade(Trade {
+            hdr: header(rtype::TRADE, size_of::<Trade>()),
+            price: 1_000,
+            qty: 5,
+            trade_ref,
+            aggressor: Side::None,
+            _pad: [0; 7],
+        }));
+    }
+    events
 }
 
 export_adapter!(
@@ -170,6 +235,7 @@ export_adapter!(
         soupbin_live: true,
         session: SESSION,
         iterations: &ITERATIONS,
+        order_table: OrderTable::PerVenue,
     },
     config: |json: &str| json.trim().parse::<u16>().ok(),
 );
@@ -240,6 +306,7 @@ fn the_venue_and_session_cross_as_declared() {
             streams: &STREAMS,
             session: SESSION,
             iterations: ITERATIONS.to_vec(),
+            order_table: OrderTable::PerVenue,
         }
     );
     let adapter = plugin.create(c"3").expect("the adapter builds");
@@ -507,8 +574,12 @@ fn another_abi_version_is_refused_before_any_entry_is_read() {
         stats: None,
         set_session_anchor: None,
         destroy: None,
+        complete: None,
     };
     static SHORT: u32 = POLARIS_PLUGIN_ABI_VERSION + 1;
+    // A plugin built before the vtable had `complete`, whose venue has no
+    // order table.
+    static BEFORE_COMPLETE: u32 = 2;
     // A plugin built before the venue carried its iteration table: its
     // `polaris_venue` is 16 bytes shorter than the one this host would write.
     static BEFORE_ITERATIONS: u32 = 1;
@@ -516,6 +587,7 @@ fn another_abi_version_is_refused_before_any_entry_is_read() {
         (&raw const OTHER, POLARIS_PLUGIN_ABI_VERSION + 1),
         ((&raw const SHORT).cast(), POLARIS_PLUGIN_ABI_VERSION + 1),
         ((&raw const BEFORE_ITERATIONS).cast(), 1),
+        ((&raw const BEFORE_COMPLETE).cast(), 2),
     ] {
         // SAFETY: each starts with a version of four readable bytes.
         let err = unsafe { Plugin::new(other) }.err();
@@ -641,6 +713,190 @@ extern "C" fn venue_with_a_repeated_date(out: *mut PolarisVenue) -> i32 {
     venue_with(out, &UNUSABLE.0[4])
 }
 
+extern "C" fn venue_with_order_table_3(out: *mut PolarisVenue) -> i32 {
+    // SAFETY: `out` is the host's local, valid for one write.
+    let status = unsafe { (vtable().venue.unwrap())(out) };
+    // SAFETY: the entry wrote `*out`.
+    unsafe { (*out).order_table = 3 };
+    status
+}
+
+#[test]
+fn an_order_table_outside_the_abi_is_refused() {
+    static VTABLE: OnceLock<PolarisAdapterVtable> = OnceLock::new();
+    let vtable = VTABLE.get_or_init(|| PolarisAdapterVtable {
+        venue: Some(venue_with_order_table_3),
+        ..*vtable()
+    });
+
+    // SAFETY: this binary's own entries, with a venue entry that edits the field it hands out.
+    let err = unsafe { Plugin::new(vtable) }.err();
+    assert!(
+        matches!(
+            err,
+            Some(PluginError::Invalid {
+                entry: "venue",
+                what: "an order_table other than 0, 1 or 2"
+            })
+        ),
+        "{err:?}"
+    );
+}
+
+/// The raw `complete` entry over `events`, each record a copy of the event's
+/// bytes as the host hands them, and `events` rebuilt from what it wrote.
+fn raw_complete(handle: *mut PolarisAdapter, events: &mut [MarketEvent]) -> i32 {
+    let mut bytes: Vec<Vec<u8>> = events.iter().map(|e| e.as_bytes().to_vec()).collect();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "records are a few words long"
+    )]
+    let records: Vec<PolarisRecord> = bytes
+        .iter_mut()
+        .map(|b| PolarisRecord {
+            stream: 0,
+            len: b.len() as u32,
+            bytes: b.as_mut_ptr().cast_const(),
+        })
+        .collect();
+    // SAFETY: `handle` is live, and each record's bytes are valid for reads and writes of its
+    // length for the call.
+    let status = unsafe { (vtable().complete.unwrap())(handle, records.as_ptr(), records.len()) };
+
+    let mut rebuilt = Vec::new();
+    for b in &bytes {
+        assert!(
+            decode::push_event(b, &mut rebuilt),
+            "a record the export wrote back"
+        );
+    }
+    events.copy_from_slice(&rebuilt);
+    status
+}
+
+// @lat: [[plugin#Tests#Complete crosses the ABI]]
+#[test]
+fn complete_rewrites_the_records_after_the_marked_one() {
+    let (_, handle) = raw_create(c"3");
+    let mut events = execution(1, 2);
+    let mut native = events.clone();
+    VenueAdapter::complete(&mut TestAdapter::new(3), &mut native, 0);
+
+    assert_eq!(raw_complete(handle, &mut events), POLARIS_PLUGIN_OK);
+
+    assert_eq!(events, native);
+    assert!(matches!(
+        events[2],
+        MarketEvent::Trade(Trade {
+            aggressor: Side::Ask,
+            ..
+        })
+    ));
+    assert_eq!(raw_destroy(handle), POLARIS_PLUGIN_OK);
+}
+
+#[test]
+fn a_panicking_complete_poisons_the_handle() {
+    let (_, handle) = raw_create(c"3");
+    let mut events = execution(PANIC_ORDER, 1);
+
+    assert_eq!(raw_complete(handle, &mut events), POLARIS_PLUGIN_ERR_PANIC);
+
+    assert_eq!(raw_feed(handle, 0, b"a"), POLARIS_PLUGIN_ERR_PANIC);
+    assert_eq!(raw_destroy(handle), POLARIS_PLUGIN_OK);
+}
+
+/// A `complete` entry that writes a valid `Fill` over the `Mbo` it gets.
+extern "C" fn complete_into_a_fill(
+    _adapter: *mut PolarisAdapter,
+    records: *const PolarisRecord,
+    _len: usize,
+) -> i32 {
+    // SAFETY: the host hands at least one record whose `len` bytes it owns and lets the call
+    // read and write.
+    let bytes = unsafe {
+        let record = &*records;
+        core::slice::from_raw_parts_mut(record.bytes.cast_mut(), record.len as usize)
+    };
+    let mut rebuilt = Vec::new();
+    if !decode::push_event(bytes, &mut rebuilt) {
+        return POLARIS_PLUGIN_ERR_NULL;
+    }
+    let Some(MarketEvent::Mbo(mbo)) = rebuilt.pop() else {
+        return POLARIS_PLUGIN_ERR_NULL;
+    };
+
+    let fill = MarketEvent::Fill(Fill {
+        hdr: RecordHeader {
+            rtype: rtype::FILL,
+            ..mbo.hdr
+        },
+        price: mbo.price,
+        qty: mbo.qty,
+        fill_ref: 0,
+        ref_kind: BreakRefKind::MatchNumber,
+        buyer: [0; 7],
+        seller: [0; 7],
+        aggressor: Side::None,
+    });
+    bytes.copy_from_slice(fill.as_bytes());
+    POLARIS_PLUGIN_OK
+}
+
+// An `Mbo` and a `Fill` are both 96 bytes, so only the rtype check refuses
+// the rewritten record.
+#[test]
+fn a_record_whose_type_changed_faults_the_host_adapter() {
+    static VTABLE: OnceLock<PolarisAdapterVtable> = OnceLock::new();
+    let vtable = VTABLE.get_or_init(|| PolarisAdapterVtable {
+        complete: Some(complete_into_a_fill),
+        ..*vtable()
+    });
+    // SAFETY: this binary's own entries, with a complete entry that rewrites the first rtype.
+    let plugin = unsafe { Plugin::new(vtable) }.expect("the plugin loads");
+    let mut adapter = plugin.create(c"3").expect("the adapter builds");
+    let mut events = execution(1, 1);
+    let before = events.clone();
+
+    DynAdapter::complete(&mut adapter, &mut events, 0);
+
+    assert_eq!(events, before);
+    assert_eq!(
+        adapter.fault(),
+        Some(AdapterFault::MalformedRecord {
+            rtype: Some(rtype::FILL),
+            len: size_of::<Mbo>(),
+        })
+    );
+}
+
+// The host hands over the marked record and the records after it while they
+// are order events, fills or trades, at most `COMPLETE_SPAN` of them.
+#[test]
+fn the_host_adapter_completes_through_the_plugin() {
+    let mut adapter = plugin().create(c"3").expect("the adapter builds");
+    let mut events = execution(1, 4);
+    let mut native = events.clone();
+    VenueAdapter::complete(&mut TestAdapter::new(3), &mut native[..COMPLETE_SPAN], 0);
+    let mut stopped = execution(1, 1);
+    stopped.insert(1, control(3, 5, 6, 7, 0));
+    let stopped_before = stopped.clone();
+
+    DynAdapter::complete(&mut adapter, &mut events, 0);
+    DynAdapter::complete(&mut adapter, &mut stopped, 0);
+
+    assert_eq!(adapter.fault(), None);
+    assert_eq!(events, native);
+    assert!(matches!(
+        events[COMPLETE_SPAN],
+        MarketEvent::Trade(Trade {
+            aggressor: Side::None,
+            ..
+        })
+    ));
+    assert_eq!(stopped, stopped_before);
+}
+
 // The host resolves a session's iteration from this table: 0 means unresolved
 // in a capture header and a config, the last entry is the newest, a capture
 // date is looked up from the end, and an empty table resolves nothing.
@@ -694,13 +950,17 @@ fn an_iteration_table_the_host_cannot_resolve_from_is_refused() {
 fn polaris_venue_layout_pin() {
     use core::mem::offset_of;
 
-    assert_eq!(POLARIS_PLUGIN_ABI_VERSION, 2);
-    assert_eq!(size_of::<PolarisVenue>(), 96);
+    assert_eq!(POLARIS_PLUGIN_ABI_VERSION, 3);
+    assert_eq!(size_of::<PolarisVenue>(), 104);
     assert_eq!(offset_of!(PolarisVenue, streams), 32);
     assert_eq!(offset_of!(PolarisVenue, stream_count), 40);
     assert_eq!(offset_of!(PolarisVenue, iterations), 48);
     assert_eq!(offset_of!(PolarisVenue, iteration_count), 56);
     assert_eq!(offset_of!(PolarisVenue, session), 64);
+    assert_eq!(offset_of!(PolarisVenue, order_table), 96);
+    // the entry this version added goes last
+    assert_eq!(offset_of!(PolarisAdapterVtable, complete), 80);
+    assert_eq!(size_of::<PolarisAdapterVtable>(), 88);
 
     assert_eq!(size_of::<PolarisIteration>(), 16);
     assert_eq!(offset_of!(PolarisIteration, id), 0);

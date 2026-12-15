@@ -11,15 +11,20 @@ use core::{
 use std::panic::{self, AssertUnwindSafe};
 
 pub use md_pipeline::VenueAdapter;
-use md_pipeline::{ClosureModel, MarketEvent, RollModel, SessionModel, StreamId};
+use md_pipeline::{ClosureModel, MarketEvent, OrderTable, RollModel, SessionModel, StreamId};
 use proto_common::Iteration;
 
-use crate::abi::{
-    POLARIS_CLOSURE_NONE, POLARIS_CLOSURE_WEEKEND, POLARIS_PLUGIN_ABI_VERSION,
-    POLARIS_PLUGIN_ERR_CONFIG, POLARIS_PLUGIN_ERR_NULL, POLARIS_PLUGIN_ERR_PANIC,
-    POLARIS_PLUGIN_ERR_SESSION, POLARIS_PLUGIN_OK, POLARIS_ROLL_CONTINUOUS,
-    POLARIS_ROLL_DAILY_FIXED, POLARIS_ROLL_DAILY_ZONED, PolarisAdapter, PolarisAdapterStats,
-    PolarisAdapterVtable, PolarisIteration, PolarisRecord, PolarisSessionModel, PolarisVenue,
+use crate::{
+    abi::{
+        POLARIS_CLOSURE_NONE, POLARIS_CLOSURE_WEEKEND, POLARIS_ORDER_TABLE_ADAPTER,
+        POLARIS_ORDER_TABLE_PER_INSTRUMENT, POLARIS_ORDER_TABLE_PER_VENUE,
+        POLARIS_PLUGIN_ABI_VERSION, POLARIS_PLUGIN_ERR_CONFIG, POLARIS_PLUGIN_ERR_NULL,
+        POLARIS_PLUGIN_ERR_PANIC, POLARIS_PLUGIN_ERR_SESSION, POLARIS_PLUGIN_OK,
+        POLARIS_ROLL_CONTINUOUS, POLARIS_ROLL_DAILY_FIXED, POLARIS_ROLL_DAILY_ZONED,
+        PolarisAdapter, PolarisAdapterStats, PolarisAdapterVtable, PolarisIteration, PolarisRecord,
+        PolarisSessionModel, PolarisVenue,
+    },
+    host::decode,
 };
 
 /// Venue metadata a plugin declares: every field of the host's venue
@@ -44,6 +49,9 @@ pub struct Venue {
     /// The revisions of the venue's protocol document, oldest first: the
     /// `ITERATIONS` of a generated venue module. Never empty.
     pub iterations: &'static [Iteration],
+    /// Where the venue's resting orders are stored, and so which book the
+    /// host builds.
+    pub order_table: OrderTable,
 }
 
 /// One plugin: its adapter type, the venue it declares, and how `create`'s
@@ -82,6 +90,7 @@ pub const fn vtable<E: Export>() -> PolarisAdapterVtable {
         stats: Some(stats::<E>),
         set_session_anchor: Some(set_session_anchor::<E>),
         destroy: Some(destroy::<E>),
+        complete: Some(complete::<E>),
     }
 }
 
@@ -236,6 +245,20 @@ pub const fn c_iterations<const N: usize>(
     out
 }
 
+/// `table` as its `POLARIS_ORDER_TABLE_*` value.
+///
+/// # Panics
+///
+/// At compile time, for an order table this ABI version has no value for.
+const fn c_order_table(table: OrderTable) -> u8 {
+    match table {
+        OrderTable::InAdapter => POLARIS_ORDER_TABLE_ADAPTER,
+        OrderTable::PerInstrument => POLARIS_ORDER_TABLE_PER_INSTRUMENT,
+        OrderTable::PerVenue => POLARIS_ORDER_TABLE_PER_VENUE,
+        _ => panic!("the plugin ABI has no value for this order table"),
+    }
+}
+
 const fn zone_name(session: &SessionModel) -> &'static str {
     match session.roll {
         RollModel::DailyZoned { tz, .. } => tz,
@@ -256,6 +279,8 @@ struct Handle<A> {
     /// next feed or drain clears it before touching `events`.
     handed: bool,
     poisoned: bool,
+    /// The records a `complete` call rebuilt from the host's bytes.
+    scratch: Vec<MarketEvent>,
 }
 
 // a record is at most `size_of::<MarketEvent>()` bytes, so its length fits the u32 field
@@ -269,6 +294,7 @@ impl<A: VenueAdapter> Handle<A> {
             records: Vec::new(),
             handed: false,
             poisoned: false,
+            scratch: Vec::new(),
         }
     }
 
@@ -398,6 +424,7 @@ unsafe extern "C" fn venue<E: Export>(out: *mut PolarisVenue) -> i32 {
             iterations: E::ITERATIONS.as_ptr(),
             iteration_count: E::ITERATIONS.len(),
             session,
+            order_table: const { c_order_table(E::VENUE.order_table) },
         };
         // SAFETY: non-null, and the caller makes `out` valid for one write.
         unsafe { out.write(venue) };
@@ -571,6 +598,63 @@ unsafe extern "C" fn set_session_anchor<E: Export>(
 ) -> i32 {
     let body = |handle: &mut Handle<E::Adapter>| {
         handle.adapter.set_session_anchor(anchor_ns);
+        POLARIS_PLUGIN_OK
+    };
+    // SAFETY: the caller passes NULL or a live handle no other call holds.
+    unsafe { with_handle::<E>(adapter, body) }
+}
+
+/// Rebuilds the host's records with the checks the host runs on drained ones,
+/// lets the adapter complete them, and writes each back at its own length.
+///
+/// # Safety
+///
+/// `adapter` as [`with_handle`]; `records` is NULL or valid for `len` reads,
+/// and each record's `bytes` is valid for reads and writes of its `len` for
+/// the call.
+unsafe extern "C" fn complete<E: Export>(
+    adapter: *mut PolarisAdapter,
+    records: *const PolarisRecord,
+    len: usize,
+) -> i32 {
+    let records = if len == 0 {
+        &[][..]
+    } else if records.is_null() || !records.is_aligned() {
+        return POLARIS_PLUGIN_ERR_NULL;
+    } else {
+        // SAFETY: non-null and aligned, and the caller makes `records` valid for `len` reads.
+        unsafe { core::slice::from_raw_parts(records, len) }
+    };
+    let body = |handle: &mut Handle<E::Adapter>| {
+        handle.scratch.clear();
+        for record in records {
+            if record.bytes.is_null() {
+                return POLARIS_PLUGIN_ERR_NULL;
+            }
+            // SAFETY: non-null, and the caller makes `bytes` valid for `len` reads.
+            let bytes = unsafe { core::slice::from_raw_parts(record.bytes, record.len as usize) };
+            if !decode::push_event(bytes, &mut handle.scratch) {
+                return POLARIS_PLUGIN_ERR_NULL;
+            }
+        }
+
+        handle.adapter.complete(&mut handle.scratch, 0);
+
+        let same_lengths = records
+            .iter()
+            .zip(&handle.scratch)
+            .all(|(record, event)| event.as_bytes().len() == record.len as usize);
+        if handle.scratch.len() != records.len() || !same_lengths {
+            return POLARIS_PLUGIN_ERR_NULL;
+        }
+        for (record, event) in records.iter().zip(&handle.scratch) {
+            let bytes = event.as_bytes();
+            // SAFETY: `bytes` is as long as the record, whose bytes the caller makes valid for
+            // writes of that length, and the host's copy does not overlap the handle's events.
+            unsafe {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), record.bytes.cast_mut(), bytes.len());
+            }
+        }
         POLARIS_PLUGIN_OK
     };
     // SAFETY: the caller passes NULL or a live handle no other call holds.
