@@ -9,7 +9,8 @@ separated by config and output wiring.
 Wires the workspace's pipeline, order-book, replay and capture crates, the
 NASDAQ venue adapter (behind its `adapter` feature), the SoupBinTCP client and
 the socket transport. NASDAQ live is rejected until a real MoldUDP subscription
-is implemented.
+is implemented. A broker's feed of a venue arrives over WebSocket or gRPC
+behind the `source-*` features.
 
 Architecture notes are in `lat.md/datafeed/` at the repository root.
 
@@ -36,15 +37,22 @@ datafeed --version
 | `bin` | on | the `datafeed` binary, its signal handlers and its `tracing` subscriber |
 | `observability` | off | the per-stage timers, the throughput counter and the client and transport metrics, through the `metrics` crate only |
 | `exporter` | off | `bin`, `observability` and the Prometheus or OTLP exporter the binary installs from the config's `observability` block; an OTLP exporter with `logs: true` sends the log lines too |
+| `source-websocket` | off | the `websocket` source kind: a broker feed over WebSocket, as polaris feed contract messages or as the broker's own messages |
+| `source-grpc` | off | the `grpc` source kind: the `Feed/Subscribe` call of a broker's gRPC service |
+| `source-grpc-listen` | off | `source-grpc` and the `grpc-listen` source kind, which serves `Feed/Publish` for a broker that calls in |
 
 The release installers build the binary with `exporter`. A source build needs
 `--features exporter` to export metrics; without it, a config with an
-`observability` block fails at startup.
+`observability` block fails at startup. A config whose source kind needs a
+`source-*` feature the build lacks fails the same way. What a broker implements
+for the gRPC kinds and the sequenced WebSocket framing is in the
+[feed contract page](../sources/sequenced/docs/feed-contract.md).
 
 ## Configuration
 
 `config.example.yaml` documents the venue, live/replay, container, loading,
-pacing, sink, capture, and SoupBinTCP options in one commented template. Copy it
+pacing, sink, capture, SoupBinTCP and broker source options in one commented
+template. Copy it
 to `crates/datafeed/config.yaml`, select one alternative per field, fill in
 paths, then run the command above. Relative paths in the config resolve against
 the directory the binary starts in.
@@ -156,6 +164,15 @@ A host written in C, or in a language that calls C, links the C ABI in
 `polaris_feed_close` over the same feed session, with the generated header
 `include/polaris_abi.h`. Its README has the build and the calling rules.
 
+### A source of your own
+
+A host with a transport that polaris has no source for, such as a message
+queue, shared memory or an in-house bus, implements
+`datafeed::stream::StreamSource` for it and runs it with
+`FeedSessionBuilder::build_with_source`.
+[`docs/host-source.md`](docs/host-source.md) has the builder call and the
+rules the session applies to the source.
+
 ### Metrics with your own recorder
 
 Build with `default-features = false, features = ["observability"]`. That
@@ -179,6 +196,7 @@ Until that call, every timer and counter returns after one atomic load.
 | `pipeline.feed.latency`, `pipeline.book.apply.latency`, `pipeline.book.derive.latency`, `pipeline.egress.latency` | histogram | seconds | none |
 | `pipeline.records` | counter | records | none |
 | `pipeline.kind.out_of_iteration` | counter | frames | `stream`, `kind` (the message type byte) |
+| `source.reconnect.failures` | counter | attempts | `source` (the source kind, such as `grpc`) |
 | `client.sessions` | counter | events | `protocol`, `event` (`login`, `logout`, `eos`) |
 | `client.heartbeats` | counter | heartbeats sent | `protocol` |
 | `client.gaps` | counter | gaps | `protocol` |

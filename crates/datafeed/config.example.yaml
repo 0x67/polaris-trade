@@ -97,6 +97,60 @@ source:
 #     decode_buf_capacity: 65536
 #     compression: plain
 
+# A broker feed over WebSocket. Needs a build with the `source-websocket`
+# feature; a build without it refuses the config at startup. `framing` is
+# `sequenced` (each message is a polaris.feed.v1 FeedMessage; one channel) or
+# `opaque` (each message goes to the venue adapter as the broker sent it; one
+# channel per venue stream, in the venue's stream order). Credentials never sit
+# here: `header_env` maps a header name to the environment variable that holds
+# its value.
+# source:
+#   kind: websocket
+#   framing: opaque
+#   channels:
+#     - url: wss://feed.broker.example/md
+#       header_env: { x-api-key: BROKER_API_KEY }
+#       # Sent in order after every connect and reconnect. `text` is sent as
+#       # written, `text_env` sends the whole value of the named environment
+#       # variable, and `binary_hex` sends the bytes the hex string spells.
+#       subscribe:
+#         - text: '{"op":"subscribe","channel":"book"}'
+#         # - text_env: BROKER_LOGIN_MESSAGE
+#         # - binary_hex: 0a0b0c
+#   # Optional. Leave `attempts` out to retry until the session stops; set it
+#   # to give up after that many failures in a row.
+#   reconnect:
+#     # attempts: 10
+#     backoff_initial: 100ms
+#     backoff_max: 5s
+#     connect_timeout: 5s
+#   # Sequenced framing only: silence longer than this is a lost connection.
+#   idle_timeout: 15s
+
+# A broker feed over gRPC, always in the polaris.feed.v1 contract. Needs a build
+# with the `source-grpc` feature. `metadata_env` maps a metadata key to the
+# environment variable that holds its value. `reconnect` and `idle_timeout`
+# work as in the WebSocket block.
+# source:
+#   kind: grpc
+#   endpoint: https://feed.broker.example:443
+#   metadata_env: { authorization: BROKER_FEED_TOKEN }
+
+# A broker that opens the gRPC call itself and streams the polaris.feed.v1
+# contract into it. Needs a build with the `source-grpc-listen` feature. Polaris
+# sends its cursors as the first message of every call and ends the call with
+# ABORTED when it needs the broker to resend from a new position; the broker
+# then calls again. A bind address off loopback needs `token_env`: every call
+# must carry that variable's value as its `authorization` metadata. Leave
+# `tls` out to serve plaintext. `reconnect` and `idle_timeout` work as above.
+# source:
+#   kind: grpc-listen
+#   bind: 0.0.0.0:50051
+#   token_env: BROKER_FEED_TOKEN
+#   tls:
+#     cert_path: /etc/polaris/feed-cert.pem
+#     key_path: /etc/polaris/feed-key.pem
+
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
