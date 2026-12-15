@@ -19,10 +19,20 @@
 //! session rebuilt, and which [`Loss`]es to publish. It does no I/O, so every
 //! transport shares it.
 //!
+//! [`SequencedSource`] is the ingest source over any [`SequencedLink`], a
+//! transport with two calls: subscribe at a set of cursors, and poll for
+//! messages. It answers a gap with one fresh subscription, holds the frames
+//! behind an image or a new session until the session takes the reset, and
+//! subscribes again with backoff when the link fails or stays silent past its
+//! idle bound.
+//!
 //! # Features
 //!
 //! - `rpc`: the tonic client (`v1::feed_client`) and server (`v1::feed_server`)
 //!   of the `Feed` service. Without it the crate does not depend on tonic.
+//! - `testing`: `testing::ScriptedLink`, a link that plays one script per
+//!   subscription, and `testing::run_link_cases`, the scenarios every link
+//!   passes under a [`SequencedSource`].
 
 /// Messages and service stubs of `polaris.feed.v1`.
 // generated code: a lint fix or doc added here is lost on the next regeneration
@@ -31,6 +41,14 @@ pub mod v1 {
     include!("generated/polaris.feed.v1.rs");
 }
 
+mod error;
+mod frame;
+mod source;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod tracker;
 
+pub use error::LinkError;
+pub use frame::SequencedFrame;
+pub use source::{SequencedConfig, SequencedLink, SequencedSource};
 pub use tracker::{Loss, Tracker, TrackerCounters, Verdict};
