@@ -13,15 +13,13 @@ publish = false
 name = "source_grpc"
 
 [features]
-# `testing::ScriptedServer`, a loopback Feed server that plays link scripts, for
-# tests of the link and of the datafeed
-testing = [
-  "source-sequenced/testing",
-  "dep:rcgen",
-  "tonic/server",
-  "tokio/net",
-  "dep:tokio-stream",
-]
+# `GrpcAcceptLink`, for a broker that opens the call: serves `Feed/Publish`, so
+# it adds tonic's server half
+listen = ["tonic/server", "tokio/net", "dep:tokio-stream"]
+# `testing::ScriptedServer`, a loopback Feed server that plays link scripts, and
+# `testing::dial_in`, a broker that plays them into a listening link, for tests
+# of the links and of the datafeed
+testing = ["listen", "source-sequenced/testing", "dep:rcgen"]
 
 [dependencies]
 source-sequenced = { workspace = true, features = ["rpc"] }

@@ -1,7 +1,10 @@
 //! A scripted `Feed` server on a loopback port, for tests of [`GrpcLink`] and
-//! of what runs it.
+//! of what runs it, and a scripted broker that dials a [`GrpcAcceptLink`].
 //!
 //! [`GrpcLink`]: crate::GrpcLink
+//! [`GrpcAcceptLink`]: crate::GrpcAcceptLink
+
+mod broker;
 
 use std::{
     collections::VecDeque,
@@ -14,6 +17,7 @@ use std::{
     thread,
 };
 
+pub use broker::{Dial, dial_in};
 use source_sequenced::{
     testing::{Script, SubscribeLog},
     v1::{
@@ -29,7 +33,7 @@ use tonic::{
     transport::{Identity, Server, ServerTlsConfig, server::TcpIncoming},
 };
 
-use crate::link::JoinOnDrop;
+use crate::{config::ListenTls, link::JoinOnDrop};
 
 /// A `Feed` server on `127.0.0.1` that meets each `Subscribe` call with the
 /// next [`Script`]. `Serve` sends its messages, then ends the call when
@@ -73,11 +77,9 @@ impl ScriptedServer {
     /// When the certificate, the port, the runtime or the server thread
     /// cannot be set up.
     pub fn start_tls(scripts: Vec<Script>) -> io::Result<Self> {
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
-            .map_err(io::Error::other)?;
-        let cert_pem = cert.cert.pem().into_bytes();
-        let identity = Identity::from_pem(&cert_pem, cert.signing_key.serialize_pem());
-        Self::spawn(scripts, Some((identity, cert_pem)))
+        let tls = localhost_tls()?;
+        let identity = Identity::from_pem(&tls.cert_pem, &tls.key_pem);
+        Self::spawn(scripts, Some((identity, tls.cert_pem)))
     }
 
     fn spawn(scripts: Vec<Script>, tls: Option<(Identity, Vec<u8>)>) -> io::Result<Self> {
@@ -234,4 +236,19 @@ async fn play(
         tx.closed().await;
     }
     state.open.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// A fresh self-signed certificate for `localhost` and its key. The
+/// certificate is also the root a client must trust.
+///
+/// # Errors
+///
+/// When the certificate cannot be generated.
+pub fn localhost_tls() -> io::Result<ListenTls> {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+        .map_err(io::Error::other)?;
+    Ok(ListenTls {
+        cert_pem: cert.cert.pem().into_bytes(),
+        key_pem: cert.signing_key.serialize_pem().into_bytes(),
+    })
 }

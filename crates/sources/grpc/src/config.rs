@@ -1,5 +1,7 @@
 //! Where a gRPC link connects, what it sends, and how much it holds.
 
+#[cfg(feature = "listen")]
+use std::net::SocketAddr;
 use std::{fmt, num::NonZeroUsize, time::Duration};
 
 const DEFAULT_QUEUE: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
@@ -56,6 +58,61 @@ impl fmt::Debug for GrpcConfig {
             .field("metadata", &names)
             .field("tls_root", &self.tls_root.is_some())
             .field("connect_timeout", &self.connect_timeout)
+            .field("queue", &self.queue)
+            .finish()
+    }
+}
+
+#[cfg(feature = "listen")]
+/// The certificate chain and key a listening link serves TLS with, both PEM.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ListenTls {
+    /// PEM certificate chain.
+    pub cert_pem: Vec<u8>,
+    /// PEM private key.
+    pub key_pem: Vec<u8>,
+}
+
+#[cfg(feature = "listen")]
+/// Where a [`GrpcAcceptLink`](crate::GrpcAcceptLink) listens for the broker's
+/// `Publish` call, and how much it holds for the session.
+///
+/// `Debug` leaves the token and the key out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GrpcListenConfig {
+    /// Address to listen on. An address off loopback needs `token`.
+    pub bind: SocketAddr,
+    /// The `authorization` metadata value every call must carry. `None` lets
+    /// any call in, which only a loopback `bind` allows.
+    pub token: Option<String>,
+    /// Serve TLS with this certificate and key; `None` serves plaintext.
+    pub tls: Option<ListenTls>,
+    /// Messages held between the call and the session's poll. While the queue
+    /// is full the link stops reading the call, and HTTP/2 flow control
+    /// stalls the broker.
+    pub queue: NonZeroUsize,
+}
+
+#[cfg(feature = "listen")]
+impl GrpcListenConfig {
+    /// Listen on `bind`, plaintext, with no token and room for 1024 messages.
+    pub fn new(bind: SocketAddr) -> Self {
+        GrpcListenConfig {
+            bind,
+            token: None,
+            tls: None,
+            queue: DEFAULT_QUEUE,
+        }
+    }
+}
+
+#[cfg(feature = "listen")]
+impl fmt::Debug for GrpcListenConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GrpcListenConfig")
+            .field("bind", &self.bind)
+            .field("token", &self.token.is_some())
+            .field("tls", &self.tls.is_some())
             .field("queue", &self.queue)
             .finish()
     }
