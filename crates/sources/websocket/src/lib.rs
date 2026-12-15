@@ -20,18 +20,30 @@
 //! past `max` stay in the socket or in the library's read buffer. The
 //! permessage-deflate extension is not supported.
 //!
+//! With the `sequenced` feature, `WebSocketLink` carries the polaris feed
+//! contract instead: each subscribe opens a connection whose first message is
+//! the binary `SubscribeRequest`, each binary message after it is one
+//! `FeedMessage`, and a `SequencedSource` over the link numbers, checks and
+//! resumes the feed.
+//!
 //! # Features
 //!
+//! - `sequenced`: `WebSocketLink` and `WebSocketLinkConfig`. Without it the
+//!   crate does not depend on prost or the feed contract.
 //! - `testing`: `testing::Server`, a scripted local server, plain or over
-//!   TLS.
+//!   TLS, and with `sequenced` a feed server that plays link scripts.
 
 mod config;
 mod connect;
 mod error;
+#[cfg(feature = "sequenced")]
+mod sequenced;
 mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
 
 pub use config::{ChannelConfig, SubscribeMessage, WebSocketConfig};
 pub use error::WebSocketError;
+#[cfg(feature = "sequenced")]
+pub use sequenced::{WebSocketLink, WebSocketLinkConfig};
 pub use source::{Reconnect, WebSocketFrame, WebSocketSource};

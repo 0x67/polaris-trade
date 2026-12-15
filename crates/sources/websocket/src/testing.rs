@@ -3,6 +3,9 @@
 //! `127.0.0.1:0`, plain or over TLS with a self-signed certificate, and runs
 //! one script per connection on its own thread.
 
+#[cfg(feature = "sequenced")]
+mod feed;
+
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -10,6 +13,8 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+#[cfg(feature = "sequenced")]
+pub use feed::feed_server;
 use md_pipeline::StreamId;
 use tungstenite::{
     Message, WebSocket,
