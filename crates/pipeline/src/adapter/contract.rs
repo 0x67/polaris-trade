@@ -104,6 +104,11 @@ pub trait VenueAdapter {
     /// leaves pending events and later decoding as they were, except that a
     /// `venue_seq` skip it carried flags [`GAP_SUSPECT`](md_events::RecordFlags::GAP_SUSPECT)
     /// on each non-`Definition` record of the stream's next frame that emits one.
+    ///
+    /// A stream's first frame, and any frame after one at `venue_seq` 0, is
+    /// never a skip. A source with no sequence feeds 0 throughout, and a
+    /// snapshot image fed at 0 to a freshly built adapter lets the deltas after
+    /// it start at any sequence.
     fn feed(&mut self, stream: StreamId, payload: &[u8], ts_recv: u64, venue_seq: u64);
 
     /// Take every event emitted since the last drain, in emission order. A

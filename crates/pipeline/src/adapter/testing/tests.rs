@@ -136,6 +136,12 @@ pub(super) mod defect {
     pub const RECORD_TYPES_EXTRA: u8 = 43;
     /// `record_types()` declares nothing, though the stub emits trades.
     pub const RECORD_TYPES_EMPTY: u8 = 44;
+    /// A last-seen `venue_seq` of 0 is checked like any other, so the frames
+    /// of an image and the first delta after it flag a gap.
+    pub const ZERO_SEQ_GAPS: u8 = 45;
+    /// Not a defect: the stub sets `GAP_SUSPECT` on every kind `B` trade, as an
+    /// adapter flags a record whose order it never saw. No case may fail.
+    pub const FLAGS_B: u8 = 46;
 }
 
 /// Venue on [`STREAMS`] decoding the [`KINDS`]; every body byte becomes one
@@ -240,6 +246,9 @@ impl<const D: u8> VenueAdapter for Stub<D> {
                     defect::STICKY_GAP if self.dropped_any => {
                         trade.hdr.flags = RecordFlags::GAP_SUSPECT;
                     }
+                    defect::FLAGS_B if payload.first() == Some(&b'B') => {
+                        trade.hdr.flags = RecordFlags::GAP_SUSPECT;
+                    }
                     _ => {}
                 }
             }
@@ -311,8 +320,13 @@ impl<const D: u8> Stub<D> {
             return;
         };
         if STREAMS.contains(&stream) {
-            let last_seq = self.last_seq.insert(stream, venue_seq).unwrap_or(0);
-            if last_seq != 0 && venue_seq != last_seq + 1 {
+            let last_seq = self.last_seq.insert(stream, venue_seq);
+            let skipped = match last_seq {
+                Some(last) if D == defect::ZERO_SEQ_GAPS => venue_seq != last + 1,
+                Some(last) => last != 0 && venue_seq != last + 1,
+                None => false,
+            };
+            if skipped {
                 self.gaps.insert(Self::gap_slot(stream));
             }
             let last_ts_recv = core::mem::replace(&mut self.last_ts_recv, ts_recv);
@@ -1012,4 +1026,21 @@ fn partial_gap_flag_fails_gap_survives_drops() {
         failed::<{ defect::GAP_FLAGS_FIRST_ONLY }>(),
         [AdapterCase::GapSurvivesDrops]
     );
+}
+
+/// Only feeding frames at `venue_seq` 0 shows the defect: every other case
+/// numbers frames from 1 without a stop.
+#[test]
+fn zero_seq_gap_fails_unsequenced_case() {
+    assert_eq!(
+        failed::<{ defect::ZERO_SEQ_GAPS }>(),
+        [AdapterCase::UnsequencedIsNoGap]
+    );
+}
+
+/// A flag set for a cause other than a skip shows in the in-order run too,
+/// so the unsequenced case does not count it as a gap.
+#[test]
+fn a_flag_with_another_cause_passes_every_case() {
+    assert_eq!(failed::<{ defect::FLAGS_B }>(), []);
 }

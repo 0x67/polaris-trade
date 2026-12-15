@@ -113,6 +113,13 @@ pub enum AdapterCase {
     /// `record_types()` equals the set of record types of every event the
     /// decodable frames emit: none missing, none extra.
     RecordTypesMatchEmitted,
+    /// A `venue_seq` of 0 is unsequenced. On a fresh adapter, every decodable
+    /// frame fed at 0, as a snapshot image is, and then each again from
+    /// sequence 1000, as the deltas after the image are, flag `GAP_SUSPECT` on
+    /// the same records as the same frames fed twice in order from 1. A flag
+    /// an adapter sets for another cause, such as an order it never saw,
+    /// shows in both runs.
+    UnsequencedIsNoGap,
 }
 
 /// Outcome of a conformance run.
@@ -139,7 +146,7 @@ pub fn run_adapter_contract<A: VenueAdapter<Config: Clone>>(
     cfg: &A::Config,
     frames: &ContractFrames,
 ) -> AdapterConformanceReport {
-    let cases: [(AdapterCase, Check<A>); 10] = [
+    let cases: [(AdapterCase, Check<A>); 11] = [
         (AdapterCase::DrainEmpties, drain_empties::<A>),
         (AdapterCase::CountersExact, counters_exact::<A>),
         (AdapterCase::UnknownKindCounted, unknown_kind_counted::<A>),
@@ -159,6 +166,7 @@ pub fn run_adapter_contract<A: VenueAdapter<Config: Clone>>(
             AdapterCase::RecordTypesMatchEmitted,
             record_types_match_emitted::<A>,
         ),
+        (AdapterCase::UnsequencedIsNoGap, unsequenced_is_no_gap::<A>),
     ];
     AdapterConformanceReport {
         results: cases
@@ -226,6 +234,12 @@ impl<A: VenueAdapter<Config: Clone>> Feeder<A> {
         *seq += 1;
         self.adapter.feed(stream, payload, self.ts_recv, *seq);
         (self.ts_recv, *seq)
+    }
+
+    /// Feed one frame at `venue_seq`, leaving the per-stream count alone.
+    fn feed_at(&mut self, stream: StreamId, payload: &[u8], venue_seq: u64) {
+        self.ts_recv += 1;
+        self.adapter.feed(stream, payload, self.ts_recv, venue_seq);
     }
 
     /// Use up one `venue_seq` on `stream` without feeding it, so the next frame
@@ -837,6 +851,43 @@ fn gap_after_drop<A: VenueAdapter<Config: Clone>>(
         Err("no decodable frame on the stream emitted a record after the skip".into())
     } else {
         Ok(())
+    }
+}
+
+fn unsequenced_is_no_gap<A: VenueAdapter<Config: Clone>>(
+    cfg: &A::Config,
+    frames: &ContractFrames,
+) -> Result<(), String> {
+    need_decodable(frames)?;
+    let gap_flags = |feeder: &mut Feeder<A>| -> Vec<bool> {
+        feeder
+            .adapter
+            .drain()
+            .map(|event| event.header().flags.contains(RecordFlags::GAP_SUSPECT))
+            .collect()
+    };
+
+    let mut unsequenced = Feeder::<A>::new(cfg);
+    for frame in &frames.decodable {
+        unsequenced.feed_at(frame.stream, &frame.payload, 0);
+        unsequenced.venue_seq.insert(frame.stream, 999);
+    }
+    unsequenced.feed_all(&frames.decodable);
+    let mut in_order = Feeder::<A>::new(cfg);
+    in_order.feed_all(&frames.decodable);
+    in_order.feed_all(&frames.decodable);
+
+    let (got, expected) = (gap_flags(&mut unsequenced), gap_flags(&mut in_order));
+    if got == expected {
+        Ok(())
+    } else {
+        let count = |flags: &[bool]| flags.iter().filter(|&&flag| flag).count();
+        Err(format!(
+            "{} records flagged GAP_SUSPECT around frames at venue_seq 0, {} with the \
+             same frames in order",
+            count(&got),
+            count(&expected)
+        ))
     }
 }
 
