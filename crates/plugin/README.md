@@ -17,6 +17,7 @@ A plugin is a `cdylib` crate that depends on `polaris-plugin` by git tag and
 invokes `export_adapter!` once:
 
 ```rust
+use md_pipeline::OrderTable;
 use polaris_plugin::export::Venue;
 
 polaris_plugin::export_adapter!(
@@ -29,6 +30,8 @@ polaris_plugin::export_adapter!(
         soupbin_live: false,
         session: MY_SESSION,
         iterations: my_venue::itch_v1::ITERATIONS,
+        // the adapter stores its resting orders and emits complete records
+        order_table: OrderTable::InAdapter,
     },
     config: my_config,
 );

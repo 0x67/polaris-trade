@@ -4,7 +4,7 @@
 //! [`PluginError`] at load and create, or an [`AdapterFault`] while the
 //! adapter runs, which the session runner checks once per frame batch.
 
-mod decode;
+pub(crate) mod decode;
 
 use core::{
     cell::Cell,
@@ -14,13 +14,14 @@ use core::{
 };
 
 use md_pipeline::{
-    AdapterFault, AdapterStats, ClosureModel, DynAdapter, MarketEvent, RollModel, SessionModel,
-    StreamId,
+    AdapterFault, AdapterStats, COMPLETE_SPAN, ClosureModel, DynAdapter, MarketEvent, OrderTable,
+    RollModel, SessionModel, StreamId,
 };
 use proto_common::Iteration;
 
 use crate::abi::{
-    POLARIS_CLOSURE_NONE, POLARIS_CLOSURE_WEEKEND, POLARIS_PLUGIN_ABI_VERSION,
+    POLARIS_CLOSURE_NONE, POLARIS_CLOSURE_WEEKEND, POLARIS_ORDER_TABLE_ADAPTER,
+    POLARIS_ORDER_TABLE_PER_INSTRUMENT, POLARIS_ORDER_TABLE_PER_VENUE, POLARIS_PLUGIN_ABI_VERSION,
     POLARIS_PLUGIN_ERR_PANIC, POLARIS_PLUGIN_OK, POLARIS_ROLL_CONTINUOUS, POLARIS_ROLL_DAILY_FIXED,
     POLARIS_ROLL_DAILY_ZONED, PolarisAdapter, PolarisAdapterStats, PolarisAdapterVtable,
     PolarisIteration, PolarisRecord, PolarisSessionModel, PolarisVenue,
@@ -90,6 +91,9 @@ pub struct PluginVenue {
     /// nonzero ascending ids and ascending effective dates where set. Never
     /// empty.
     pub iterations: Vec<Iteration>,
+    /// Where the venue's resting orders are stored, and so which book the
+    /// host builds.
+    pub order_table: OrderTable,
 }
 
 /// A plugin whose vtable passed the version check, with the venue it declares.
@@ -99,7 +103,8 @@ pub struct Plugin {
     venue: PluginVenue,
 }
 
-/// The vtable's entries, every one checked non-NULL by [`Plugin::new`].
+/// The vtable's entries, every one but `complete` checked non-NULL by
+/// [`Plugin::new`].
 #[derive(Clone, Copy)]
 struct Entries {
     venue: unsafe extern "C" fn(*mut PolarisVenue) -> i32,
@@ -111,6 +116,7 @@ struct Entries {
     stats: unsafe extern "C" fn(*mut PolarisAdapter, *mut PolarisAdapterStats) -> i32,
     set_session_anchor: unsafe extern "C" fn(*mut PolarisAdapter, u64) -> i32,
     destroy: unsafe extern "C" fn(*mut PolarisAdapter) -> i32,
+    complete: Option<unsafe extern "C" fn(*mut PolarisAdapter, *const PolarisRecord, usize) -> i32>,
 }
 
 impl Entries {
@@ -129,6 +135,7 @@ impl Entries {
                 .set_session_anchor
                 .ok_or_else(|| missing("set_session_anchor"))?,
             destroy: vtable.destroy.ok_or_else(|| missing("destroy"))?,
+            complete: vtable.complete,
         })
     }
 }
@@ -202,6 +209,8 @@ impl Plugin {
             record_types: &[],
             session: self.venue.session,
             fault: Cell::new(None),
+            complete_bytes: Vec::new(),
+            completed: Vec::new(),
         };
         adapter.record_types = adapter.read_record_types()?;
         if adapter.read_session()? != self.venue.session {
@@ -227,6 +236,10 @@ pub struct PluginAdapter {
     session: SessionModel,
     /// The first fault, in a `Cell` so a failed `stats(&self)` can set it.
     fault: Cell<Option<AdapterFault>>,
+    /// The bytes of the records a `complete` call hands the plugin.
+    complete_bytes: Vec<u8>,
+    /// The records `complete` rebuilds from those bytes.
+    completed: Vec<MarketEvent>,
 }
 
 impl PluginAdapter {
@@ -370,6 +383,88 @@ impl DynAdapter for PluginAdapter {
         self.faulted_by(status);
     }
 
+    /// Copies the records from `events[i]` on, up to [`COMPLETE_SPAN`] and
+    /// stopping before the first one other than an `Mbo`, `Fill` or `Trade`,
+    /// hands the copies to the plugin, and puts each record it wrote back in
+    /// place once it passes the checks a drained record does and keeps its
+    /// rtype. The adapter faults on a failed call or a record that does not
+    /// pass, and leaves `events` as they were.
+    fn complete(&mut self, events: &mut [MarketEvent], i: usize) {
+        let Some(entry) = self.entries.complete else {
+            return;
+        };
+        if self.fault.get().is_some() {
+            return;
+        }
+        let span = events[i..]
+            .iter()
+            .take(COMPLETE_SPAN)
+            .take_while(|event| {
+                matches!(
+                    event,
+                    MarketEvent::Mbo(_) | MarketEvent::Fill(_) | MarketEvent::Trade(_)
+                )
+            })
+            .count();
+        let events = &mut events[i..i + span];
+
+        self.complete_bytes.clear();
+        for event in &*events {
+            self.complete_bytes.extend_from_slice(event.as_bytes());
+        }
+        let base = self.complete_bytes.as_mut_ptr();
+        let mut records = [const {
+            PolarisRecord {
+                stream: 0,
+                len: 0,
+                bytes: ptr::null(),
+            }
+        }; COMPLETE_SPAN];
+        let mut at = 0;
+        for (record, event) in records.iter_mut().zip(&*events) {
+            let len = event.as_bytes().len();
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a record is at most a MarketEvent long, far below u32::MAX"
+            )]
+            let len32 = len as u32;
+            // writes through `bytes` stay inside `complete_bytes`, which no other code touches
+            // until the call returns
+            *record = PolarisRecord {
+                stream: 0,
+                len: len32,
+                bytes: base.wrapping_add(at).cast_const(),
+            };
+            at += len;
+        }
+
+        // SAFETY: the handle is live and no other call holds it; `records` holds `span` records
+        // whose bytes are valid for reads and writes of their length for the call.
+        let status = unsafe { entry(self.handle.as_ptr(), records.as_ptr(), span) };
+        if self.faulted_by(status) {
+            return;
+        }
+
+        self.completed.clear();
+        let mut at = 0;
+        for event in &*events {
+            let len = event.as_bytes().len();
+            let bytes = &self.complete_bytes[at..at + len];
+            let kept_rtype = bytes.get(1) == event.as_bytes().get(1);
+            if !kept_rtype || !decode::push_event(bytes, &mut self.completed) {
+                self.fail(AdapterFault::MalformedRecord {
+                    rtype: bytes.get(1).copied(),
+                    len,
+                });
+                return;
+            }
+            at += len;
+        }
+        for (event, completed) in events.iter_mut().zip(self.completed.drain(..)) {
+            *event = completed;
+        }
+    }
+
     fn fault(&self) -> Option<AdapterFault> {
         self.fault.get()
     }
@@ -423,6 +518,12 @@ unsafe fn read_venue(
     // SAFETY: the zone, if any, is a static string of the loaded library.
     let session =
         unsafe { rust_session(&out.session) }.ok_or(invalid("an unknown session model"))?;
+    let order_table = match out.order_table {
+        POLARIS_ORDER_TABLE_ADAPTER => OrderTable::InAdapter,
+        POLARIS_ORDER_TABLE_PER_INSTRUMENT => OrderTable::PerInstrument,
+        POLARIS_ORDER_TABLE_PER_VENUE => OrderTable::PerVenue,
+        _ => return Err(invalid("an order_table other than 0, 1 or 2")),
+    };
     Ok(PluginVenue {
         name: text(out.name, "a name that is NULL or not UTF-8")?,
         tag: text(out.tag, "a tag that is NULL or not UTF-8")?,
@@ -432,6 +533,7 @@ unsafe fn read_venue(
         streams,
         session,
         iterations,
+        order_table,
     })
 }
 

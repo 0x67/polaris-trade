@@ -210,7 +210,7 @@ fn check_venue(venue: &PluginVenue) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use md_pipeline::{RollModel, SessionModel, StreamId};
+    use md_pipeline::{OrderTable, RollModel, SessionModel, StreamId};
 
     use super::*;
     use crate::venue::NASDAQ;
@@ -225,6 +225,7 @@ mod tests {
         session: NASDAQ.session,
         // the plugin host refuses a bad table before this check runs
         iterations: Vec::new(),
+        order_table: OrderTable::InAdapter,
     };
 
     // A tag or version outside the rule would write captures outside their

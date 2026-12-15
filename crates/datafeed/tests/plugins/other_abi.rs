@@ -18,6 +18,7 @@ static VTABLE: PolarisAdapterVtable = PolarisAdapterVtable {
     stats: None,
     set_session_anchor: None,
     destroy: None,
+    complete: None,
 };
 
 /// Returns the vtable, as a plugin of this version does.

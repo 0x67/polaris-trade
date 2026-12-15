@@ -1,7 +1,7 @@
 //! Test plugin: the NASDAQ adapter under a venue name of its own, with the
 //! rest of the built-in descriptor's data.
 
-use md_pipeline::{ClosureModel, RollModel, SessionModel, VenueId};
+use md_pipeline::{ClosureModel, OrderTable, RollModel, SessionModel, VenueId};
 use polaris_plugin::export::Venue;
 use proto_nasdaq::adapter::{Config, NasdaqAdapter};
 
@@ -21,6 +21,7 @@ polaris_plugin::export_adapter!(
             closure: ClosureModel::None,
         },
         iterations: proto_nasdaq::itch_v5::ITERATIONS,
+        order_table: OrderTable::InAdapter,
     },
     config: config,
 );

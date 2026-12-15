@@ -90,7 +90,7 @@
  and `polaris_record_header` belong to both ABIs, so a change to either
  moves both versions.
  */
-#define POLARIS_PLUGIN_ABI_VERSION 2
+#define POLARIS_PLUGIN_ABI_VERSION 3
 
 /*
  Success.
@@ -98,7 +98,8 @@
 #define POLARIS_PLUGIN_OK 0
 
 /*
- A required pointer argument is NULL.
+ A required pointer argument is NULL, or `complete` got a record it cannot
+ rebuild or its adapter changed a record's length.
  */
 #define POLARIS_PLUGIN_ERR_NULL -1
 
@@ -151,6 +152,50 @@
  Sunday (0) to Saturday (6).
  */
 #define POLARIS_CLOSURE_WEEKEND 1
+
+/*
+ `polaris_venue.order_table`: the adapter stores every resting order and
+ emits complete records.
+ */
+#define POLARIS_ORDER_TABLE_ADAPTER 0
+
+/*
+ `polaris_venue.order_table`: the host's book stores the resting orders, one
+ map per instrument. Lifecycle records identify the instrument and the
+ order and may leave out side, price and quantity, which the book fills in.
+ */
+#define POLARIS_ORDER_TABLE_PER_INSTRUMENT 1
+
+/*
+ `polaris_venue.order_table`: the host's book stores the resting orders in
+ one map for the venue, whose order ids are unique across its instruments.
+ Lifecycle records identify the order alone; the book fills in the rest.
+ */
+#define POLARIS_ORDER_TABLE_PER_VENUE 2
+
+/*
+ Most records one `complete` call hands over, the marked record included.
+ */
+#define POLARIS_COMPLETE_SPAN 3
+
+/*
+ `qty` of an `Mbo` cancel that removes the whole resting order; the book
+ writes the resting quantity in its place.
+ */
+#define POLARIS_MBO_DELETE_ALL 18446744073709551615ull
+
+/*
+ `_pad[0]` of an `Mbo` add that replaces the order the previous order event
+ named: the book writes that order's instrument, side and participant into
+ it and clears the byte.
+ */
+#define POLARIS_MBO_INHERIT 1
+
+/*
+ `_pad[1]` of an `Mbo` whose records need `complete` once the book has
+ filled it in. The host clears the byte before the book applies the record.
+ */
+#define POLARIS_MBO_NEEDS_COMPLETE 1
 
 /*
  One adapter inside a plugin, opaque to the host. `create` makes it and
@@ -301,6 +346,11 @@ typedef struct {
    The session model every adapter of this plugin reports.
    */
   polaris_session_model session;
+  /*
+   Where the venue's resting orders are stored, one of the
+   `POLARIS_ORDER_TABLE_*` values, and so which book the host builds.
+   */
+  uint8_t order_table;
 } polaris_venue;
 
 /*
@@ -326,7 +376,7 @@ typedef struct {
  Everything a host calls in a plugin. `abi_version` comes first: a host
  reads it before any other field and stops when it differs from its own
  `POLARIS_PLUGIN_ABI_VERSION`, since the rest of the layout may differ. No
- entry is NULL.
+ entry is NULL except `complete`.
 
  Every entry returns `POLARIS_PLUGIN_OK` or a negative `POLARIS_PLUGIN_ERR_*`
  status: `POLARIS_PLUGIN_ERR_NULL` for a NULL pointer argument and
@@ -401,6 +451,17 @@ typedef struct {
    `POLARIS_PLUGIN_OK`.
    */
   int32_t (*destroy)(polaris_adapter *adapter);
+  /*
+   Finishes `records[0]`, an `Mbo` the plugin marked with
+   `POLARIS_MBO_NEEDS_COMPLETE` that the host's book has filled in, and
+   the `len - 1` records after it from the same frame, `len` at most
+   `POLARIS_COMPLETE_SPAN`. Each record's `bytes` points at a copy the
+   host owns for the call and `stream` is 0; the plugin rewrites the bytes
+   in place at the record's own length, keeping its type, header
+   timestamps and `venue_seq`. The host checks every record again before
+   it uses it. NULL when the plugin marks nothing.
+   */
+  int32_t (*complete)(polaris_adapter *adapter, const polaris_record *records, size_t len);
 } polaris_adapter_vtable;
 
 /*
