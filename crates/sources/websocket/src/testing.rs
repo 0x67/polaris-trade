@@ -177,7 +177,10 @@ impl<T: Send + 'static> Server<T> {
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()])
+        // Named by the listener's address, not `localhost`: a client resolves
+        // that to `::1` first, and on Windows each refused connect there costs
+        // about two seconds.
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()])
             .expect("self-signed cert");
         let cert_der = cert.cert.der().clone();
         let mut roots = rustls::RootCertStore::empty();
@@ -239,7 +242,7 @@ impl<T: Send + 'static> Server<T> {
                 .collect()
         });
         let (url, tls) = if tls {
-            (format!("wss://localhost:{port}/"), Some(Arc::new(client)))
+            (format!("wss://127.0.0.1:{port}/"), Some(Arc::new(client)))
         } else {
             (format!("ws://127.0.0.1:{port}/"), None)
         };
