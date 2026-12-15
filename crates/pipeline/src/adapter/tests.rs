@@ -11,8 +11,11 @@ use md_events::{
 
 #[cfg(feature = "tz")]
 use super::BundledTzdb;
-use super::{ClosureModel, MarketEvent, NoTzdb, RollModel, SessionModel};
-use crate::ingest::StreamId;
+use super::{
+    AdapterStats, ClosureModel, DynAdapter, MarketEvent, NoTzdb, RollModel, SessionModel,
+    VenueAdapter,
+};
+use crate::{coverage::CoverageMatrix, ingest::StreamId};
 
 const HOUR: u64 = 3_600_000_000_000;
 const HOUR_I: i64 = 3_600_000_000_000;
@@ -416,4 +419,85 @@ fn event_record_ref_roundtrip() {
         ),
         MarketEvent::Definition,
     );
+}
+
+// Writes the side the book filled into an `Mbo` as the aggressor of the
+// `Trade` after it.
+struct AggressorAdapter(AdapterStats);
+
+impl VenueAdapter for AggressorAdapter {
+    type Config = ();
+
+    fn new((): ()) -> Self {
+        AggressorAdapter(AdapterStats::default())
+    }
+
+    fn streams() -> &'static [StreamId] {
+        &[StreamId(0)]
+    }
+
+    fn coverage(_stream: StreamId) -> CoverageMatrix {
+        CoverageMatrix::new()
+    }
+
+    fn record_types() -> &'static [u8] {
+        &[]
+    }
+
+    fn session(&self) -> SessionModel {
+        CONTINUOUS
+    }
+
+    fn feed(&mut self, _stream: StreamId, _payload: &[u8], _ts_recv: u64, _venue_seq: u64) {}
+
+    fn drain(&mut self) -> impl Iterator<Item = MarketEvent> + '_ {
+        core::iter::empty()
+    }
+
+    fn stats(&self) -> &AdapterStats {
+        &self.0
+    }
+
+    fn complete(&mut self, events: &mut [MarketEvent], i: usize) {
+        let MarketEvent::Mbo(filled) = events[i] else {
+            return;
+        };
+        if let Some(MarketEvent::Trade(trade)) = events.get_mut(i + 1) {
+            trade.aggressor = filled.side;
+        }
+    }
+}
+
+/// The erased adapter forwards `complete` to the adapter's own.
+#[test]
+fn complete_runs_through_dyn_adapter() {
+    let mut adapter = AggressorAdapter::new(());
+    let erased: &mut dyn DynAdapter = &mut adapter;
+    let mut events = [
+        MarketEvent::Mbo(Mbo {
+            hdr: hdr::<Mbo>(),
+            order_id: 77,
+            price: 1_000_250_000,
+            qty: 300,
+            action: Action::Fill,
+            side: Side::Ask,
+            participant: [0; 7],
+            _pad: [0; 7],
+        }),
+        MarketEvent::Trade(Trade {
+            hdr: hdr::<Trade>(),
+            price: 1_000_250_000,
+            qty: 300,
+            trade_ref: 991,
+            aggressor: Side::None,
+            _pad: [0; 7],
+        }),
+    ];
+
+    erased.complete(&mut events, 0);
+
+    let MarketEvent::Trade(trade) = events[1] else {
+        panic!("the second record stays a trade");
+    };
+    assert_eq!(trade.aggressor, Side::Ask);
 }

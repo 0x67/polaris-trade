@@ -43,6 +43,27 @@ pub enum AdapterFault {
     Status(i32),
 }
 
+/// Records [`VenueAdapter::complete`] may rewrite, the marked one first.
+pub const COMPLETE_SPAN: usize = 3;
+
+/// Where a venue's resting orders are stored, and so which book a session
+/// builds for it.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderTable {
+    /// The adapter stores every resting order and emits complete records; the
+    /// session builds `BookEngine`.
+    InAdapter,
+    /// The adapter emits partial records whose lifecycle events identify the
+    /// instrument and the order; the session builds `InstrumentTableBook`,
+    /// which fills them in.
+    PerInstrument,
+    /// The adapter emits partial records whose lifecycle events identify the
+    /// order alone, its ids unique across the venue's instruments; the session
+    /// builds `VenueTableBook`, which fills them in.
+    PerVenue,
+}
+
 /// Turns one venue's wire bytes into normalized [`MarketEvent`]s.
 ///
 /// The static, monomorphized seam the hot path runs on. It is not object-safe
@@ -99,6 +120,19 @@ pub trait VenueAdapter {
     /// and at each trade-date roll, never per frame. The default ignores it,
     /// right for a venue whose wire carries absolute time.
     fn set_session_anchor(&mut self, _anchor_ns: u64) {}
+
+    /// Finishes `events[i]`, an `Mbo` this adapter marked with
+    /// [`NEEDS_COMPLETE`](md_events::partial::NEEDS_COMPLETE) that the book
+    /// has filled in, and the records after it from the same frame, at most
+    /// [`COMPLETE_SPAN`] records in all. It never changes a record's header
+    /// timestamps, `venue_seq` or rtype.
+    ///
+    /// The caller, a session or code that fills records with an order index,
+    /// clears the mark at `_pad[NEEDS_COMPLETE_BYTE]`, applies the record to
+    /// its book or index, calls `complete` with `events` ending at the frame's
+    /// last record, and only then applies `events[i + 1]`. The default does
+    /// nothing, right for an adapter that marks no record.
+    fn complete(&mut self, _events: &mut [MarketEvent], _i: usize) {}
 }
 
 /// Object-safe [`VenueAdapter`] for a venue registry or a plugin loader.
@@ -107,8 +141,8 @@ pub trait VenueAdapter {
 /// static trait. Venue selection stays per session: the erased path costs one
 /// indirect call per frame and per drain, not per event.
 ///
-/// Both traits name `feed`, `stats`, `record_types`, `session`, and
-/// `set_session_anchor`. With both in scope, such a call on a concrete adapter
+/// Both traits name `feed`, `stats`, `record_types`, `session`,
+/// `set_session_anchor`, and `complete`. With both in scope, such a call on a concrete adapter
 /// is ambiguous (E0034): import only the trait you call through, or name it, as
 /// in `VenueAdapter::feed(&mut adapter, ..)` or
 /// `<A as VenueAdapter>::record_types()`.
@@ -132,6 +166,9 @@ pub trait DynAdapter {
 
     /// See [`VenueAdapter::set_session_anchor`].
     fn set_session_anchor(&mut self, anchor_ns: u64);
+
+    /// See [`VenueAdapter::complete`]. The default does nothing.
+    fn complete(&mut self, _events: &mut [MarketEvent], _i: usize) {}
 
     /// The fault that stopped this adapter, if any. A runner checks it once
     /// per frame batch: every event drained before the fault is valid, and the
@@ -164,5 +201,9 @@ impl<T: VenueAdapter> DynAdapter for T {
 
     fn set_session_anchor(&mut self, anchor_ns: u64) {
         VenueAdapter::set_session_anchor(self, anchor_ns);
+    }
+
+    fn complete(&mut self, events: &mut [MarketEvent], i: usize) {
+        VenueAdapter::complete(self, events, i);
     }
 }
