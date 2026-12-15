@@ -229,6 +229,7 @@ mod websocket {
                             .map(|message| subscribe_message(message, &channel.url))
                             .collect::<Result<_, _>>()?,
                     }),
+                    keepalive: None,
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;

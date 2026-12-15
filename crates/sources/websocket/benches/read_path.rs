@@ -93,6 +93,7 @@ fn source(url: String) -> WebSocketSource {
             headers: Vec::new(),
             subscribe: Vec::new(),
         }),
+        keepalive: None,
     };
     WebSocketSource::connect(WebSocketConfig::new(vec![channel])).expect("connect")
 }

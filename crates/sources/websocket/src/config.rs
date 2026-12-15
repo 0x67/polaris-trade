@@ -110,6 +110,8 @@ pub struct ChannelConfig {
     pub stream: StreamId,
     /// The plan of every connect, fixed or built by the host.
     pub connect: Connect,
+    /// Message sent on a timer to keep the connection open; `None` sends none.
+    pub keepalive: Option<Keepalive>,
 }
 
 /// Settings for a [`WebSocketSource`](crate::WebSocketSource).

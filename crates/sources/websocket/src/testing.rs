@@ -51,6 +51,11 @@ impl Conn {
         self.ws.read().expect("server read")
     }
 
+    /// Read the next message, or `None` once the client is gone.
+    pub fn try_read(&mut self) -> Option<Message> {
+        self.ws.read().ok()
+    }
+
     /// Value of a header on the upgrade request.
     ///
     /// # Panics
@@ -306,6 +311,7 @@ impl<T: Send + 'static> Server<T> {
                 headers: Vec::new(),
                 subscribe: subscribe.to_vec(),
             }),
+            keepalive: None,
         }
     }
 
