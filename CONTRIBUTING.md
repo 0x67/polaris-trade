@@ -7,7 +7,7 @@ lefthook install   # git hooks, once per clone
 rustup toolchain install nightly --component rustfmt
 ```
 
-The hooks need `lefthook` and `convco` on `PATH` (`cargo install` or `brew install` either one). Formatting needs nightly rustfmt, because `rustfmt.toml` sets unstable import options. Build, lint and test use the stable toolchain pinned in `rust-toolchain.toml`.
+The hooks need `lefthook` and `convco` on `PATH` (`cargo install` or `brew install` either one), and `lat` for `lat check` (`npm install -g lat.md@0.13.14`, the version CI runs). Formatting needs nightly rustfmt, because `rustfmt.toml` sets unstable import options. Build, lint and test use the stable toolchain pinned in `rust-toolchain.toml`.
 
 ## Git hooks
 

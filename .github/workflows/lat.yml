@@ -1,0 +1,36 @@
+name: lat
+
+# lat.md links point at Rust symbols and tests carry `@lat:` comments, so a
+# change to either side can break the check.
+on:
+  push:
+    branches: [main]
+    paths: &lat-paths
+      - 'lat.md/**'
+      - '**/*.rs'
+      - '.github/workflows/lat.yml'
+  pull_request:
+    paths: *lat-paths
+
+permissions:
+  contents: read
+
+# a new push to a PR cancels that PR's older run; every push to main runs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: lat check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: lat check
+        env:
+          npm_config_ignore_scripts: 'true'
+          npm_config_update_notifier: 'false'
+        run: npx --yes lat.md@0.13.14 check
