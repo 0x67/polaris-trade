@@ -210,6 +210,31 @@ fn reconnect_replays_headers_and_subscribe_messages_tls() {
     reconnect_replays_headers_and_subscribe(true);
 }
 
+fn subprotocol_offered_and_answered(tls: bool) {
+    let server = Server::start(tls, 1, |_, conn| {
+        conn.send_text("ready");
+        conn.hold();
+        conn.header("sec-websocket-protocol")
+    });
+    let mut config = server.config(&[]);
+    config.channels[0].headers =
+        vec![("Sec-WebSocket-Protocol".to_string(), "feed.v1".to_string())];
+    let mut src = WebSocketSource::connect(config).expect("connect");
+    assert_eq!(payloads(&collect(&mut src, 1)), ["ready"]);
+    drop(src);
+    assert_eq!(server.join(), [Some("feed.v1".to_string())]);
+}
+
+#[test]
+fn subprotocol_header_is_offered_and_answered_plain() {
+    subprotocol_offered_and_answered(false);
+}
+
+#[test]
+fn subprotocol_header_is_offered_and_answered_tls() {
+    subprotocol_offered_and_answered(true);
+}
+
 #[test]
 fn reconnect_skips_one_sequence_number() {
     let server = Server::start(false, 2, |index, conn| {
