@@ -24,32 +24,78 @@ impl fmt::Debug for ClientMessage {
     }
 }
 
-/// One WebSocket connection: where it connects, which [`StreamId`] its frames
-/// carry, and what it sends on every (re)connect.
+/// What one connect sends: the URL, the upgrade headers and the subscribe
+/// messages, in order.
 ///
-/// `Debug` prints header names only, since header values can hold credentials.
+/// `Debug` prints header names and message lengths only, since header values
+/// and a login message can hold credentials.
 #[derive(Clone)]
-pub struct ChannelConfig {
+pub struct ConnectPlan {
     /// `ws://` or `wss://` URL.
     pub url: String,
-    /// Stream every frame from this channel is tagged with.
-    pub stream: StreamId,
     /// Request headers sent on the upgrade request, as name and value.
     pub headers: Vec<(String, String)>,
-    /// Messages sent in order after the upgrade, replayed on reconnect.
+    /// Messages sent in order after the upgrade.
     pub subscribe: Vec<ClientMessage>,
 }
 
-impl fmt::Debug for ChannelConfig {
+impl fmt::Debug for ConnectPlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let header_names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
-        f.debug_struct("ChannelConfig")
+        f.debug_struct("ConnectPlan")
             .field("url", &self.url)
-            .field("stream", &self.stream)
             .field("headers", &header_names)
             .field("subscribe", &self.subscribe)
             .finish()
     }
+}
+
+/// Which connect a planner is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConnectAttempt {
+    /// The channel's stream.
+    pub stream: StreamId,
+    /// 0 for the channel's first connect, then one more for each later
+    /// attempt, failed ones included.
+    pub index: u64,
+}
+
+/// Error a planner returns. The source logs it with `Display`, so it must not
+/// hold a secret.
+pub type PlanError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Builds the plan for each connect of a channel. The source calls it on the
+/// polling thread right before the dial, so it must build the plan from
+/// memory, without I/O, and return an error when it cannot.
+pub type ConnectPlanner =
+    Arc<dyn Fn(ConnectAttempt) -> Result<ConnectPlan, PlanError> + Send + Sync>;
+
+/// Where a channel's connects come from.
+#[derive(Clone)]
+pub enum Connect {
+    /// The same plan on every connect.
+    Fixed(ConnectPlan),
+    /// A plan the host builds before every connect.
+    Planned(ConnectPlanner),
+}
+
+impl fmt::Debug for Connect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Connect::Fixed(plan) => f.debug_tuple("Fixed").field(plan).finish(),
+            Connect::Planned(_) => f.write_str("Planned"),
+        }
+    }
+}
+
+/// One WebSocket connection: which [`StreamId`] its frames carry and where
+/// each of its connects comes from.
+#[derive(Clone, Debug)]
+pub struct ChannelConfig {
+    /// Stream every frame from this channel is tagged with.
+    pub stream: StreamId,
+    /// The plan of every connect, fixed or built by the host.
+    pub connect: Connect,
 }
 
 /// Settings for a [`WebSocketSource`](crate::WebSocketSource).

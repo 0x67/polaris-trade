@@ -22,7 +22,7 @@ use tungstenite::{
     http::{HeaderMap, HeaderValue, StatusCode, header::SEC_WEBSOCKET_PROTOCOL},
 };
 
-use crate::{ChannelConfig, ClientMessage, WebSocketConfig};
+use crate::{ChannelConfig, ClientMessage, Connect, ConnectPlan, WebSocketConfig};
 
 trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
@@ -300,10 +300,12 @@ impl<T: Send + 'static> Server<T> {
     #[must_use]
     pub fn channel(&self, stream: StreamId, subscribe: &[ClientMessage]) -> ChannelConfig {
         ChannelConfig {
-            url: self.url.clone(),
             stream,
-            headers: Vec::new(),
-            subscribe: subscribe.to_vec(),
+            connect: Connect::Fixed(ConnectPlan {
+                url: self.url.clone(),
+                headers: Vec::new(),
+                subscribe: subscribe.to_vec(),
+            }),
         }
     }
 

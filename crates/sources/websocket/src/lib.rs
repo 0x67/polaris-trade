@@ -7,9 +7,14 @@
 //! message `Bytes` as read, stamped with `ts_recv` right after the read and
 //! with a per-channel counter as its `venue_seq`.
 //!
+//! Each connect of a channel follows a [`ConnectPlan`]: the URL, upgrade
+//! headers and subscribe messages. A [`Connect::Fixed`] channel uses one plan
+//! every time; a [`Connect::Planned`] channel asks the host's planner for a new
+//! one before every attempt, for feeds whose login token expires.
+//!
 //! A lost connection reconnects inside `recv_batch`: the call polls the live
 //! channels first, and the lost channel retries after a backoff with a blocking
-//! connect bounded by `connect_timeout` that sends its headers and replays its
+//! connect bounded by `connect_timeout` that sends its plan's headers and
 //! subscribe messages. A successful reconnect skips one counter value, so the
 //! adapter sees a sequence gap where messages were probably lost. With an
 //! attempt limit set, the source ends with `IngestError::Closed` once a
@@ -42,7 +47,10 @@ mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use config::{ChannelConfig, ClientMessage, WebSocketConfig};
+pub use config::{
+    ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, ConnectPlanner, PlanError,
+    WebSocketConfig,
+};
 pub use error::WebSocketError;
 #[cfg(feature = "sequenced")]
 pub use sequenced::{WebSocketLink, WebSocketLinkConfig};

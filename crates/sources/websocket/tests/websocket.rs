@@ -1,7 +1,7 @@
 //! `WebSocketSource` against a local scripted server, plain and over TLS.
 
 use std::{
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -12,9 +12,9 @@ use md_pipeline::{
     ingest::testing::{IngestCase, ScenarioSpec, run_ingest_cases},
 };
 use source_websocket::{
-    ChannelConfig, ClientMessage, Reconnect, WebSocketConfig, WebSocketError, WebSocketFrame,
-    WebSocketSource,
-    testing::{Server, text_frame},
+    ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, ConnectPlanner, Reconnect,
+    WebSocketConfig, WebSocketError, WebSocketFrame, WebSocketSource,
+    testing::{Conn, Server, text_frame},
 };
 use tungstenite::Message;
 
@@ -41,6 +41,52 @@ fn collect(src: &mut WebSocketSource, want: usize) -> Vec<WebSocketFrame> {
         thread::sleep(Duration::from_millis(1));
     }
     out
+}
+
+/// The plan of a fixed channel, to change what it sends.
+fn fixed_plan(channel: &mut ChannelConfig) -> &mut ConnectPlan {
+    match &mut channel.connect {
+        Connect::Fixed(plan) => plan,
+        Connect::Planned(_) => panic!("expected a fixed channel"),
+    }
+}
+
+/// Each planner call: the attempt and when it came.
+type PlanLog = Arc<Mutex<Vec<(ConnectAttempt, Instant)>>>;
+
+/// A planner that logs each call and plans `{base}feed?n={index}` with header
+/// `x-attempt: {index}` and subscribe text `sub {index}`, or fails where
+/// `fails` says so.
+fn logged_planner(
+    base: &str,
+    fails: impl Fn(u64) -> bool + Send + Sync + 'static,
+) -> (ConnectPlanner, PlanLog) {
+    let log = PlanLog::default();
+    let calls = log.clone();
+    let base = base.to_string();
+    let planner: ConnectPlanner = Arc::new(move |attempt: ConnectAttempt| {
+        calls
+            .lock()
+            .expect("plan log")
+            .push((attempt, Instant::now()));
+        if fails(attempt.index) {
+            return Err("token not ready".into());
+        }
+        Ok(ConnectPlan {
+            url: format!("{base}feed?n={}", attempt.index),
+            headers: vec![("x-attempt".to_string(), attempt.index.to_string())],
+            subscribe: vec![ClientMessage::Text(format!("sub {}", attempt.index))],
+        })
+    });
+    (planner, log)
+}
+
+fn indexes(log: &PlanLog) -> Vec<(StreamId, u64)> {
+    log.lock()
+        .expect("plan log")
+        .iter()
+        .map(|(attempt, _)| (attempt.stream, attempt.index))
+        .collect()
 }
 
 /// Poll until the source reports `Closed`; returns the frames read before it.
@@ -184,7 +230,8 @@ fn reconnect_replays_headers_and_subscribe(tls: bool) {
         ClientMessage::Text("sub-a".to_string()),
         ClientMessage::Binary(Bytes::from_static(&[0x00, 0x01, 0xff])),
     ]);
-    config.channels[0].headers = vec![("x-api-key".to_string(), "key-123".to_string())];
+    fixed_plan(&mut config.channels[0]).headers =
+        vec![("x-api-key".to_string(), "key-123".to_string())];
     config.reconnect_attempts = Some(3);
     config.backoff_initial = Duration::from_millis(1);
     let mut src = WebSocketSource::connect(config).expect("connect");
@@ -217,7 +264,7 @@ fn subprotocol_offered_and_answered(tls: bool) {
         conn.header("sec-websocket-protocol")
     });
     let mut config = server.config(&[]);
-    config.channels[0].headers =
+    fixed_plan(&mut config.channels[0]).headers =
         vec![("Sec-WebSocket-Protocol".to_string(), "feed.v1".to_string())];
     let mut src = WebSocketSource::connect(config).expect("connect");
     assert_eq!(payloads(&collect(&mut src, 1)), ["ready"]);
@@ -339,10 +386,12 @@ fn channels_tag_their_own_stream() {
 fn channels_sharing_a_stream_are_refused() {
     // refused before any connect, so the port needs no server
     let channel = |stream| ChannelConfig {
-        url: "ws://127.0.0.1:1/".to_string(),
         stream,
-        headers: Vec::new(),
-        subscribe: Vec::new(),
+        connect: Connect::Fixed(ConnectPlan {
+            url: "ws://127.0.0.1:1/".to_string(),
+            headers: Vec::new(),
+            subscribe: Vec::new(),
+        }),
     };
     let config = WebSocketConfig::new(vec![
         channel(StreamId(3)),
@@ -358,13 +407,15 @@ fn channels_sharing_a_stream_are_refused() {
 #[test]
 fn debug_output_hides_credentials() {
     let channel = ChannelConfig {
-        url: "wss://feed.example/".to_string(),
         stream: StreamId(0),
-        headers: vec![("authorization".to_string(), "Bearer tok-123".to_string())],
-        subscribe: vec![
-            ClientMessage::Text(r#"{"login":"pw-456"}"#.to_string()),
-            ClientMessage::Binary(Bytes::from_static(b"pw-789")),
-        ],
+        connect: Connect::Fixed(ConnectPlan {
+            url: "wss://feed.example/".to_string(),
+            headers: vec![("authorization".to_string(), "Bearer tok-123".to_string())],
+            subscribe: vec![
+                ClientMessage::Text(r#"{"login":"pw-456"}"#.to_string()),
+                ClientMessage::Binary(Bytes::from_static(b"pw-789")),
+            ],
+        }),
     };
     let printed = format!("{:?}", WebSocketConfig::new(vec![channel]));
     assert!(printed.contains("authorization"), "{printed}");
@@ -437,4 +488,178 @@ fn flapping_connection_is_rate_limited_and_gives_up() {
         "second backoff was waited out: {elapsed:?}"
     );
     assert_eq!(server.join(), [true, true]);
+}
+
+/// Sends `msg {index}` after reading the subscribe message, then closes the
+/// first connection and holds the others. Returns what the upgrade request
+/// and the subscribe message carried.
+fn plan_script(index: usize, conn: &mut Conn) -> (String, Option<String>, Message) {
+    let seen = (
+        conn.path().to_string(),
+        conn.header("x-attempt"),
+        conn.read(),
+    );
+    conn.send_text(&format!("msg {index}"));
+    if index == 0 {
+        conn.close_and_wait();
+    } else {
+        conn.hold();
+    }
+    seen
+}
+
+#[test]
+fn planner_supplies_each_connect_and_counts_failed_attempts() {
+    let server = Server::start_refusing(false, 3, |index| index == 1, plan_script);
+    let (planner, log) = logged_planner(server.url(), |_| false);
+    let mut config = server.config(&[]);
+    config.channels[0] = ChannelConfig {
+        stream: StreamId(3),
+        connect: Connect::Planned(planner),
+    };
+    config.reconnect_attempts = Some(5);
+    config.backoff_initial = Duration::from_millis(1);
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    assert_eq!(payloads(&collect(&mut src, 2)), ["msg 0", "msg 2"]);
+    assert_eq!(src.failed_reconnects(), 1);
+    drop(src);
+
+    assert_eq!(
+        indexes(&log),
+        [(StreamId(3), 0), (StreamId(3), 1), (StreamId(3), 2)]
+    );
+    assert_eq!(
+        server.join(),
+        [
+            (
+                "/feed?n=0".to_string(),
+                Some("0".to_string()),
+                Message::text("sub 0")
+            ),
+            (
+                "/feed?n=2".to_string(),
+                Some("2".to_string()),
+                Message::text("sub 2")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn planner_counts_attempts_per_channel() {
+    let first = Server::start(false, 2, plan_script);
+    let second = Server::start(false, 1, |_, conn| {
+        conn.read();
+        conn.send_text("held");
+        conn.hold();
+    });
+    let (planner_0, log_0) = logged_planner(first.url(), |_| false);
+    let (planner_1, log_1) = logged_planner(second.url(), |_| false);
+    let mut config = WebSocketConfig::new(vec![
+        ChannelConfig {
+            stream: StreamId(0),
+            connect: Connect::Planned(planner_0),
+        },
+        ChannelConfig {
+            stream: StreamId(1),
+            connect: Connect::Planned(planner_1),
+        },
+    ]);
+    config.reconnect_attempts = Some(3);
+    config.backoff_initial = Duration::from_millis(1);
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    let mut got = payloads(&collect(&mut src, 3));
+    got.sort();
+    assert_eq!(got, ["held", "msg 0", "msg 1"]);
+    drop(src);
+    first.join();
+    second.join();
+
+    assert_eq!(indexes(&log_0), [(StreamId(0), 0), (StreamId(0), 1)]);
+    assert_eq!(indexes(&log_1), [(StreamId(1), 0)]);
+}
+
+#[test]
+fn planner_error_on_reconnect_is_a_failed_attempt() {
+    let server = Server::start(false, 2, plan_script);
+    let (planner, log) = logged_planner(server.url(), |index| index == 1);
+    let mut config = server.config(&[]);
+    config.channels[0].connect = Connect::Planned(planner);
+    config.reconnect_attempts = Some(5);
+    config.backoff_initial = Duration::from_millis(100);
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    assert_eq!(payloads(&collect(&mut src, 2)), ["msg 0", "msg 1"]);
+    assert_eq!(src.failed_reconnects(), 1);
+    drop(src);
+
+    let paths: Vec<String> = server.join().into_iter().map(|(path, _, _)| path).collect();
+    assert_eq!(paths, ["/feed?n=0", "/feed?n=2"]);
+    let calls = log.lock().expect("plan log");
+    assert_eq!(calls.len(), 3);
+    // one failure doubles the 100 ms backoff
+    let waited = calls[2].1 - calls[1].1;
+    assert!(
+        waited >= Duration::from_millis(200),
+        "retried after {waited:?}"
+    );
+}
+
+#[test]
+fn planner_errors_spend_the_attempt_limit() {
+    let server = Server::start(false, 1, plan_script);
+    let (planner, log) = logged_planner(server.url(), |index| index > 0);
+    let mut config = server.config(&[]);
+    config.channels[0].connect = Connect::Planned(planner);
+    config.reconnect_attempts = Some(2);
+    config.backoff_initial = Duration::from_millis(10);
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    let start = Instant::now();
+    let mut out = Vec::new();
+    loop {
+        let result = src.recv_batch(&mut out, 8);
+        let calls = log.lock().expect("plan log").len();
+        if calls < 3 {
+            assert!(result.is_ok(), "closed after {} failed plans", calls - 1);
+        } else {
+            assert!(matches!(result, Err(IngestError::Closed)), "{result:?}");
+            break;
+        }
+        assert!(start.elapsed() < DEADLINE, "source never closed");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(matches!(
+        src.recv_batch(&mut out, 8),
+        Err(IngestError::Closed)
+    ));
+    assert_eq!(log.lock().expect("plan log").len(), 3);
+    drop(src);
+    server.join();
+}
+
+#[test]
+fn planner_error_on_first_connect_fails_connect() {
+    let (planner, log) = logged_planner("ws://127.0.0.1:1/", |_| true);
+    let config = WebSocketConfig::new(vec![ChannelConfig {
+        stream: StreamId(5),
+        connect: Connect::Planned(planner),
+    }]);
+
+    let result = WebSocketSource::connect(config);
+
+    assert!(
+        matches!(
+            result,
+            Err(WebSocketError::Plan {
+                stream: StreamId(5),
+                ..
+            })
+        ),
+        "{:?}",
+        result.err()
+    );
+    assert_eq!(indexes(&log), [(StreamId(5), 0)]);
 }

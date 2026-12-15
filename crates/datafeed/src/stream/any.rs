@@ -188,7 +188,9 @@ impl<S: OutputSink> AnyStream<S> {
 
 #[cfg(feature = "source-websocket")]
 mod websocket {
-    use source_websocket::{ChannelConfig, ClientMessage, WebSocketConfig, WebSocketLinkConfig};
+    use source_websocket::{
+        ChannelConfig, ClientMessage, Connect, ConnectPlan, WebSocketConfig, WebSocketLinkConfig,
+    };
 
     use super::env_pairs;
     use crate::{
@@ -217,14 +219,16 @@ mod websocket {
             .zip(venue.streams)
             .map(|(channel, &stream)| {
                 Ok(ChannelConfig {
-                    url: channel.url.clone(),
                     stream,
-                    headers: env_pairs(&channel.header_env)?,
-                    subscribe: channel
-                        .subscribe
-                        .iter()
-                        .map(|message| subscribe_message(message, &channel.url))
-                        .collect::<Result<_, _>>()?,
+                    connect: Connect::Fixed(ConnectPlan {
+                        url: channel.url.clone(),
+                        headers: env_pairs(&channel.header_env)?,
+                        subscribe: channel
+                            .subscribe
+                            .iter()
+                            .map(|message| subscribe_message(message, &channel.url))
+                            .collect::<Result<_, _>>()?,
+                    }),
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
