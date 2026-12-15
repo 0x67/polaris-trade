@@ -13,6 +13,12 @@
 //! committed file differs; `BLESS=1 cargo nextest run -p
 //! polaris-source-sequenced --test generated` rewrites it.
 //!
+//! [`Tracker`] holds the sequence state of one subscription: which payloads of
+//! a message reach the venue adapter and with which `venue_seq`, when a gap
+//! needs a fresh subscription, when an image or a new session needs the
+//! session rebuilt, and which [`Loss`]es to publish. It does no I/O, so every
+//! transport shares it.
+//!
 //! # Features
 //!
 //! - `rpc`: the tonic client (`v1::feed_client`) and server (`v1::feed_server`)
@@ -24,3 +30,7 @@
 pub mod v1 {
     include!("generated/polaris.feed.v1.rs");
 }
+
+mod tracker;
+
+pub use tracker::{Loss, Tracker, TrackerCounters, Verdict};
