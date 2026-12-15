@@ -1,0 +1,47 @@
+[package]
+name = "polaris-source-grpc"
+description = "gRPC ingest source: the polaris feed contract's Subscribe call, read on a thread of its own and polled without blocking"
+version = "0.10.1" # x-release-please-version
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "source_grpc"
+
+[features]
+# `GrpcAcceptLink`, for a broker that opens the call: serves `Feed/Publish`, so
+# it adds tonic's server half
+listen = ["tonic/server", "tokio/net", "dep:tokio-stream"]
+# `testing::ScriptedServer`, a loopback Feed server that plays link scripts, and
+# `testing::dial_in`, a broker that plays them into a listening link, for tests
+# of the links and of the datafeed
+testing = ["listen", "source-sequenced/testing", "dep:rcgen"]
+
+[dependencies]
+source-sequenced = { workspace = true, features = ["rpc"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio-stream = { version = "0.1.18", default-features = false, optional = true }
+# rustls on aws-lc-rs, the one crypto provider in the workspace graph
+tonic = { workspace = true, features = ["channel", "tls-aws-lc", "tls-native-roots"] }
+rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+md-pipeline = { workspace = true }
+# the integration tests and the bench use the crate's own test server
+polaris-source-grpc = { path = ".", features = ["testing"] }
+
+# Custom harness (no criterion): keeps the dep graph small and lets the bench
+# run offline. `cargo bench --bench read_path -- --test` smoke-runs it.
+[[bench]]
+name = "read_path"
+harness = false
+
+[lints]
+workspace = true

@@ -17,7 +17,7 @@ cargo run --release -p polaris-datafeed -- crates/datafeed/config.yaml
 
 ## Crates
 
-The twenty-seven members share one version, and a release tags the repository `vX.Y.Z`. A consumer in another repository pins the crates it uses by that git tag.
+The twenty-eight members share one version, and a release tags the repository `vX.Y.Z`. A consumer in another repository pins the crates it uses by that git tag.
 
 | Crate | Package | What it is |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ The twenty-seven members share one version, and a release tags the repository `v
 | [`crates/clients/soupbintcp`](crates/clients/soupbintcp/README.md) | `polaris-client-soupbintcp` | SoupBinTCP v3.0 client with wire codec, session state, heartbeats, and compressed variant |
 | [`crates/sources/websocket`](crates/sources/websocket/README.md) | `polaris-source-websocket` | WebSocket ingest source over tungstenite: one connection per stream, non-blocking polls, reconnect inside the batch call |
 | [`crates/sources/sequenced`](crates/sources/sequenced/README.md) | `polaris-source-sequenced` | The polaris feed contract (`polaris.feed.v1`): sequenced messages a broker sends over gRPC or WebSocket |
+| [`crates/sources/grpc`](crates/sources/grpc/README.md) | `polaris-source-grpc` | gRPC ingest source: the feed contract's `Subscribe` call, read on a thread of its own and polled without blocking |
 | [`crates/events`](crates/events/README.md) | `polaris-events` | Normalized market-data event contract: records, flags, price, actions, trading state |
 | [`crates/pipeline`](crates/pipeline/README.md) | `polaris-pipeline` | Ingest/output traits, egress sequencing, instrument identity, versioned config, coverage |
 | [`crates/orderbook`](crates/orderbook/README.md) | `polaris-orderbook` | Venue-agnostic orderbook engine, venue policy hooks, and derived-view computation |

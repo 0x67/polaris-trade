@@ -2153,6 +2153,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "polaris-source-grpc"
+version = "0.10.1"
+dependencies = [
+ "bytes",
+ "polaris-pipeline",
+ "polaris-source-grpc",
+ "polaris-source-sequenced",
+ "rcgen",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tracing",
+]
+
+[[package]]
 name = "polaris-source-sequenced"
 version = "0.10.1"
 dependencies = [
@@ -3488,6 +3504,7 @@ dependencies = [
  "percent-encoding",
  "pin-project",
  "rustls-native-certs",
+ "socket2",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
