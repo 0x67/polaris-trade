@@ -21,6 +21,7 @@ pub mod restart;
 pub mod session;
 pub mod sink;
 pub mod source;
+pub mod stream;
 pub mod tap;
 pub mod venue;
 

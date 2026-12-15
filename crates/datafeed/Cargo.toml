@@ -91,6 +91,13 @@ observability = [
 # The binary's recorder and exporter: `polaris-exporter` with its install,
 # called by `cli` when the config has an `observability` block.
 exporter = ["bin", "observability", "polaris-exporter/install"]
+# Broker feed sources, selected by `source.kind: websocket`, `grpc` and
+# `grpc-listen`. A config that names one fails to load in a build without its
+# feature. `source-grpc-listen` adds the gRPC server half for a broker that
+# opens the call.
+source-websocket = ["dep:source-websocket", "dep:source-sequenced"]
+source-grpc = ["dep:source-grpc", "dep:source-sequenced"]
+source-grpc-listen = ["source-grpc", "source-grpc/listen"]
 
 [dependencies]
 # workspace members. Keys are the workspace keys, which alias the `polaris-`
@@ -115,6 +122,12 @@ client-soupbintcp = { workspace = true }
 transport-core = { workspace = true }
 transport-socket = { workspace = true, features = ["tokio"] }
 
+# Broker feed sources behind the `source-*` features. `sequenced` on the
+# WebSocket crate adds its link for the polaris feed contract.
+source-sequenced = { workspace = true, optional = true }
+source-websocket = { workspace = true, optional = true, features = ["sequenced"] }
+source-grpc = { workspace = true, optional = true }
+
 # the config's `observability` block in every build; its `install` feature,
 # on with `exporter`, adds the recorder and exporter
 polaris-exporter = { workspace = true }
@@ -122,6 +135,8 @@ metrics = { workspace = true, optional = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
+# `30s`-style durations in the broker feed source config.
+humantime-serde = { workspace = true }
 # Sync SIGINT/SIGTERM handler setting a shared stop flag. The live hot loop is
 # sync and only yields to tokio during connect, so a sync flag beats tokio::signal.
 signal-hook = { workspace = true, optional = true }
@@ -148,6 +163,10 @@ tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
 md-pipeline = { workspace = true, features = ["testing"] }
+# scripted feed servers and the feed contract messages of tests/stream_source.rs
+source-sequenced = { workspace = true, features = ["testing"] }
+source-grpc = { workspace = true, features = ["testing"] }
+source-websocket = { workspace = true, features = ["sequenced", "testing"] }
 orderbook-engine = { workspace = true, features = ["testing"] }
 flate2 = { workspace = true }
 sha2 = { workspace = true }

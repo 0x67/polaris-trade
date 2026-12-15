@@ -17,3 +17,5 @@ pub mod record;
 pub mod reference_parity;
 #[allow(dead_code)]
 pub mod soupbin;
+#[allow(dead_code)]
+pub mod stream;

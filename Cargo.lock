@@ -2010,6 +2010,7 @@ version = "0.10.1"
 dependencies = [
  "flate2",
  "hdrhistogram",
+ "humantime-serde",
  "jiff",
  "libc",
  "libloading",
@@ -2024,6 +2025,9 @@ dependencies = [
  "polaris-pipeline",
  "polaris-plugin",
  "polaris-replay",
+ "polaris-source-grpc",
+ "polaris-source-sequenced",
+ "polaris-source-websocket",
  "polaris-transport-core",
  "polaris-transport-socket",
  "polaris-venue-common",

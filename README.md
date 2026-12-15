@@ -56,7 +56,7 @@ The codegen input schemas are under `schemas/`.
 
 | Venue | Protocol | Crate | What the crate has | In the `datafeed` binary |
 | --- | --- | --- | --- | --- |
-| NASDAQ | TotalView-ITCH 5.0 | `polaris-venue-nasdaq` | generated parser for all 23 message kinds, and an adapter to normalized records behind the `adapter` feature | built in. Replay runs; live is rejected until the MoldUDP subscription exists |
+| NASDAQ | TotalView-ITCH 5.0 | `polaris-venue-nasdaq` | generated parser for all 23 message kinds, and an adapter to normalized records behind the `adapter` feature | built in. Replay runs, and so does a broker's feed over WebSocket or gRPC; live is rejected until the MoldUDP subscription exists |
 | NASDAQ | OUCH 5.0 | `polaris-venue-nasdaq` | generated parser for the 25 order-entry message kinds | not used |
 | SGX | Titan ITCH 2.5, with the GLIMPSE end-of-snapshot message | `polaris-venue-sgx` | generated parser for 14 message kinds, no adapter | not used |
 | Binance Spot | websocket JSON depth and trades, REST depth snapshot | `polaris-venue-binance` | adapter to normalized records, with snapshot resync | not built in |

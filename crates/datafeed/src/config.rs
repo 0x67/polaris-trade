@@ -1,8 +1,9 @@
 //! Deployment config: which venue adapter to run, where frames come from
-//! (live socket or replay file), and which capture taps are on. Same shape
-//! drives both live and replay deployments; only `SourceConfig` changes.
+//! (live socket, broker feed or replay file), and which capture taps are on.
+//! Same shape drives both live and replay deployments; only `SourceConfig`
+//! changes.
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, time::Duration};
 
 use client_soupbintcp::SoupBinClientConfig;
 pub use polaris_exporter::{MetricsExporterConfig, ObservabilityConfig};
@@ -83,9 +84,10 @@ pub struct PacingConfig {
 }
 
 /// Where a session pulls venue frames from. `Live`/`LiveDual` connect a
-/// SoupBinTCP client over TCP; `Replay` reads a capture file. Swapping this
-/// is the only wiring difference between a live and a replay deployment
-/// (the `IngestSource` seam).
+/// SoupBinTCP client over TCP; `WebSocket`, `Grpc` and `GrpcListen` read a
+/// broker's feed; `Replay` reads a capture file; `Host` runs a source the host
+/// builds itself. Swapping this is the only wiring difference between a live
+/// and a replay deployment.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 pub enum SourceConfig {
@@ -121,6 +123,57 @@ pub enum SourceConfig {
         #[serde(default)]
         pacing: PacingConfig,
     },
+    /// A broker feed over WebSocket. Needs the `source-websocket` feature.
+    #[serde(rename = "websocket")]
+    WebSocket {
+        framing: Framing,
+        channels: Vec<WebSocketChannel>,
+        #[serde(default)]
+        reconnect: ReconnectConfig,
+        /// Sequenced framing only: silence longer than this is a lost
+        /// connection.
+        #[serde(default = "default_idle_timeout", with = "humantime_serde")]
+        idle_timeout: Duration,
+    },
+    /// A broker feed over gRPC, always in the polaris feed contract. Needs the
+    /// `source-grpc` feature.
+    Grpc {
+        /// `http://` or `https://` URL of the `polaris.feed.v1.Feed` server.
+        endpoint: String,
+        /// Metadata key to the environment variable that holds its value.
+        #[serde(default)]
+        metadata_env: BTreeMap<String, String>,
+        #[serde(default)]
+        reconnect: ReconnectConfig,
+        /// Silence longer than this is a lost connection.
+        #[serde(default = "default_idle_timeout", with = "humantime_serde")]
+        idle_timeout: Duration,
+    },
+    /// A broker that opens a gRPC call to this host and streams the polaris
+    /// feed contract into it. Needs the `source-grpc-listen` feature.
+    GrpcListen {
+        /// Address to listen on. An address off loopback needs `token_env`.
+        bind: SocketAddr,
+        /// Environment variable that holds the `authorization` value every
+        /// call must carry, such as `Bearer <secret>`.
+        #[serde(default)]
+        token_env: Option<String>,
+        /// Serve TLS; absent serves plaintext.
+        #[serde(default)]
+        tls: Option<ListenTlsConfig>,
+        /// When to log and count a broker that stays away; `connect_timeout`
+        /// does not apply, since the broker opens the call.
+        #[serde(default)]
+        reconnect: ReconnectConfig,
+        /// Silence longer than this is a lost call.
+        #[serde(default = "default_idle_timeout", with = "humantime_serde")]
+        idle_timeout: Duration,
+    },
+    /// A source the host passes to
+    /// [`FeedSessionBuilder::build_with_source`](crate::FeedSessionBuilder::build_with_source),
+    /// run under the live rules. No config file can name it.
+    #[serde(skip)]
+    Host,
 }
 
 impl SourceConfig {
@@ -130,12 +183,110 @@ impl SourceConfig {
             Self::Live { .. } => "live",
             Self::LiveDual { .. } => "live-dual",
             Self::Replay { .. } => "replay",
+            Self::WebSocket { .. } => "websocket",
+            Self::Grpc { .. } => "grpc",
+            Self::GrpcListen { .. } => "grpc-listen",
+            Self::Host => "host",
+        }
+    }
+
+    /// The cargo feature this build lacks to run the source, if any.
+    pub(crate) fn missing_feature(&self) -> Option<&'static str> {
+        match self {
+            Self::WebSocket { .. } if cfg!(not(feature = "source-websocket")) => {
+                Some("source-websocket")
+            }
+            Self::Grpc { .. } if cfg!(not(feature = "source-grpc")) => Some("source-grpc"),
+            Self::GrpcListen { .. } if cfg!(not(feature = "source-grpc-listen")) => {
+                Some("source-grpc-listen")
+            }
+            _ => None,
         }
     }
 }
 
 fn default_step_ns() -> u64 {
     1
+}
+
+fn default_idle_timeout() -> Duration {
+    Duration::from_secs(15)
+}
+
+/// How a broker feed frames its messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Framing {
+    /// Each message is a `polaris.feed.v1.FeedMessage` with a stream, a
+    /// session and a sequence number, so the source finds and heals gaps.
+    Sequenced,
+    /// Each message goes to the venue adapter unchanged, in the broker's own
+    /// shape. The source numbers messages per channel and skips a number
+    /// after a reconnect.
+    Opaque,
+}
+
+/// One WebSocket connection of a broker feed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebSocketChannel {
+    /// `ws://` or `wss://` URL.
+    pub url: String,
+    /// Header name to the environment variable that holds its value.
+    #[serde(default)]
+    pub header_env: BTreeMap<String, String>,
+    /// Opaque framing only: messages sent after every connect.
+    #[serde(default)]
+    pub subscribe: Vec<SubscribeMessage>,
+}
+
+/// One message a WebSocket channel sends after every connect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscribeMessage {
+    /// Sent as text, as written.
+    Text(String),
+    /// Sent as text: the whole value of the named environment variable, for
+    /// a login message that holds a credential.
+    TextEnv(String),
+    /// Sent as binary: the bytes this hex string spells.
+    BinaryHex(String),
+}
+
+/// The certificate chain and private key a listening source serves TLS with,
+/// both PEM files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListenTlsConfig {
+    pub cert_path: PathBuf,
+    pub key_path: PathBuf,
+}
+
+/// Retry schedule for a broker feed that drops. Each failed attempt doubles
+/// the wait from `backoff_initial` up to `backoff_max`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReconnectConfig {
+    /// Unset: retry until the session is stopped. Set: give up after that many
+    /// failures in a row.
+    pub attempts: Option<u32>,
+    #[serde(with = "humantime_serde")]
+    pub backoff_initial: Duration,
+    #[serde(with = "humantime_serde")]
+    pub backoff_max: Duration,
+    /// Bound on one connect attempt.
+    #[serde(with = "humantime_serde")]
+    pub connect_timeout: Duration,
+}
+
+impl Default for ReconnectConfig {
+    /// No attempt limit, 100 ms to 5 s backoff, 5 s per connect.
+    fn default() -> Self {
+        ReconnectConfig {
+            attempts: None,
+            backoff_initial: Duration::from_millis(100),
+            backoff_max: Duration::from_secs(5),
+            connect_timeout: Duration::from_secs(5),
+        }
+    }
 }
 
 /// Which in-process `OutputSink` a session publishes through, matching
@@ -272,14 +423,22 @@ impl ConfigFile {
     /// Loads the plugin, if any, into `venues` and resolves the venue name
     /// there. A plugin whose venue the config does not select is refused: the
     /// session would otherwise decode the feed with another venue's adapter.
-    /// A live source that asks for a zlib stream the client cannot read is
-    /// refused before anything loads, since every login would fail.
+    /// A live source that asks for a zlib stream the client cannot read, and a
+    /// broker feed whose source this build left out, are refused before
+    /// anything loads.
     pub(crate) fn resolve(self, mut venues: VenueRegistry) -> Result<DatafeedConfig, FeedError> {
         if let SourceConfig::Live { soupbin, .. } | SourceConfig::LiveDual { soupbin, .. } =
             &self.source
             && !soupbin.compression.is_available()
         {
             return Err(ConfigError::CompressionUnavailable.into());
+        }
+        if let Some(feature) = self.source.missing_feature() {
+            return Err(ConfigError::SourceUnavailable {
+                kind: self.source.kind(),
+                feature,
+            }
+            .into());
         }
 
         if let Some(path) = &self.plugin {
@@ -609,6 +768,130 @@ mod tests {
         assert!(parse_resolution("5x").is_err());
         assert!(parse_resolution("m").is_err());
         assert!(parse_resolution("100").is_err());
+    }
+
+    // Broker feed sources decode from YAML and JSON in every build: the kind tags
+    // are `websocket` and `grpc`, durations are humantime strings, and an absent
+    // attempt limit means retry until stopped.
+    #[test]
+    fn broker_feed_sources_decode() {
+        let yaml = r#"
+kind: websocket
+framing: opaque
+channels:
+  - url: wss://feed.example/md
+    header_env: { x-api-key: FEED_KEY }
+    subscribe:
+      - text: '{"op":"subscribe"}'
+      - text_env: FEED_LOGIN
+      - binary_hex: 0a0b
+idle_timeout: 30s
+reconnect: { backoff_max: 2s }
+"#;
+        let SourceConfig::WebSocket {
+            framing,
+            channels,
+            reconnect,
+            idle_timeout,
+        } = serde_norway::from_str(yaml).expect("websocket source decodes")
+        else {
+            panic!("expected the websocket variant");
+        };
+        assert_eq!(framing, Framing::Opaque);
+        assert_eq!(idle_timeout, Duration::from_secs(30));
+        assert_eq!(reconnect.attempts, None);
+        assert_eq!(reconnect.backoff_max, Duration::from_secs(2));
+        assert_eq!(
+            reconnect.backoff_initial,
+            ReconnectConfig::default().backoff_initial
+        );
+        assert_eq!(channels[0].header_env["x-api-key"], "FEED_KEY");
+        assert_eq!(
+            channels[0].subscribe,
+            [
+                SubscribeMessage::Text(r#"{"op":"subscribe"}"#.into()),
+                SubscribeMessage::TextEnv("FEED_LOGIN".into()),
+                SubscribeMessage::BinaryHex("0a0b".into()),
+            ]
+        );
+
+        let json = r#"{"kind": "grpc", "endpoint": "https://feed.example:443",
+            "reconnect": {"attempts": 3, "connect_timeout": "500ms"}}"#;
+        let SourceConfig::Grpc {
+            reconnect,
+            idle_timeout,
+            ..
+        } = serde_json::from_str(json).expect("grpc source decodes")
+        else {
+            panic!("expected the grpc variant");
+        };
+        assert_eq!(reconnect.attempts, Some(3));
+        assert_eq!(reconnect.connect_timeout, Duration::from_millis(500));
+        assert_eq!(idle_timeout, default_idle_timeout());
+
+        let yaml = r#"
+kind: grpc-listen
+bind: 0.0.0.0:50051
+token_env: FEED_TOKEN
+tls: { cert_path: /etc/feed/cert.pem, key_path: /etc/feed/key.pem }
+"#;
+        let SourceConfig::GrpcListen {
+            bind,
+            token_env,
+            tls,
+            reconnect,
+            ..
+        } = serde_norway::from_str(yaml).expect("grpc-listen source decodes")
+        else {
+            panic!("expected the grpc-listen variant");
+        };
+        assert_eq!(bind.port(), 50051);
+        assert_eq!(token_env.as_deref(), Some("FEED_TOKEN"));
+        assert_eq!(
+            tls.map(|tls| tls.key_path),
+            Some(PathBuf::from("/etc/feed/key.pem"))
+        );
+        assert_eq!(reconnect, ReconnectConfig::default());
+    }
+
+    // A broker feed source loads only in a build with its feature; without it,
+    // the error names the kind and the feature to turn on.
+    #[test]
+    fn broker_feed_needs_its_feature() {
+        let load = |source: &str| {
+            decode(&format!(
+                r#"{{"venue": "nasdaq", "venue_id": 1, "session_midnight_ns": 0,
+                    "source": {source}}}"#
+            ))
+        };
+        let websocket = load(
+            r#"{"kind": "websocket", "framing": "sequenced", "channels": [{"url": "ws://x"}]}"#,
+        );
+        let grpc = load(r#"{"kind": "grpc", "endpoint": "http://x"}"#);
+        let grpc_listen = load(r#"{"kind": "grpc-listen", "bind": "127.0.0.1:0"}"#);
+        let refused = |result: &Result<DatafeedConfig, FeedError>, want: (&str, &str)| {
+            matches!(
+                result,
+                Err(FeedError::Config(ConfigError::SourceUnavailable { kind, feature }))
+                    if (*kind, *feature) == want
+            )
+        };
+
+        if cfg!(feature = "source-websocket") {
+            assert!(websocket.is_ok(), "{:?}", websocket.err());
+        } else {
+            assert!(refused(&websocket, ("websocket", "source-websocket")));
+        }
+        if cfg!(feature = "source-grpc") {
+            assert!(grpc.is_ok(), "{:?}", grpc.err());
+        } else {
+            assert!(refused(&grpc, ("grpc", "source-grpc")));
+        }
+        if cfg!(feature = "source-grpc-listen") {
+            assert!(grpc_listen.is_ok(), "{:?}", grpc_listen.err());
+        } else {
+            assert!(refused(&grpc_listen, ("grpc-listen", "source-grpc-listen")));
+        }
     }
 
     // A zero-width token is rejected; duplicates collapse and the result is

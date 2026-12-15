@@ -28,15 +28,16 @@ pub(crate) fn build_tap(config: &DatafeedConfig) -> Result<AnyTap, ConfigError> 
     };
     // Live dates the capture from its first frame (a set date goes stale across a
     // restart on a later day); replay takes it from the MDC1 header or config.
-    match (&config.source, taps.capture_date) {
-        (SourceConfig::Replay { .. }, 0) => {
+    let replay = matches!(config.source, SourceConfig::Replay { .. });
+    match (replay, taps.capture_date) {
+        (true, 0) => {
             return Err(ConfigError::ReplayTapDateUnset);
         }
-        (SourceConfig::Live { .. } | SourceConfig::LiveDual { .. }, date @ 1..) => {
+        (false, date @ 1..) => {
             return Err(ConfigError::LiveTapDateSet { date });
         }
         // a day that does not exist would name the date dir and fail the first roll
-        (SourceConfig::Replay { .. }, date) if civil_date(date).is_none() => {
+        (true, date) if civil_date(date).is_none() => {
             return Err(ConfigError::CaptureDateInvalid { date });
         }
         _ => {}

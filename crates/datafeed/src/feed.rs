@@ -14,7 +14,7 @@ use std::sync::{
 use md_pipeline::{DynAdapter, EgressClock, EgressSequencer, IngestSource, OutputSink};
 
 use crate::{
-    FeedError, app,
+    ConfigError, FeedError, app,
     config::{DatafeedConfig, SinkKind, SourceConfig, TapConfig, default_resolution_tokens},
     iteration,
     live::LiveFeed,
@@ -22,6 +22,7 @@ use crate::{
     replay::{ReplayFeed, ReplayInput},
     restart::RestartState,
     session::{self, SessionError, SessionState, SessionStats, Step, StepBuffers},
+    stream::{self, AnyStream, StreamSource},
     tap::AnyTap,
     venue::VenueDescriptor,
     wiring,
@@ -85,6 +86,7 @@ where
 enum Feed<S: OutputSink> {
     Replay(ReplayFeed<S>),
     Live(LiveFeed<S>),
+    Stream(AnyStream<S>),
 }
 
 /// One venue feed, live or replay, that publishes every record in place into
@@ -119,6 +121,7 @@ impl<S: OutputSink> SinkSession<S> {
         let progress = match &mut self.feed {
             Feed::Replay(feed) => feed.advance(&mut self.engine, &self.stop),
             Feed::Live(feed) => feed.advance(&mut self.engine, &self.config, &self.stop),
+            Feed::Stream(feed) => feed.advance(&mut self.engine, &self.config, &self.stop),
         };
         match progress {
             Ok(Progress::Running) => Ok(()),
@@ -154,6 +157,7 @@ impl<S: OutputSink> SinkSession<S> {
         match &self.feed {
             Feed::Replay(feed) => feed.sink(),
             Feed::Live(feed) => feed.sink(),
+            Feed::Stream(feed) => feed.sink(),
         }
     }
 }
@@ -319,15 +323,17 @@ impl FeedSessionBuilder {
     }
 
     /// Validates the settings and opens the source: a replay opens its file
-    /// now, a live source dials on the first [`FeedSession::poll`].
+    /// now, a live source dials on the first [`FeedSession::poll`], and a
+    /// broker feed connects now (opaque WebSocket) or subscribes on the first
+    /// poll (the polaris feed contract).
     ///
     /// # Errors
     ///
     /// [`FeedError::Config`] for settings that contradict each other or an
-    /// MDC1 capture header, [`FeedError::Source`] for a replay that does not
-    /// open, [`FeedError::Runtime`] when a live source's tokio runtime does
-    /// not start, and [`FeedError::Plugin`] when a plugin does not build its
-    /// adapter.
+    /// MDC1 capture header, [`FeedError::Source`] for a replay or a broker
+    /// feed that does not open, [`FeedError::Runtime`] when a live source's
+    /// tokio runtime does not start, and [`FeedError::Plugin`] when a plugin
+    /// does not build its adapter.
     pub fn build(self) -> Result<FeedSession, FeedError> {
         Ok(FeedSession {
             session: self.build_with_sink(RecordQueue::default())?,
@@ -339,37 +345,89 @@ impl FeedSessionBuilder {
     ///
     /// # Errors
     ///
-    /// As [`build`](Self::build).
+    /// As [`build`](Self::build), and [`ConfigError::HostSourceMismatch`] for
+    /// [`SourceConfig::Host`], which only
+    /// [`build_with_source`](Self::build_with_source) runs.
     pub fn build_with_sink<S: OutputSink>(self, sink: S) -> Result<SinkSession<S>, FeedError> {
+        self.build_feed(|config| {
+            Ok(match &config.source {
+                SourceConfig::Live { .. } | SourceConfig::LiveDual { .. } => {
+                    Feed::Live(LiveFeed::new(config, sink)?)
+                }
+                SourceConfig::Replay {
+                    path,
+                    format,
+                    base_ts,
+                    step_ns,
+                    load,
+                    pacing,
+                } => {
+                    let input = ReplayInput {
+                        path,
+                        format: *format,
+                        base_ts: *base_ts,
+                        step_ns: *step_ns,
+                        load: *load,
+                        pacing,
+                    };
+                    Feed::Replay(ReplayFeed::open(config, input, sink)?)
+                }
+                SourceConfig::WebSocket { .. }
+                | SourceConfig::Grpc { .. }
+                | SourceConfig::GrpcListen { .. } => {
+                    stream::refuse_set_anchor(config)?;
+                    Feed::Stream(AnyStream::open(config, sink)?)
+                }
+                SourceConfig::Host => {
+                    return Err(ConfigError::HostSourceMismatch { kind: "host" }.into());
+                }
+            })
+        })
+    }
+
+    /// As [`build_with_sink`](Self::build_with_sink), for a session over
+    /// `source`, a transport the host brings. It runs under the live rules,
+    /// and its resets and losses are handled as on a broker feed. The
+    /// builder's source must be [`SourceConfig::Host`].
+    ///
+    /// # Errors
+    ///
+    /// As [`build`](Self::build), and [`ConfigError::HostSourceMismatch`] when
+    /// the builder's source is another kind.
+    pub fn build_with_source<Src, S>(
+        self,
+        source: Src,
+        sink: S,
+    ) -> Result<SinkSession<S>, FeedError>
+    where
+        Src: StreamSource + 'static,
+        S: OutputSink + 'static,
+    {
+        self.build_feed(|config| {
+            if !matches!(config.source, SourceConfig::Host) {
+                return Err(ConfigError::HostSourceMismatch {
+                    kind: config.source.kind(),
+                }
+                .into());
+            }
+            stream::refuse_set_anchor(config)?;
+            Ok(Feed::Stream(AnyStream::host(source, sink)))
+        })
+    }
+
+    /// Settles the config, builds the tap, has `open` open the source, then
+    /// builds the engine.
+    fn build_feed<S: OutputSink>(
+        self,
+        open: impl FnOnce(&DatafeedConfig) -> Result<Feed<S>, FeedError>,
+    ) -> Result<SinkSession<S>, FeedError> {
         let FeedSessionBuilder { mut config, stop } = self;
         app::reconcile_replay_capture(&mut config)?;
         if !matches!(config.source, SourceConfig::Replay { .. }) {
             config.iteration = iteration::live(config.venue, config.iteration)?;
         }
         let tap = wiring::build_tap(&config)?;
-        let feed = match &config.source {
-            SourceConfig::Live { .. } | SourceConfig::LiveDual { .. } => {
-                Feed::Live(LiveFeed::new(&config, sink)?)
-            }
-            SourceConfig::Replay {
-                path,
-                format,
-                base_ts,
-                step_ns,
-                load,
-                pacing,
-            } => {
-                let input = ReplayInput {
-                    path,
-                    format: *format,
-                    base_ts: *base_ts,
-                    step_ns: *step_ns,
-                    load: *load,
-                    pacing,
-                };
-                Feed::Replay(ReplayFeed::open(&config, input, sink)?)
-            }
-        };
+        let feed = open(&config)?;
         let engine = Engine {
             adapter: (config.venue.make)(&config)?,
             state: SessionState::from_config(&config)?,
@@ -379,6 +437,7 @@ impl FeedSessionBuilder {
         let source = match &feed {
             Feed::Replay(_) => "replay",
             Feed::Live(_) => "live",
+            Feed::Stream(_) => config.source.kind(),
         };
         tracing::info!(venue = config.venue.name, source, "feed session started");
         Ok(SinkSession {
