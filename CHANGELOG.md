@@ -2,6 +2,65 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.11.0](https://github.com/0x67/polaris-trade/compare/v0.10.1...v0.11.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **datafeed:** run broker feeds and host sources as stream sources ([#119](https://github.com/0x67/polaris-trade/issues/119))
+* **source-websocket:** add a feed contract link and connect headers ([#117](https://github.com/0x67/polaris-trade/issues/117))
+* **nasdaq:** run nasdaq on the per-instrument book without an adapter order table ([#121](https://github.com/0x67/polaris-trade/issues/121))
+* **datafeed:** pick the session book per venue and run adapter completion
+* **plugin:** plugin ABI version 3 with a complete entry and an order-table field ([#113](https://github.com/0x67/polaris-trade/issues/113))
+* **events:** open rtype band 0x50 for execution records ([#101](https://github.com/0x67/polaris-trade/issues/101))
+
+### Features
+
+* **datafeed:** pick the session book per venue and run adapter completion ([e1579b1](https://github.com/0x67/polaris-trade/commit/e1579b13caf87037627091e428fd1c75572a2976))
+* **datafeed:** run broker feeds and host sources as stream sources ([#119](https://github.com/0x67/polaris-trade/issues/119)) ([4adb318](https://github.com/0x67/polaris-trade/commit/4adb31804ff0a9927c3e44283dda444955bb50bd))
+* **events:** add the order event and order fill records ([#103](https://github.com/0x67/polaris-trade/issues/103)) ([f2e6a5b](https://github.com/0x67/polaris-trade/commit/f2e6a5b185bab496ca2339bae3ed057cf4e4f086))
+* **events:** add the order request record and order id ([#102](https://github.com/0x67/polaris-trade/issues/102)) ([79139d0](https://github.com/0x67/polaris-trade/commit/79139d0d54c081d7726bbe91c878d499a0e56d31))
+* **events:** add the partial-record marks a book fills in ([#106](https://github.com/0x67/polaris-trade/issues/106)) ([20bfbef](https://github.com/0x67/polaris-trade/commit/20bfbef1f0c89c660e1d5d335e246f0e87486207))
+* **events:** add the risk decision and position records ([#104](https://github.com/0x67/polaris-trade/issues/104)) ([4c9becc](https://github.com/0x67/polaris-trade/commit/4c9beccfa29273f984aa2ae4b6d863e0aa42b46d))
+* **events:** open rtype band 0x50 for execution records ([#101](https://github.com/0x67/polaris-trade/issues/101)) ([f1c4fa3](https://github.com/0x67/polaris-trade/commit/f1c4fa323ebdc66b636c44874a5187a50352ea5d))
+* **orderbook:** add a book that keeps an order table per instrument ([#109](https://github.com/0x67/polaris-trade/issues/109)) ([aa99447](https://github.com/0x67/polaris-trade/commit/aa994474362ad845c52dba629afeebe974b53479))
+* **orderbook:** add a book that keeps the venue's only order table ([#107](https://github.com/0x67/polaris-trade/issues/107)) ([fdf1e92](https://github.com/0x67/polaris-trade/commit/fdf1e924ed9cd8438a4f03cb35e9b6ce4d33fcce))
+* **orderbook:** add an order index for code without a book ([#111](https://github.com/0x67/polaris-trade/issues/111)) ([ecd37ab](https://github.com/0x67/polaris-trade/commit/ecd37abec934bbc2de75f8799bbf9d08ae77757a))
+* **pipeline:** add a contract case for frames fed without a sequence ([#115](https://github.com/0x67/polaris-trade/issues/115)) ([da3035e](https://github.com/0x67/polaris-trade/commit/da3035e323800e89bd41702dc77d91e06a2343bb))
+* **pipeline:** let an adapter complete records after the book fills them ([#112](https://github.com/0x67/polaris-trade/issues/112)) ([3fcf6bc](https://github.com/0x67/polaris-trade/commit/3fcf6bcb932877e8a739f5eabaf521098ab55dc5))
+* **plugin:** plugin ABI version 3 with a complete entry and an order-table field ([#113](https://github.com/0x67/polaris-trade/issues/113)) ([ac6c60b](https://github.com/0x67/polaris-trade/commit/ac6c60b7e22f5022097e189250a05801cea07039))
+* **source-grpc:** add grpc links for the polaris feed contract ([#118](https://github.com/0x67/polaris-trade/issues/118)) ([a14e888](https://github.com/0x67/polaris-trade/commit/a14e88840e4101e73a4ac8602c7ef63d925666d1))
+* **source-sequenced:** add the polaris feed contract and a sequenced source ([#116](https://github.com/0x67/polaris-trade/issues/116)) ([162465c](https://github.com/0x67/polaris-trade/commit/162465c5650da9e67feb5bb3a6792c287ca4f7ed))
+* **source-websocket:** add a feed contract link and connect headers ([#117](https://github.com/0x67/polaris-trade/issues/117)) ([df7a7da](https://github.com/0x67/polaris-trade/commit/df7a7da39b66735de40429658d5ff5d317021cc4))
+
+
+### Bug fixes
+
+* **orderbook:** clear orders resting without a side on an instrument reset ([#108](https://github.com/0x67/polaris-trade/issues/108)) ([f7217fb](https://github.com/0x67/polaris-trade/commit/f7217fb472cd2a0a6105167d0f1aa8b810c13105))
+* **plugin:** refuse an iteration table whose effective dates do not ascend ([#95](https://github.com/0x67/polaris-trade/issues/95)) ([eea6e2f](https://github.com/0x67/polaris-trade/commit/eea6e2f4f558981d66920a30dabef0cff3497a96))
+
+
+### Performance
+
+* **nasdaq:** run nasdaq on the per-instrument book without an adapter order table ([#121](https://github.com/0x67/polaris-trade/issues/121)) ([37845ce](https://github.com/0x67/polaris-trade/commit/37845ce4d3fcaa036a250f9da1ac1c5481a7682b))
+* **nasdaq:** size the adapter's order table from order_capacity ([#99](https://github.com/0x67/polaris-trade/issues/99)) ([96c215c](https://github.com/0x67/polaris-trade/commit/96c215ce9edff0dcd39d9b28397e4b6daaec773d))
+
+
+### Refactor
+
+* **events:** move the record tests into their own file ([#100](https://github.com/0x67/polaris-trade/issues/100)) ([7c4388c](https://github.com/0x67/polaris-trade/commit/7c4388cb96c802733fa37e89400083921cf6b57f))
+
+
+### Documentation
+
+* **orderbook:** note the correctness rule for change-only derived views ([#98](https://github.com/0x67/polaris-trade/issues/98)) ([84e33cd](https://github.com/0x67/polaris-trade/commit/84e33cdbe6035a22156c5557651e3a64f1b45a97))
+* **venue-common:** describe the iteration type in the readme ([#97](https://github.com/0x67/polaris-trade/issues/97)) ([2b74ade](https://github.com/0x67/polaris-trade/commit/2b74ade285683a69b7c8649975979f6667afa72f))
+
+
+### CI
+
+* **datafeed:** build the broker source features in the features job ([#122](https://github.com/0x67/polaris-trade/issues/122)) ([aa71893](https://github.com/0x67/polaris-trade/commit/aa7189381a84a45d245b122ae70fd196dc89b32f))
+
 ## [0.10.1](https://github.com/0x67/polaris-trade/compare/v0.10.0...v0.10.1) (2026-12-11)
 
 
