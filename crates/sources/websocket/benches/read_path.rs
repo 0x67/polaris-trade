@@ -1,5 +1,6 @@
 //! Read-path microbench over a local socket: cost of an empty poll and
-//! messages per second through `recv_batch`. Custom harness (no criterion).
+//! messages per second through `recv_batch` of `WebSocketSource`. Custom
+//! harness (no criterion).
 //! Full run: `cargo bench -p polaris-source-websocket --bench read_path`.
 //! Smoke: `cargo bench -p polaris-source-websocket --bench read_path -- --test`.
 
@@ -37,6 +38,7 @@ fn source(url: String) -> WebSocketSource {
     let channel = ChannelConfig {
         url,
         stream: StreamId(0),
+        headers: Vec::new(),
         subscribe: Vec::new(),
     };
     WebSocketSource::connect(WebSocketConfig::new(vec![channel])).expect("connect")

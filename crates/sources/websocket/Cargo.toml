@@ -12,8 +12,13 @@ publish = false
 [lib]
 name = "source_websocket"
 
+[features]
+# `testing::Server`, a scripted local WebSocket server, plain or TLS
+testing = ["dep:rcgen"]
+
 [dependencies]
 md-pipeline = { workspace = true }
+rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
 bytes = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -24,7 +29,8 @@ rustls-native-certs = "0.8.4"
 
 [dev-dependencies]
 md-pipeline = { workspace = true, features = ["testing"] }
-rcgen = "=0.14.10"
+# the integration tests use the crate's own test server
+polaris-source-websocket = { path = ".", features = ["testing"] }
 
 # Custom harness (no criterion): keeps the dep graph small and lets the bench
 # run offline. `cargo bench --bench read_path -- --test` smoke-runs it.
