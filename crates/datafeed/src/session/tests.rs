@@ -1,3 +1,4 @@
+use core::mem::offset_of;
 use std::sync::atomic::AtomicBool;
 
 use md_events::{Control, ControlKind, Level, LevelAction, Side, Status, Trade, rtype};
@@ -107,6 +108,23 @@ fn nasdaq_replace_msg(stock_locate: u16, old_id: u64, new_id: u64, shares: u32) 
     buf.extend_from_slice(&shares.to_be_bytes());
     buf.extend_from_slice(&1_600_000u32.to_be_bytes());
     buf
+}
+
+/// Routes `event` on its own through `route_record`, with an adapter that
+/// completes nothing.
+fn route_one(
+    event: MarketEvent,
+    engines: &mut SessionEngines<DefaultVenuePolicy>,
+    seq: &mut EgressSequencer<CollectingSink, SystemClock>,
+    restart: &mut RestartState,
+    stream: StreamId,
+) -> Result<(), SessionError> {
+    let mut events = [event];
+    let mut frame = FrameEvents {
+        events: &mut events,
+        adapter: &mut SpyAdapter::default(),
+    };
+    route_record(&mut frame, 0, engines, seq, restart, stream)
 }
 
 fn assert_atomic_replace_output(records: &[crate::sink::CollectedRecord]) {
@@ -366,24 +384,19 @@ fn nasdaq_replace_publishes_two_mbos_then_one_final_book_view() {
     assert!(stats.unknown_order_counts.is_empty());
     assert_atomic_replace_output(&seq.sink().records);
     let instrument = seq.sink().records[0].instrument_id;
+    let SessionBook::Engine(book) = &state.engines.book else {
+        panic!("a NASDAQ session runs the engine");
+    };
     assert!(
-        state
-            .engines
-            .book
-            .order_state(instrument, md_events::Side::Bid, 1001)
+        book.order_state(instrument, md_events::Side::Bid, 1001)
             .is_none()
     );
-    let replacement = state
-        .engines
-        .book
+    let replacement = book
         .order_state(instrument, md_events::Side::Bid, 2002)
         .expect("replacement order rests");
     assert_eq!(replacement.qty, 80);
     assert_eq!(
-        state
-            .engines
-            .book
-            .queue_position(instrument, md_events::Side::Bid, 2002),
+        book.queue_position(instrument, md_events::Side::Bid, 2002),
         Some(0)
     );
 }
@@ -394,8 +407,11 @@ fn nasdaq_replace_publishes_two_mbos_then_one_final_book_view() {
 fn ohlcv_reversal_end_to_end() {
     const SEC: u64 = 1_000_000_000;
 
-    let mut engines: SessionEngines<DefaultVenuePolicy> =
-        SessionEngines::new(DefaultVenuePolicy, default_ohlcv_resolutions());
+    let mut engines: SessionEngines<DefaultVenuePolicy> = SessionEngines::new(
+        DefaultVenuePolicy,
+        default_ohlcv_resolutions(),
+        OrderTable::InAdapter,
+    );
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut restart = RestartState::default();
 
@@ -421,7 +437,7 @@ fn ohlcv_reversal_end_to_end() {
         _pad: [0u8; 7],
     };
 
-    route_record(
+    route_one(
         MarketEvent::Trade(trade(100, 1_000, 10, 1)),
         &mut engines,
         &mut seq,
@@ -429,7 +445,7 @@ fn ohlcv_reversal_end_to_end() {
         StreamId(0),
     )
     .expect("route trade 1");
-    route_record(
+    route_one(
         MarketEvent::Trade(trade(150, 1_100, 5, 2)),
         &mut engines,
         &mut seq,
@@ -452,7 +468,7 @@ fn ohlcv_reversal_end_to_end() {
         "vwap of (1000x10, 1100x5) before the break"
     );
 
-    route_record(
+    route_one(
         MarketEvent::TradeBreak(md_events::TradeBreak {
             hdr: hdr(150),
             break_ref: 2,
@@ -482,8 +498,11 @@ fn ohlcv_reversal_end_to_end() {
 // discarded, so a maybe-bad-book instrument stays visible.
 #[test]
 fn unknown_order_counted_per_instrument() {
-    let mut engines: SessionEngines<DefaultVenuePolicy> =
-        SessionEngines::new(DefaultVenuePolicy, default_ohlcv_resolutions());
+    let mut engines: SessionEngines<DefaultVenuePolicy> = SessionEngines::new(
+        DefaultVenuePolicy,
+        default_ohlcv_resolutions(),
+        OrderTable::InAdapter,
+    );
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut restart = RestartState::default();
 
@@ -510,7 +529,7 @@ fn unknown_order_counted_per_instrument() {
         _pad: [0u8; 7],
     };
 
-    route_record(
+    route_one(
         MarketEvent::Mbo(mbo),
         &mut engines,
         &mut seq,
@@ -532,8 +551,11 @@ fn unknown_order_counted_per_instrument() {
 fn level_event_publishes_without_writing_the_book() {
     const INSTRUMENT: u32 = 7;
     const PRICE: i64 = 1_000;
-    let mut engines: SessionEngines<DefaultVenuePolicy> =
-        SessionEngines::new(DefaultVenuePolicy, default_ohlcv_resolutions());
+    let mut engines: SessionEngines<DefaultVenuePolicy> = SessionEngines::new(
+        DefaultVenuePolicy,
+        default_ohlcv_resolutions(),
+        OrderTable::InAdapter,
+    );
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut restart = RestartState::default();
     let hdr = |rtype| RecordHeader {
@@ -584,7 +606,7 @@ fn level_event_publishes_without_writing_the_book() {
     let best_bid: Vec<_> = steps
         .into_iter()
         .map(|event| {
-            route_record(event, &mut engines, &mut seq, &mut restart, StreamId(0)).expect("route");
+            route_one(event, &mut engines, &mut seq, &mut restart, StreamId(0)).expect("route");
             engines.book.best(INSTRUMENT, Side::Bid)
         })
         .collect();
@@ -621,8 +643,11 @@ fn second_stream_trades_publish_without_feeding_aggregates() {
     const INSTRUMENT: u32 = 7;
     const PRIMARY: StreamId = StreamId(0);
     const SECONDARY: StreamId = StreamId(1);
-    let mut engines: SessionEngines<DefaultVenuePolicy> =
-        SessionEngines::new(DefaultVenuePolicy, default_ohlcv_resolutions());
+    let mut engines: SessionEngines<DefaultVenuePolicy> = SessionEngines::new(
+        DefaultVenuePolicy,
+        default_ohlcv_resolutions(),
+        OrderTable::InAdapter,
+    );
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut restart = RestartState::default();
     let hdr = |rtype, ts_event| RecordHeader {
@@ -668,7 +693,7 @@ fn second_stream_trades_publish_without_feeding_aggregates() {
     let aggregates: Vec<_> = steps
         .into_iter()
         .map(|(stream, event)| {
-            route_record(event, &mut engines, &mut seq, &mut restart, stream).expect("route");
+            route_one(event, &mut engines, &mut seq, &mut restart, stream).expect("route");
             let bar = engines.ohlcv.open_bar(INSTRUMENT, SEC).expect("bar open");
             let vwap = engines.derive.apply_trade(&probe, PurposeSet::NONE).vwap;
             (bar.4, bar.5, vwap)
@@ -718,7 +743,7 @@ fn closed_bar_publishes_before_its_closer_on_its_stream() {
     const PRIMARY: StreamId = StreamId(0);
     const SECONDARY: StreamId = StreamId(1);
     let mut engines: SessionEngines<DefaultVenuePolicy> =
-        SessionEngines::new(DefaultVenuePolicy, vec![SEC]);
+        SessionEngines::new(DefaultVenuePolicy, vec![SEC], OrderTable::InAdapter);
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut restart = RestartState::default();
     let hdr = |rtype, ts_event| RecordHeader {
@@ -763,7 +788,7 @@ fn closed_bar_publishes_before_its_closer_on_its_stream() {
         _pad: [0u8; 7],
     });
 
-    let events = [
+    let mut events = [
         trade(100, 1),
         add,
         status(SEC + SEC / 2),
@@ -771,8 +796,9 @@ fn closed_bar_publishes_before_its_closer_on_its_stream() {
         status(2 * SEC + SEC / 2),
     ];
     route_events(
-        &events,
+        &mut events,
         &[(PRIMARY, 4), (SECONDARY, 5)],
+        &mut SpyAdapter::default(),
         &mut engines,
         &mut seq,
         &mut restart,
@@ -808,7 +834,7 @@ fn closed_bar_publishes_before_its_closer_on_its_stream() {
 fn engine_uses_configured_resolutions() {
     const SEC: u64 = 1_000_000_000;
     const FIVE_MIN: u64 = 300 * SEC;
-    let mut state = SessionState::new(vec![FIVE_MIN]);
+    let mut state = SessionState::new(vec![FIVE_MIN], OrderTable::InAdapter);
     let trade = Trade {
         hdr: RecordHeader {
             length: 0,
@@ -1330,4 +1356,246 @@ fn frame_outside_the_iteration_is_counted_per_stream_and_kind() {
             DebugValue::Counter(2),
         )]
     );
+}
+
+/// Adapter that finishes the records after a marked `Mbo` the way a venue
+/// without an order table does: a `Trade` takes the filled-in price and the
+/// side opposite the resting order, and an `Add` takes the filled-in quantity.
+/// It records every call with the record the book filled in.
+#[derive(Default)]
+struct CompletingAdapter {
+    calls: Vec<(usize, Mbo)>,
+    stats: AdapterStats,
+}
+
+impl DynAdapter for CompletingAdapter {
+    fn record_types(&self) -> &'static [u8] {
+        &[]
+    }
+
+    fn session(&self) -> SessionModel {
+        NASDAQ.session
+    }
+
+    fn feed(&mut self, _stream: StreamId, _payload: &[u8], _ts_recv: u64, _venue_seq: u64) {}
+
+    fn drain_into(&mut self, _out: &mut Vec<MarketEvent>) {}
+
+    fn stats(&self) -> AdapterStats {
+        self.stats
+    }
+
+    fn set_session_anchor(&mut self, _anchor_ns: u64) {}
+
+    fn complete(&mut self, events: &mut [MarketEvent], i: usize) {
+        let MarketEvent::Mbo(filled) = events[i] else {
+            return;
+        };
+        self.calls.push((i, filled));
+        for event in events[i + 1..].iter_mut().take(COMPLETE_SPAN - 1) {
+            match event {
+                MarketEvent::Trade(trade) => {
+                    trade.price = filled.price;
+                    trade.aggressor = match filled.side {
+                        Side::Bid => Side::Ask,
+                        _ => Side::Bid,
+                    };
+                }
+                MarketEvent::Mbo(add) if add.action == Action::Add => add.qty = filled.qty,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// An add, an execution of 30 with its trade, and a replace of the remaining 70
+/// at a new price, one frame each, with the replace in the next one-second bar.
+/// `as_partial` leaves out what a book that stores the orders fills in, and marks
+/// the execution and the replace's cancel for `complete`.
+fn add_execute_replace(as_partial: bool) -> [MarketEvent; 5] {
+    const SEC: u64 = 1_000_000_000;
+    let hdr = |rtype, ts_event, venue_seq| RecordHeader {
+        length: 0,
+        rtype,
+        venue: 1,
+        instrument_id: 7,
+        ts_event,
+        ts_recv: ts_event,
+        ts_egress: 0,
+        venue_seq,
+        egress_seq: 0,
+        flags: RecordFlags::NONE,
+        _pad: [0u8; 6],
+    };
+    let mbo = |ts_event, venue_seq, order_id, action, side, price, qty| Mbo {
+        hdr: hdr(rtype::MBO, ts_event, venue_seq),
+        order_id,
+        price,
+        qty,
+        action,
+        side,
+        participant: [0; 7],
+        _pad: [0u8; 7],
+    };
+    let marked = |mut mbo: Mbo| {
+        mbo._pad[partial::NEEDS_COMPLETE_BYTE] = partial::NEEDS_COMPLETE;
+        mbo
+    };
+    let trade = |price, aggressor| Trade {
+        hdr: hdr(rtype::TRADE, 200, 2),
+        price,
+        qty: 30,
+        aggressor,
+        trade_ref: 1,
+        _pad: [0u8; 7],
+    };
+    let replaced = SEC + 100;
+
+    let add = mbo(100, 1, 1, Action::Add, Side::Bid, 1_000, 100);
+    if !as_partial {
+        return [
+            MarketEvent::Mbo(add),
+            MarketEvent::Mbo(mbo(200, 2, 1, Action::Fill, Side::Bid, 1_000, 30)),
+            MarketEvent::Trade(trade(1_000, Side::Ask)),
+            MarketEvent::Mbo(mbo(replaced, 3, 1, Action::Cancel, Side::Bid, 1_000, 70)),
+            MarketEvent::Mbo(mbo(replaced, 3, 2, Action::Add, Side::Bid, 1_100, 70)),
+        ];
+    }
+    let mut inherit = mbo(replaced, 3, 2, Action::Add, Side::None, 1_100, 0);
+    inherit._pad[partial::INHERIT_BYTE] = partial::INHERIT;
+    [
+        MarketEvent::Mbo(add),
+        MarketEvent::Mbo(marked(mbo(200, 2, 1, Action::Fill, Side::None, 0, 30))),
+        MarketEvent::Trade(trade(0, Side::None)),
+        MarketEvent::Mbo(marked(mbo(
+            replaced,
+            3,
+            1,
+            Action::Cancel,
+            Side::None,
+            0,
+            partial::DELETE_ALL,
+        ))),
+        MarketEvent::Mbo(inherit),
+    ]
+}
+
+/// Routes `events` as three frames and returns every published record without
+/// its egress stamps.
+fn route_three_frames<A: DynAdapter>(
+    events: &mut [MarketEvent],
+    adapter: &mut A,
+    engines: &mut SessionEngines<DefaultVenuePolicy>,
+) -> Vec<(StreamId, u8, u32, u64, Vec<u8>)> {
+    let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
+    let spans = [(SOURCE_STREAM, 1), (SOURCE_STREAM, 3), (SOURCE_STREAM, 5)];
+    route_events(
+        events,
+        &spans,
+        adapter,
+        engines,
+        &mut seq,
+        &mut RestartState::default(),
+        &mut Vec::new(),
+    )
+    .expect("route");
+    seq.sink()
+        .records
+        .iter()
+        .map(|r| {
+            (
+                r.stream,
+                r.rtype,
+                r.instrument_id,
+                r.venue_seq,
+                r.body.clone(),
+            )
+        })
+        .collect()
+}
+
+// A table book with `complete` publishes what the engine publishes from
+// complete records, bars first: `complete` sees each marked record filled in
+// before the next record applies, the trade goes out rewritten, the replace's
+// add rests with the quantity `complete` gave it, and no mark is published.
+// @lat: [[datafeed/session#Venue book choice#Completion in the session]]
+#[test]
+fn a_table_book_with_complete_publishes_what_the_engine_does() {
+    const SEC: u64 = 1_000_000_000;
+    let mut engine = SessionEngines::new(DefaultVenuePolicy, vec![SEC], OrderTable::InAdapter);
+    let expected = route_three_frames(
+        &mut add_execute_replace(false),
+        &mut SpyAdapter::default(),
+        &mut engine,
+    );
+    let rtypes: Vec<_> = expected.iter().map(|r| r.1).collect();
+    assert_eq!(
+        rtypes,
+        [
+            rtype::MBO,
+            rtype::MBP10,
+            rtype::BBO,
+            rtype::MBO,
+            rtype::MBP10,
+            rtype::BBO,
+            rtype::TRADE,
+            rtype::OHLCV,
+            rtype::MBO,
+            rtype::MBO,
+            rtype::MBP10,
+            rtype::BBO,
+        ],
+        "the engine's order: the bar the replace closes goes out ahead of its segment"
+    );
+
+    for table in [OrderTable::PerInstrument, OrderTable::PerVenue] {
+        let mut engines = SessionEngines::new(DefaultVenuePolicy, vec![SEC], table);
+        let mut adapter = CompletingAdapter::default();
+
+        let published =
+            route_three_frames(&mut add_execute_replace(true), &mut adapter, &mut engines);
+
+        assert_eq!(published, expected, "{table:?}");
+        let seen: Vec<_> = adapter
+            .calls
+            .iter()
+            .map(|(i, mbo)| (*i, mbo.action, mbo.side, mbo.price, mbo.qty))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (0, Action::Fill, Side::Bid, 1_000, 30),
+                (0, Action::Cancel, Side::Bid, 1_000, 70)
+            ],
+            "{table:?}: one call per marked record, each filled in"
+        );
+        assert_eq!(
+            engines.book.best(7, Side::Bid),
+            Some((1_100, 70)),
+            "{table:?}"
+        );
+        let qty = offset_of!(Mbo, qty) - size_of::<RecordHeader>();
+        let pad = offset_of!(Mbo, _pad) - size_of::<RecordHeader>();
+        for (.., body) in published.iter().filter(|r| r.1 == rtype::MBO) {
+            assert_ne!(body[qty..qty + 8], partial::DELETE_ALL.to_ne_bytes());
+            assert_eq!(body[pad..pad + 7], [0; 7], "{table:?}: a published mark");
+        }
+    }
+}
+
+// The book follows the venue descriptor's `order_table`.
+#[test]
+fn from_config_builds_the_book_the_venue_asks_for() {
+    static PER_VENUE: VenueDescriptor = VenueDescriptor {
+        name: "test-per-venue",
+        order_table: OrderTable::PerVenue,
+        ..NASDAQ
+    };
+    let mut config = nasdaq_config(0, r#"{"kind":"replay","path":"unused"}"#);
+    let nasdaq = SessionState::from_config(&config).expect("state builds");
+    config.venue = &PER_VENUE;
+    let per_venue = SessionState::from_config(&config).expect("state builds");
+
+    assert!(matches!(nasdaq.engines.book, SessionBook::Engine(_)));
+    assert!(matches!(per_venue.engines.book, SessionBook::PerVenue(_)));
 }
