@@ -17,7 +17,7 @@ cargo run --release -p polaris-datafeed -- crates/datafeed/config.yaml
 
 ## Crates
 
-The twenty-six members share one version, and a release tags the repository `vX.Y.Z`. A consumer in another repository pins the crates it uses by that git tag.
+The twenty-seven members share one version, and a release tags the repository `vX.Y.Z`. A consumer in another repository pins the crates it uses by that git tag.
 
 | Crate | Package | What it is |
 | --- | --- | --- |
@@ -33,6 +33,7 @@ The twenty-six members share one version, and a release tags the repository `vX.
 | [`crates/clients/moldudp`](crates/clients/moldudp/README.md) | `polaris-client-moldudp` | MoldUDP64 client: wire codec, sequence reassembler, gap request handler, A/B arbiter, receiver |
 | [`crates/clients/soupbintcp`](crates/clients/soupbintcp/README.md) | `polaris-client-soupbintcp` | SoupBinTCP v3.0 client with wire codec, session state, heartbeats, and compressed variant |
 | `crates/sources/websocket` | `polaris-source-websocket` | WebSocket ingest source over tungstenite: one connection per stream, non-blocking polls, reconnect inside the batch call |
+| [`crates/sources/sequenced`](crates/sources/sequenced/README.md) | `polaris-source-sequenced` | The polaris feed contract (`polaris.feed.v1`): sequenced messages a broker sends over gRPC or WebSocket |
 | [`crates/events`](crates/events/README.md) | `polaris-events` | Normalized market-data event contract: records, flags, price, actions, trading state |
 | [`crates/pipeline`](crates/pipeline/README.md) | `polaris-pipeline` | Ingest/output traits, egress sequencing, instrument identity, versioned config, coverage |
 | [`crates/orderbook`](crates/orderbook/README.md) | `polaris-orderbook` | Venue-agnostic orderbook engine, venue policy hooks, and derived-view computation |
@@ -78,6 +79,7 @@ On an Apple M4 Pro the `datafeed` session replays the first 100,000,000 messages
 | [API reference](https://0x67.github.io/polaris-trade/) | workspace rustdoc, published on each release |
 | [BENCHMARKS.md](BENCHMARKS.md) | measured results and how they were taken |
 | [MDC1](crates/formats/mdc/docs/format.md) and [PBN1](crates/formats/pbn/docs/format.md) format pages | byte layout of the raw capture container and of the normalized record stream |
+| [Feed contract](crates/sources/sequenced/docs/feed-contract.md) | what a broker implements to send market data to polaris over gRPC or WebSocket |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | toolchain, git hooks, checks, commit and release conventions |
 | [CHANGELOG.md](CHANGELOG.md) | changes per release |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability, and which versions get fixes |

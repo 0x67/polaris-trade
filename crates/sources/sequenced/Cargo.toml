@@ -1,0 +1,39 @@
+[package]
+name = "polaris-source-sequenced"
+description = "The polaris feed contract (polaris.feed.v1): sequenced messages a broker sends over gRPC or WebSocket"
+version = "0.10.1" # x-release-please-version
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "source_sequenced"
+
+[features]
+# tonic client and server stubs for the Feed service
+rpc = ["dep:tonic", "dep:tonic-prost"]
+# `ScriptedLink`, a link that plays scripted subscriptions, and `run_link_cases`, the scenarios
+# every link passes, for tests of links and of the datafeed
+testing = []
+
+[dependencies]
+bytes = { workspace = true }
+md-pipeline = { workspace = true }
+prost = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tonic = { workspace = true, optional = true, features = ["codegen"] }
+tonic-prost = { workspace = true, optional = true }
+
+[dev-dependencies]
+# the integration tests use the crate's own test helpers
+polaris-source-sequenced = { path = ".", features = ["testing"] }
+md-pipeline = { workspace = true, features = ["testing"] }
+protox = { workspace = true }
+tonic-prost-build = { workspace = true }
+
+[lints]
+workspace = true

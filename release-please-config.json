@@ -160,6 +160,10 @@
         {
           "type": "generic",
           "path": "crates/sources/websocket/Cargo.toml"
+        },
+        {
+          "type": "generic",
+          "path": "crates/sources/sequenced/Cargo.toml"
         }
       ]
     }
