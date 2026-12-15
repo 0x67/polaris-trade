@@ -300,8 +300,9 @@ fn silence_past_the_idle_bound_subscribes_again<L: SequencedLink>(
     build: &impl Fn(Vec<Script>) -> (L, SubscribeLog),
 ) {
     let scripts = vec![serve(vec![data(1)], false), serve(vec![data(2)], false)];
+    // wide enough that a busy machine delivers the first message in time
     let config = SequencedConfig {
-        idle_timeout: Duration::from_millis(20),
+        idle_timeout: Duration::from_millis(250),
         ..quick()
     };
     let (link, log) = build(scripts);

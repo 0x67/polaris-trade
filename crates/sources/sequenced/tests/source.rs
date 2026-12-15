@@ -1,5 +1,8 @@
 //! `SequencedSource` over a scripted link: the ingest contract, the scenarios
-//! every link must pass, and where a loss ends a batch.
+//! every link must pass, where a loss ends a batch, and when the idle bound
+//! starts.
+
+use std::{thread, time::Duration};
 
 use bytes::Bytes;
 use md_pipeline::{
@@ -7,9 +10,9 @@ use md_pipeline::{
     ingest::testing::{IngestCase, ScenarioSpec, run_ingest_cases},
 };
 use source_sequenced::{
-    Loss, SequencedConfig, SequencedSource,
+    LinkError, Loss, SequencedConfig, SequencedLink, SequencedSource,
     testing::{LinkCase, Script, ScriptedLink, run_link_cases},
-    v1::{FeedMessage, Kind},
+    v1::{Cursor, FeedMessage, Kind},
 };
 
 // A scripted link hands out its messages on the first poll, which the
@@ -100,4 +103,55 @@ fn a_loss_ends_the_batch() {
         count: Some(4),
     };
     assert_eq!(seen, [(2, loss)], "the loss drains before frame 7");
+}
+
+/// Answers each subscribe after `delay`, like a broker slow to send its
+/// response headers, and has its message ready from the third poll after it.
+struct SlowLink {
+    delay: Duration,
+    polls: u32,
+    message: Option<FeedMessage>,
+}
+
+impl SequencedLink for SlowLink {
+    fn subscribe(&mut self, _cursors: &[Cursor]) -> Result<(), LinkError> {
+        thread::sleep(self.delay);
+        self.polls = 0;
+        Ok(())
+    }
+
+    fn poll(&mut self, out: &mut Vec<FeedMessage>, _max: usize) -> Result<usize, LinkError> {
+        self.polls += 1;
+        if self.polls < 3 {
+            return Ok(0);
+        }
+        Ok(self.message.take().map_or(0, |message| {
+            out.push(message);
+            1
+        }))
+    }
+}
+
+// The idle bound starts when the subscribe returns. Counting the wait for the
+// broker's answer would drop every subscription of a broker that answers
+// slower than the bound before its first message is read.
+#[test]
+fn a_slow_subscribe_does_not_count_as_silence() {
+    let link = SlowLink {
+        delay: Duration::from_millis(300),
+        polls: 0,
+        message: Some(data(1)),
+    };
+    let config = SequencedConfig {
+        idle_timeout: Duration::from_millis(150),
+        ..SequencedConfig::default()
+    };
+    let mut src = SequencedSource::new(link, &[StreamId(0)], config);
+
+    let mut frames = Vec::new();
+    for _ in 0..5 {
+        src.recv_batch(&mut frames, 64).expect("source runs");
+    }
+    let seqs: Vec<u64> = frames.iter().map(IngestFrame::venue_seq).collect();
+    assert_eq!(seqs, [1], "the message after a slow subscribe");
 }

@@ -177,10 +177,14 @@ impl<L: SequencedLink> SequencedSource<L> {
 
     /// Open a subscription at the tracker's cursors. False when it failed and
     /// the link is down.
-    fn subscribe(&mut self, failures: u32, now: Instant) -> bool {
+    fn subscribe(&mut self, failures: u32) -> bool {
         self.polled.clear();
         self.next = 0;
-        match self.link.subscribe(&self.tracker.cursors()) {
+        let subscribed = self.link.subscribe(&self.tracker.cursors());
+        // read after the call, which may block until the broker answers: the
+        // idle bound and the backoff start from its end
+        let now = Instant::now();
+        match subscribed {
             Ok(()) => {
                 self.tracker.subscribed();
                 self.state = Link::Up {
@@ -210,9 +214,8 @@ impl<L: SequencedLink> SequencedSource<L> {
     /// Refill `polled` from the link, subscribing first when a retry is due.
     /// False when nothing new is ready.
     fn fill(&mut self, budget: usize) -> bool {
-        let now = Instant::now();
         if let Link::Down { failures, retry_at } = self.state
-            && (self.closed || now < retry_at || !self.subscribe(failures, now))
+            && (self.closed || Instant::now() < retry_at || !self.subscribe(failures))
         {
             return false;
         }
@@ -225,7 +228,9 @@ impl<L: SequencedLink> SequencedSource<L> {
         };
         self.polled.clear();
         self.next = 0;
-        match self.link.poll(&mut self.polled, budget) {
+        let polled = self.link.poll(&mut self.polled, budget);
+        let now = Instant::now();
+        match polled {
             Ok(0) => {
                 let silent = now.saturating_duration_since(last_recv);
                 if silent > self.config.idle_timeout {
@@ -276,7 +281,7 @@ impl<L: SequencedLink> SequencedSource<L> {
                     .map_or(0, |c| c.next_seq);
                 tracing::warn!(stream, expected, "feed gap, subscribing again");
                 if let Link::Up { failures, .. } = self.state {
-                    self.subscribe(failures, Instant::now());
+                    self.subscribe(failures);
                 }
                 return 0;
             }
