@@ -8,7 +8,9 @@ mod support;
 
 use std::time::Duration;
 
-use datafeed::{restart::RestartState, session, sink::CollectingSink, source, tap::NoopTap};
+use datafeed::{
+    restart::RestartState, session, sink::CollectingSink, source, tap::NoopTap, venue::NASDAQ,
+};
 use md_events::rtype;
 use md_pipeline::{
     EgressSequencer, IngestFrame, IngestSource, StreamId, SystemClock, VenueAdapter, VenueId,
@@ -113,7 +115,7 @@ async fn nasdaq_live_session_produces_normalized_records() {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut tap = NoopTap;
-    let mut state = session::SessionState::default();
+    let mut state = session::SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
 
     let (stats, _src) = session::run(
@@ -184,7 +186,7 @@ async fn venue_seq_threaded() {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut tap = NoopTap;
-    let mut state = session::SessionState::default();
+    let mut state = session::SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
 
     let (_stats, _src) = session::run(
@@ -261,7 +263,7 @@ async fn reconnect_resumes() {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut tap = NoopTap;
-    let mut state = session::SessionState::default();
+    let mut state = session::SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
 
     let (first, replay) = source::connect_tcp_resuming(

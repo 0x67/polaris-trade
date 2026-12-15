@@ -8,14 +8,15 @@ use std::mem::size_of;
 
 use md_events::{
     Action, AssetClass, BreakRefKind, Control, ControlKind, Imbalance, Mbo, Price, RecordFlags,
-    RecordHeader, SentinelScheme, Side, Status, Trade, TradeBreak, TradingState, rtype,
+    RecordHeader, SentinelScheme, Side, Status, Trade, TradeBreak, TradingState,
+    partial::{DELETE_ALL, INHERIT, INHERIT_BYTE, NEEDS_COMPLETE, NEEDS_COMPLETE_BYTE},
+    rtype,
 };
 use md_pipeline::{
     AdapterStats, ClosureModel, Coverage, CoverageMatrix, DefinitionEvent, InstrumentRegistry,
     MarketEvent, RollModel, SessionModel, StreamId, VenueAdapter, VenueId,
 };
 use orderbook_engine::StatusMachine;
-use rustc_hash::FxHashMap;
 
 use crate::itch_v5::{
     self, AddOrderMpidAttributionView, AddOrderNoMpidView, BrokenTradeView, CrossTradeView,
@@ -55,28 +56,20 @@ pub enum NasdaqAdapterError {
     UnknownKind,
 }
 
-/// Resting order state the adapter must track itself: NASDAQ's execution,
-/// cancel, delete, and replace messages carry only the order reference
-/// number, never side or symbol (`OrderReplaceView`'s own doc: "Side, stock
-/// symbol, and attribution cannot change and are not resent"). Downstream
-/// `BookEngine::apply_mbo` keys resting orders on `(instrument, side,
-/// order_id)`, so a wrong side on a later `Mbo` silently orphans the fill.
-/// `remaining_qty` tracks displayed shares left so a full fill can evict the
-/// entry: ITCH 5.0 sends no Delete after a full execution.
-#[derive(Clone, Copy)]
-struct OrderState {
-    instrument_id: u32,
-    side: Side,
-    price: i64,
-    remaining_qty: u64,
-    participant: [u8; 7],
-}
+/// Locate code with no minted instrument yet.
+const UNMINTED: u32 = u32::MAX;
 
 /// NASDAQ TotalView-ITCH 5.0 adapter: `itch_v5::HotVisitor` impl that maps
 /// all 23 kinds to normalized records and buffers them for the pipeline to
-/// drain. Holds its own instrument registry, trading-state machine, and
-/// resting-order table so it can run standalone against a replay source with
-/// no book engine attached.
+/// drain. Holds its own instrument registry and trading-state machine.
+///
+/// It keeps no order table. NASDAQ's execution, cancel, delete and replace
+/// messages carry the order reference number but not the side or price
+/// (`OrderReplaceView`'s own doc: "Side, stock symbol, and attribution cannot
+/// change and are not resent"), so those records leave the adapter partial,
+/// with the marks of `md_events::partial`, for the book to fill in from the
+/// resting order. Code that drains the adapter without a book fills them with
+/// `orderbook_engine::OrderIndex` and [`VenueAdapter::complete`].
 pub struct NasdaqAdapter {
     venue: VenueId,
     /// Epoch-ns UTC of the trade-date midnight in the venue reference
@@ -85,10 +78,10 @@ pub struct NasdaqAdapter {
     /// installs another through `set_session_anchor`.
     session_midnight_ns: u64,
     registry: InstrumentRegistry,
+    // instrument last minted per locate code, so an order message finds its
+    // instrument without a registry lookup
+    locate_ids: Vec<u32>,
     status: StatusMachine,
-    // order refs come from the venue feed, so the table needs no hash-flooding
-    // defence and FxHash beats the std SipHash default here
-    orders: FxHashMap<u64, OrderState>,
     out: Vec<MarketEvent>,
     stats: AdapterStats,
     /// Wire venue sequence of the message currently being decoded, stamped
@@ -114,8 +107,8 @@ impl VenueAdapter for NasdaqAdapter {
             venue: config.venue,
             session_midnight_ns: config.session_midnight_ns,
             registry: InstrumentRegistry::new(),
+            locate_ids: vec![UNMINTED; usize::from(u16::MAX) + 1],
             status: StatusMachine::new(),
-            orders: FxHashMap::default(),
             out: Vec::new(),
             stats: AdapterStats::default(),
             cur_venue_seq: 0,
@@ -235,25 +228,24 @@ impl VenueAdapter for NasdaqAdapter {
     fn set_session_anchor(&mut self, anchor_ns: u64) {
         self.session_midnight_ns = anchor_ns;
     }
+
+    /// Copies the filled-in execution into the `Trade` after it: the resting
+    /// price for an execution without a price, and the aggressor opposite the
+    /// resting side for both kinds.
+    fn complete(&mut self, events: &mut [MarketEvent], i: usize) {
+        let MarketEvent::Mbo(fill) = events[i] else {
+            return;
+        };
+        if let Some(MarketEvent::Trade(trade)) = events.get_mut(i + 1) {
+            if fill.action == Action::Fill {
+                trade.price = fill.price;
+            }
+            trade.aggressor = aggressor_of_resting(fill.side);
+        }
+    }
 }
 
 impl NasdaqAdapter {
-    /// Reserves the order table for `orders` resting orders, the peak the
-    /// session expects (the datafeed passes its `order_capacity`), so the
-    /// table neither grows nor rehashes mid-session. It reserves twice that
-    /// count: deletes leave deleted slots behind, and a table sized for the
-    /// peak alone fills with them and rehashes every so often, 10 ms to 40 ms
-    /// a time with 1.7 to 1.9 million orders resting on a full NASDAQ day.
-    pub fn reserve_orders(&mut self, orders: usize) {
-        self.orders.reserve(orders.saturating_mul(2));
-    }
-
-    /// Resting order count. Mirrors `orderbook_engine::BookEngine::order_count`;
-    /// stays bounded across a full session since fills evict on zero remaining.
-    pub fn order_count(&self) -> usize {
-        self.orders.len()
-    }
-
     // venue_seq is per-message, not per-record: E and C each emit two
     // records from one frame, and both carry that frame's one wire sequence.
     fn header(&mut self, rt: u8, size: usize, instrument_id: u32, ts_event: u64) -> RecordHeader {
@@ -302,7 +294,9 @@ impl NasdaqAdapter {
             qty_scale: 0,
             lot_size: 0,
         };
-        self.registry.upsert(&ev).0
+        let id = self.registry.upsert(&ev).0;
+        self.locate_ids[usize::from(stock_locate)] = id;
+        id
     }
 
     // fallback to the raw locate code when no directory alias has been
@@ -314,72 +308,85 @@ impl NasdaqAdapter {
             .unwrap_or(stock_locate as u32)
     }
 
-    // instrument, side, resting price for a message that references an order by
-    // id. Falls back to the locate-code instrument and unknown side when the
-    // order was never tracked: isolated tests skip the Add, a real feed never does.
-    fn order_fields(
-        &self,
-        order_id: u64,
-        stock_locate: u16,
-        ts_event: u64,
-    ) -> (u32, Side, i64, u64, [u8; 7]) {
-        match self.orders.get(&order_id) {
-            Some(s) => (
-                s.instrument_id,
-                s.side,
-                s.price,
-                s.remaining_qty,
-                s.participant,
-            ),
-            None => (
-                self.resolve_instrument(stock_locate, ts_event),
-                Side::None,
-                0,
-                0,
-                [0; 7],
-            ),
+    // instrument of an order message, from the instrument last minted for its
+    // locate code
+    fn order_instrument(&self, stock_locate: u16, ts_event: u64) -> u32 {
+        match self.locate_ids[usize::from(stock_locate)] {
+            UNMINTED => self.resolve_instrument(stock_locate, ts_event),
+            id => id,
         }
     }
 
-    // like order_fields but retires the order id (delete and replace remove it).
-    fn take_order_fields(
+    // an order event without the side, price or participant of the order it
+    // names, which the book fills in from the resting order
+    fn partial_mbo(
         &mut self,
-        order_id: u64,
-        stock_locate: u16,
-        ts_event: u64,
-    ) -> (u32, Side, i64, u64, [u8; 7]) {
-        match self.orders.remove(&order_id) {
-            Some(s) => (
-                s.instrument_id,
-                s.side,
-                s.price,
-                s.remaining_qty,
-                s.participant,
-            ),
-            None => (
-                self.resolve_instrument(stock_locate, ts_event),
-                Side::None,
-                0,
-                0,
-                [0; 7],
-            ),
+        v: OrderRef,
+        action: Action,
+        price: i64,
+        qty: u64,
+        flags: RecordFlags,
+    ) -> Mbo {
+        let instrument_id = self.order_instrument(v.stock_locate, v.ts_event);
+        let hdr = self.next_header(
+            rtype::MBO,
+            size_of::<Mbo>(),
+            instrument_id,
+            v.ts_event,
+            flags,
+        );
+        Mbo {
+            hdr,
+            order_id: v.order_id,
+            price,
+            qty,
+            action,
+            side: Side::None,
+            participant: [0u8; 7],
+            _pad: [0u8; 7],
         }
+    }
+
+    // an execution's Mbo, marked for `complete`, and its Trade
+    fn push_execution(&mut self, mut fill: Mbo, match_number: u64) {
+        fill._pad[NEEDS_COMPLETE_BYTE] = NEEDS_COMPLETE;
+        let trade_hdr = self.next_header(
+            rtype::TRADE,
+            size_of::<Trade>(),
+            fill.hdr.instrument_id,
+            fill.hdr.ts_event,
+            fill.hdr.flags,
+        );
+        self.out.push(MarketEvent::Mbo(fill));
+        self.out.push(MarketEvent::Trade(Trade {
+            hdr: trade_hdr,
+            price: fill.price,
+            qty: fill.qty,
+            aggressor: Side::None,
+            trade_ref: match_number,
+            _pad: [0u8; 7],
+        }));
     }
 
     fn ts_event(&self, wire_ts: u64) -> u64 {
         self.session_midnight_ns.wrapping_add(wire_ts)
     }
 
-    // subtract executed qty, evict once remaining hits 0: ITCH 5.0 sends no
-    // Delete after a full fill. mirrors BookEngine::apply_mbo's Fill arm.
-    fn apply_reduction(&mut self, order_id: u64, qty: u64) {
-        if let Some(state) = self.orders.get_mut(&order_id) {
-            state.remaining_qty = state.remaining_qty.saturating_sub(qty);
-            if state.remaining_qty == 0 {
-                self.orders.remove(&order_id);
-            }
+    fn order_ref(&self, order_id: u64, stock_locate: u16, wire_ts: u64) -> OrderRef {
+        OrderRef {
+            order_id,
+            stock_locate,
+            ts_event: self.ts_event(wire_ts),
         }
     }
+}
+
+/// What an order lifecycle message says about the order it names.
+#[derive(Clone, Copy)]
+struct OrderRef {
+    order_id: u64,
+    stock_locate: u16,
+    ts_event: u64,
 }
 
 fn classify(payload: &[u8]) -> Result<u8, NasdaqAdapterError> {
@@ -632,16 +639,6 @@ impl HotVisitor for NasdaqAdapter {
         let instrument_id = self.resolve_or_mint(v.stock(), v.stock_locate(), ts_event);
         let side = map_side(v.buy_sell_indicator());
         let price = Price::from_venue(v.price() as i64, 4, SentinelScheme::NoSentinel).raw();
-        self.orders.insert(
-            v.order_reference_number(),
-            OrderState {
-                instrument_id,
-                side,
-                price,
-                remaining_qty: v.shares() as u64,
-                participant: [0; 7],
-            },
-        );
         let hdr = self.header(rtype::MBO, size_of::<Mbo>(), instrument_id, ts_event);
         self.out.push(MarketEvent::Mbo(Mbo {
             hdr,
@@ -661,16 +658,6 @@ impl HotVisitor for NasdaqAdapter {
         let side = map_side(v.buy_sell_indicator());
         let price = Price::from_venue(v.price() as i64, 4, SentinelScheme::NoSentinel).raw();
         let participant = attribution_participant(v.attribution());
-        self.orders.insert(
-            v.order_reference_number(),
-            OrderState {
-                instrument_id,
-                side,
-                price,
-                remaining_qty: v.shares() as u64,
-                participant,
-            },
-        );
         let hdr = self.header(rtype::MBO, size_of::<Mbo>(), instrument_id, ts_event);
         self.out.push(MarketEvent::Mbo(Mbo {
             hdr,
@@ -685,42 +672,15 @@ impl HotVisitor for NasdaqAdapter {
     }
 
     fn order_executed(&mut self, v: OrderExecutedView<'_>) {
-        let ts_event = self.ts_event(v.timestamp());
-        let order_id = v.order_reference_number();
-        let (instrument_id, side, price, _, participant) =
-            self.order_fields(order_id, v.stock_locate(), ts_event);
+        let order = self.order_ref(v.order_reference_number(), v.stock_locate(), v.timestamp());
         let qty = v.executed_shares() as u64;
-        self.apply_reduction(order_id, qty);
-        let mbo_hdr = self.header(rtype::MBO, size_of::<Mbo>(), instrument_id, ts_event);
-        self.out.push(MarketEvent::Mbo(Mbo {
-            hdr: mbo_hdr,
-            order_id,
-            price,
-            qty,
-            action: Action::Fill,
-            side,
-            participant,
-            _pad: [0u8; 7],
-        }));
-        let trade_hdr = self.header(rtype::TRADE, size_of::<Trade>(), instrument_id, ts_event);
-        self.out.push(MarketEvent::Trade(Trade {
-            hdr: trade_hdr,
-            price,
-            qty,
-            // side is the resting order's; taker sits opposite
-            aggressor: aggressor_of_resting(side),
-            trade_ref: v.match_number(),
-            _pad: [0u8; 7],
-        }));
+        let fill = self.partial_mbo(order, Action::Fill, 0, qty, RecordFlags::NONE);
+        self.push_execution(fill, v.match_number());
     }
 
     fn order_executed_with_price(&mut self, v: OrderExecutedWithPriceView<'_>) {
-        let ts_event = self.ts_event(v.timestamp());
-        let order_id = v.order_reference_number();
-        let (instrument_id, side, _, _, participant) =
-            self.order_fields(order_id, v.stock_locate(), ts_event);
+        let order = self.order_ref(v.order_reference_number(), v.stock_locate(), v.timestamp());
         let qty = v.executed_shares() as u64;
-        self.apply_reduction(order_id, qty);
         let price =
             Price::from_venue(v.execution_price() as i64, 4, SentinelScheme::NoSentinel).raw();
         let flags = if v.printable() == b'N' {
@@ -728,112 +688,43 @@ impl HotVisitor for NasdaqAdapter {
         } else {
             RecordFlags::NONE
         };
-        let mbo_hdr =
-            self.next_header(rtype::MBO, size_of::<Mbo>(), instrument_id, ts_event, flags);
-        self.out.push(MarketEvent::Mbo(Mbo {
-            hdr: mbo_hdr,
-            order_id,
-            price,
-            qty,
-            action: Action::FillWithPrice,
-            side,
-            participant,
-            _pad: [0u8; 7],
-        }));
-        let trade_hdr = self.next_header(
-            rtype::TRADE,
-            size_of::<Trade>(),
-            instrument_id,
-            ts_event,
-            flags,
-        );
-        self.out.push(MarketEvent::Trade(Trade {
-            hdr: trade_hdr,
-            price,
-            qty,
-            // side is the resting order's; taker sits opposite
-            aggressor: aggressor_of_resting(side),
-            trade_ref: v.match_number(),
-            _pad: [0u8; 7],
-        }));
+        let fill = self.partial_mbo(order, Action::FillWithPrice, price, qty, flags);
+        self.push_execution(fill, v.match_number());
     }
 
     fn order_cancel(&mut self, v: OrderCancelView<'_>) {
-        let ts_event = self.ts_event(v.timestamp());
-        let order_id = v.order_reference_number();
-        let (instrument_id, side, price, _, participant) =
-            self.order_fields(order_id, v.stock_locate(), ts_event);
+        let order = self.order_ref(v.order_reference_number(), v.stock_locate(), v.timestamp());
         let qty = v.cancelled_shares() as u64;
-        self.apply_reduction(order_id, qty);
-        let hdr = self.header(rtype::MBO, size_of::<Mbo>(), instrument_id, ts_event);
-        self.out.push(MarketEvent::Mbo(Mbo {
-            hdr,
-            order_id,
-            price,
-            qty,
-            action: Action::Cancel,
-            side,
-            participant,
-            _pad: [0u8; 7],
-        }));
+        let cancel = self.partial_mbo(order, Action::Cancel, 0, qty, RecordFlags::NONE);
+        self.out.push(MarketEvent::Mbo(cancel));
     }
 
     fn order_delete(&mut self, v: OrderDeleteView<'_>) {
-        let ts_event = self.ts_event(v.timestamp());
-        let order_id = v.order_reference_number();
-        let (instrument_id, side, price, remaining_qty, participant) =
-            self.take_order_fields(order_id, v.stock_locate(), ts_event);
-        let hdr = self.header(rtype::MBO, size_of::<Mbo>(), instrument_id, ts_event);
-        self.out.push(MarketEvent::Mbo(Mbo {
-            hdr,
-            order_id,
-            price,
-            qty: remaining_qty,
-            action: Action::Cancel,
-            side,
-            participant,
-            _pad: [0u8; 7],
-        }));
+        let order = self.order_ref(v.order_reference_number(), v.stock_locate(), v.timestamp());
+        let delete = self.partial_mbo(order, Action::Cancel, 0, DELETE_ALL, RecordFlags::NONE);
+        self.out.push(MarketEvent::Mbo(delete));
     }
 
+    // the replacement inherits the replaced order's side and participant from
+    // the book: ITCH resends neither
     fn order_replace(&mut self, v: OrderReplaceView<'_>) {
-        let ts_event = self.ts_event(v.timestamp());
-        let old_id = v.original_order_reference_number();
-        let new_id = v.new_order_reference_number();
-        let (instrument_id, side, old_price, old_remaining, participant) =
-            self.take_order_fields(old_id, v.stock_locate(), ts_event);
-        let price = Price::from_venue(v.price() as i64, 4, SentinelScheme::NoSentinel).raw();
-        self.orders.insert(
-            new_id,
-            OrderState {
-                instrument_id,
-                side,
-                price,
-                remaining_qty: v.shares() as u64,
-                participant,
-            },
+        let old = self.order_ref(
+            v.original_order_reference_number(),
+            v.stock_locate(),
+            v.timestamp(),
         );
-        let hdr = self.header(rtype::MBO, size_of::<Mbo>(), instrument_id, ts_event);
-        self.out.push(MarketEvent::Mbo(Mbo {
-            hdr,
-            order_id: old_id,
-            price: old_price,
-            qty: old_remaining,
-            action: Action::Cancel,
-            side,
-            participant,
-            _pad: [0u8; 7],
-        }));
-        self.out.push(MarketEvent::Mbo(Mbo {
-            hdr,
-            order_id: new_id,
+        let price = Price::from_venue(v.price() as i64, 4, SentinelScheme::NoSentinel).raw();
+        let delete = self.partial_mbo(old, Action::Cancel, 0, DELETE_ALL, RecordFlags::NONE);
+        let mut add = Mbo {
+            order_id: v.new_order_reference_number(),
             price,
             qty: v.shares() as u64,
             action: Action::Add,
-            side,
-            participant,
-            _pad: [0u8; 7],
-        }));
+            ..delete
+        };
+        add._pad[INHERIT_BYTE] = INHERIT;
+        self.out.push(MarketEvent::Mbo(delete));
+        self.out.push(MarketEvent::Mbo(add));
     }
 
     fn trade(&mut self, v: TradeView<'_>) {
@@ -960,6 +851,3 @@ impl HotVisitor for NasdaqAdapter {
         self.stats.unknown_kind += 1;
     }
 }
-
-#[cfg(test)]
-mod tests;

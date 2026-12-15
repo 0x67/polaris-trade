@@ -15,6 +15,7 @@ use datafeed::{
     session::{self, SessionState, SessionStats},
     sink::NullSink,
     tap::NoopTap,
+    venue::NASDAQ,
 };
 use md_pipeline::{
     DynAdapter, EgressSequencer, IngestError, IngestFrame, IngestSource, VenueAdapter, VenueId,
@@ -130,7 +131,7 @@ pub fn session_pass(path: &Path, max_messages: u64) -> (SessionStats, Duration, 
     }));
     let adapter_low14 = low14(&*adapter);
     let mut sequence = EgressSequencer::new(NullSink, SharedClock::new());
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
 
     let started = Instant::now();
     let (stats, source) = session::run(

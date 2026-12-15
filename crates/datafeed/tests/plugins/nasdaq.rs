@@ -21,7 +21,7 @@ polaris_plugin::export_adapter!(
             closure: ClosureModel::None,
         },
         iterations: proto_nasdaq::itch_v5::ITERATIONS,
-        order_table: OrderTable::InAdapter,
+        order_table: OrderTable::PerInstrument,
     },
     config: config,
 );

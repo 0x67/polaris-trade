@@ -140,9 +140,9 @@ A `complete` call through the raw entry and through the host wrapper rewrites th
 
 ### NASDAQ parity
 
-The NASDAQ adapter exported through `export_adapter!` and run through `PluginAdapter` emits the same events, counters, record types and session as the same adapter boxed as a native `DynAdapter`.
+The NASDAQ adapter exported through `export_adapter!` and run through `PluginAdapter` emits and completes the same events, counters, record types and session as the same adapter boxed as a native `DynAdapter`.
 
-[[crates/plugin/tests/nasdaq_plugin.rs#nasdaq_through_the_plugin_matches_the_native_adapter]] feeds the venue crate's ITCH prefix fixture (14,348 frames of definitions, trading states and a system event), then the order-book reference fixture's 34 book messages, and sets a New York anchor on both adapters between them. It compares every event in order and requires every frame decoded and order events present.
+[[crates/plugin/tests/nasdaq_plugin.rs#nasdaq_through_the_plugin_matches_the_native_adapter]] feeds the venue crate's ITCH prefix fixture (14,348 frames of definitions, trading states and a system event), then the order-book reference fixture's 34 book messages, and sets a New York anchor on both adapters between them. Each adapter's records go through its own `OrderIndex` and its `complete`, the plugin's across the ABI, with the test's `drain_completed` helper. It compares every event in order and requires every frame decoded, order events present and a trade whose aggressor `complete` set.
 
 ## Bench
 

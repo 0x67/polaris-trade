@@ -25,6 +25,8 @@ tracing = { workspace = true }
 # loads the example below in the bench
 libloading = { workspace = true }
 md-replay = { workspace = true }
+# fills in the NASDAQ adapter's partial records without a book
+orderbook-engine = { workspace = true }
 proto-nasdaq = { workspace = true, features = ["adapter"] }
 serde_json = { workspace = true }
 

@@ -4,14 +4,19 @@
 //! only exists behind that feature.
 #![cfg(feature = "adapter")]
 
+mod support;
+
 use md_events::{
     Action, BreakRefKind, ControlKind, Price, RecordFlags, SentinelScheme, Side, TradingState,
+    partial::{DELETE_ALL, INHERIT, INHERIT_BYTE, NEEDS_COMPLETE, NEEDS_COMPLETE_BYTE},
 };
 use md_pipeline::{BundledTzdb, MarketEvent, StreamId, VenueAdapter, VenueId};
+use orderbook_engine::OrderIndex;
 use proto_nasdaq::{
     adapter::{Config, NasdaqAdapter},
     itch_v5::*,
 };
+use support::completed::drain_completed;
 
 const ITCH: StreamId = StreamId(0);
 
@@ -31,12 +36,28 @@ fn adapter() -> NasdaqAdapter {
     })
 }
 
-fn feed_one(a: &mut NasdaqAdapter, row: &[u8]) -> Vec<MarketEvent> {
-    // decoded+1: consecutive per adapter instance, so repeated feed_one
-    // calls on one adapter never look like a sequence gap.
+fn feed(a: &mut NasdaqAdapter, row: &[u8]) {
+    // decoded+1: consecutive per adapter instance, so repeated feeds on one
+    // adapter never look like a sequence gap.
     let venue_seq = a.stats().decoded + 1;
     a.feed(ITCH, row, 100, venue_seq);
+}
+
+/// The records as the adapter emits them, partial ones included.
+fn feed_one(a: &mut NasdaqAdapter, row: &[u8]) -> Vec<MarketEvent> {
+    feed(a, row);
     a.drain().collect()
+}
+
+/// The records once `index` has filled them in and the adapter completed them.
+fn feed_completed(a: &mut NasdaqAdapter, index: &mut OrderIndex, row: &[u8]) -> Vec<MarketEvent> {
+    feed(a, row);
+    drain_completed(a, index)
+}
+
+// copies an Add's stock locate into a lifecycle row, as the venue sends it
+fn same_locate(row: &mut [u8], add: &[u8]) {
+    row[1..3].copy_from_slice(&add[1..3]);
 }
 
 /// A live runner replaces the anchor at each New York trade-date roll. The
@@ -350,9 +371,13 @@ fn maps_order_executed_to_mbo_fill_and_trade() {
             assert_eq!(m.order_id, v.order_reference_number());
             assert_eq!(m.qty, v.executed_shares() as u64);
             assert_eq!(
-                m.side,
-                Side::None,
-                "no prior Add tracked: standalone fallback"
+                (m.side, m.price),
+                (Side::None, 0),
+                "the book fills in the resting side and price"
+            );
+            assert_eq!(
+                m._pad[NEEDS_COMPLETE_BYTE], NEEDS_COMPLETE,
+                "marked for complete"
             );
             assert_eq!(
                 m.hdr.instrument_id,
@@ -367,20 +392,22 @@ fn maps_order_executed_to_mbo_fill_and_trade() {
             assert_eq!(t.trade_ref, v.match_number());
             assert_eq!(t.qty, v.executed_shares() as u64);
             assert_eq!(
-                t.aggressor,
-                Side::None,
-                "unknown resting side stays None, never inverted into garbage"
+                (t.aggressor, t.price),
+                (Side::None, 0),
+                "complete fills in the aggressor and price"
             );
         }
         other => panic!("expected Trade, got {other:?}"),
     }
 }
 
-// aggressor contract: OrderExecuted's side is the RESTING order's, threaded
-// from its Add; the emitted taker side is the opposite.
+// aggressor contract: OrderExecuted's side is the RESTING order's, which the
+// book fills in from its Add; `complete` puts the taker opposite it and the
+// resting price on the trade.
 #[test]
 fn order_executed_inverts_resting_side_into_aggressor() {
     let mut a = adapter();
+    let mut index = OrderIndex::new();
     let mut add = vec![0u8; AddOrderNoMpidView::SIZE];
     add[0] = b'A';
     add[11..19].copy_from_slice(&77u64.to_be_bytes()); // order_reference_number
@@ -388,23 +415,31 @@ fn order_executed_inverts_resting_side_into_aggressor() {
     add[20..24].copy_from_slice(&500u32.to_be_bytes()); // shares
     add[24..32].copy_from_slice(b"TEST    ");
     add[32..36].copy_from_slice(&1_000u32.to_be_bytes()); // price
-    feed_one(&mut a, &add);
+    feed_completed(&mut a, &mut index, &add);
+    let resting_price = Price::from_venue(1_000, 4, SentinelScheme::NoSentinel).raw();
 
     let mut exec = vec![0u8; OrderExecutedView::SIZE];
     exec[0] = b'E';
     exec[11..19].copy_from_slice(&77u64.to_be_bytes());
     exec[19..23].copy_from_slice(&200u32.to_be_bytes()); // executed_shares
     exec[23..31].copy_from_slice(&999u64.to_be_bytes()); // match_number
-    let recs = feed_one(&mut a, &exec);
+    let recs = feed_completed(&mut a, &mut index, &exec);
     assert_eq!(recs.len(), 2);
     match recs[0] {
-        MarketEvent::Mbo(m) => assert_eq!(m.side, Side::Bid, "book event keeps resting side"),
+        MarketEvent::Mbo(m) => {
+            assert_eq!(m.side, Side::Bid, "book event keeps resting side");
+            assert_eq!(m.price, resting_price);
+        }
         other => panic!("expected Mbo, got {other:?}"),
     }
     match recs[1] {
         MarketEvent::Trade(t) => {
             assert_eq!(t.trade_ref, 999);
             assert_eq!(t.aggressor, Side::Ask, "taker sits opposite resting Bid");
+            assert_eq!(
+                t.price, resting_price,
+                "the trade prints at the resting price"
+            );
         }
         other => panic!("expected Trade, got {other:?}"),
     }
@@ -428,6 +463,10 @@ fn maps_order_executed_with_price_to_mbo_and_trade() {
             assert_eq!(m.action, Action::FillWithPrice);
             assert_eq!(m.price, expected_price);
             assert_eq!(m.hdr.flags, expected_flags);
+            assert_eq!(
+                m._pad[NEEDS_COMPLETE_BYTE], NEEDS_COMPLETE,
+                "marked for complete"
+            );
         }
         other => panic!("expected Mbo, got {other:?}"),
     }
@@ -460,15 +499,17 @@ fn maps_order_cancel_to_mbo_cancel_partial() {
 #[test]
 fn maps_order_delete_to_mbo_cancel_full() {
     let mut a = adapter();
+    let mut index = OrderIndex::new();
     let mut add = synthetic_row(b'A', AddOrderNoMpidView::SIZE);
     add[11..19].copy_from_slice(&101u64.to_be_bytes());
     add[20..24].copy_from_slice(&73u32.to_be_bytes());
-    feed_one(&mut a, &add);
+    feed_completed(&mut a, &mut index, &add);
 
     let mut row = synthetic_row(b'D', OrderDeleteView::SIZE);
     row[11..19].copy_from_slice(&101u64.to_be_bytes());
+    same_locate(&mut row, &add);
     let v = OrderDeleteView::parse(&row).unwrap();
-    let recs = feed_one(&mut a, &row);
+    let recs = feed_completed(&mut a, &mut index, &row);
     assert_eq!(recs.len(), 1);
     match recs[0] {
         MarketEvent::Mbo(m) => {
@@ -480,20 +521,49 @@ fn maps_order_delete_to_mbo_cancel_full() {
     }
 }
 
+// a delete and a replace name the order and leave the rest to the book: the
+// whole remaining quantity, and the side and participant the replacement keeps
+#[test]
+fn delete_and_replace_leave_the_adapter_partial() {
+    let mut a = adapter();
+    let delete = feed_one(&mut a, &synthetic_row(b'D', OrderDeleteView::SIZE));
+    let replace_row = synthetic_row(b'U', OrderReplaceView::SIZE);
+    let v = OrderReplaceView::parse(&replace_row).unwrap();
+    let replace = feed_one(&mut a, &replace_row);
+
+    let (delete, cancel, add) = match (&delete[..], &replace[..]) {
+        ([MarketEvent::Mbo(d)], [MarketEvent::Mbo(c), MarketEvent::Mbo(n)]) => (*d, *c, *n),
+        other => panic!("expected one Mbo then two, got {other:?}"),
+    };
+    for m in [delete, cancel] {
+        assert_eq!(m.action, Action::Cancel);
+        assert_eq!((m.qty, m.price, m.side), (DELETE_ALL, 0, Side::None));
+    }
+    assert_eq!(cancel.order_id, v.original_order_reference_number());
+    assert_eq!(add.action, Action::Add);
+    assert_eq!(add.order_id, v.new_order_reference_number());
+    assert_eq!(add.qty, v.shares() as u64);
+    assert_eq!((add.side, add.participant), (Side::None, [0; 7]));
+    assert_eq!(add._pad[INHERIT_BYTE], INHERIT);
+    assert_eq!(add.hdr, cancel.hdr);
+}
+
 #[test]
 fn maps_order_replace_to_cancel_then_add() {
     let mut a = adapter();
+    let mut index = OrderIndex::new();
     let mut add = synthetic_row(b'F', AddOrderMpidAttributionView::SIZE);
     add[11..19].copy_from_slice(&101u64.to_be_bytes());
     add[20..24].copy_from_slice(&80u32.to_be_bytes());
     add[36..40].copy_from_slice(b"ABCD");
-    feed_one(&mut a, &add);
+    feed_completed(&mut a, &mut index, &add);
 
     let mut row = synthetic_row(b'U', OrderReplaceView::SIZE);
     row[11..19].copy_from_slice(&101u64.to_be_bytes());
     row[19..27].copy_from_slice(&202u64.to_be_bytes());
+    same_locate(&mut row, &add);
     let v = OrderReplaceView::parse(&row).unwrap();
-    let recs = feed_one(&mut a, &row);
+    let recs = feed_completed(&mut a, &mut index, &row);
     assert_eq!(recs.len(), 2);
     let (cancel, add) = match (recs[0], recs[1]) {
         (MarketEvent::Mbo(cancel), MarketEvent::Mbo(add)) => (cancel, add),
@@ -648,16 +718,18 @@ fn maps_direct_listing_price_discovery_to_status() {
 }
 
 // Order-book kinds carry only order_reference_number, never side or symbol,
-// on Executed/Cancel/Delete/Replace. This proves the adapter's own order
-// table (not the fallback) threads side/instrument through a lifecycle.
+// on Executed/Cancel/Delete/Replace. The adapter's partial records and marks
+// let the book (here `OrderIndex`) thread side and instrument through a
+// lifecycle.
 #[test]
-fn order_state_threads_side_and_instrument_across_lifecycle() {
+fn partial_records_thread_side_and_instrument_across_lifecycle() {
     let mut a = adapter();
+    let mut index = OrderIndex::new();
 
     let mut add_row = synthetic_row(b'A', AddOrderNoMpidView::SIZE);
     add_row[19] = b'S'; // pin buy_sell_indicator so side is deterministic
     let add_qty = AddOrderNoMpidView::parse(&add_row).unwrap().shares() as u64;
-    let add_recs = feed_one(&mut a, &add_row);
+    let add_recs = feed_completed(&mut a, &mut index, &add_row);
     let (order_id, instrument_id) = match add_recs[0] {
         MarketEvent::Mbo(m) => {
             assert_eq!(m.side, Side::Ask);
@@ -669,7 +741,8 @@ fn order_state_threads_side_and_instrument_across_lifecycle() {
     let mut exec_row = synthetic_row(b'E', OrderExecutedView::SIZE);
     exec_row[11..19].copy_from_slice(&order_id.to_be_bytes());
     exec_row[19..23].copy_from_slice(&1u32.to_be_bytes()); // partial fill: order stays resting for Replace/Delete below
-    let exec_recs = feed_one(&mut a, &exec_row);
+    same_locate(&mut exec_row, &add_row);
+    let exec_recs = feed_completed(&mut a, &mut index, &exec_row);
     match exec_recs[0] {
         MarketEvent::Mbo(m) => {
             assert_eq!(
@@ -684,8 +757,9 @@ fn order_state_threads_side_and_instrument_across_lifecycle() {
 
     let mut replace_row = synthetic_row(b'U', OrderReplaceView::SIZE);
     replace_row[11..19].copy_from_slice(&order_id.to_be_bytes());
+    same_locate(&mut replace_row, &add_row);
     let new_id = u64::from_be_bytes(replace_row[19..27].try_into().unwrap());
-    let replace_recs = feed_one(&mut a, &replace_row);
+    let replace_recs = feed_completed(&mut a, &mut index, &replace_row);
     match replace_recs[0] {
         MarketEvent::Mbo(m) => {
             assert_eq!(m.action, Action::Cancel);
@@ -712,7 +786,8 @@ fn order_state_threads_side_and_instrument_across_lifecycle() {
 
     let mut delete_row = synthetic_row(b'D', OrderDeleteView::SIZE);
     delete_row[11..19].copy_from_slice(&new_id.to_be_bytes());
-    let delete_recs = feed_one(&mut a, &delete_row);
+    same_locate(&mut delete_row, &add_row);
+    let delete_recs = feed_completed(&mut a, &mut index, &delete_row);
     match delete_recs[0] {
         MarketEvent::Mbo(m) => {
             assert_eq!(m.action, Action::Cancel);
@@ -724,41 +799,6 @@ fn order_state_threads_side_and_instrument_across_lifecycle() {
         }
         other => panic!("expected Mbo, got {other:?}"),
     }
-}
-
-// A full ITCH day sends no Delete after a full execution: eviction happens
-// on the fill path itself, or the order table grows unbounded all session.
-#[test]
-fn full_execution_evicts_state() {
-    let mut a = adapter();
-    let order_count = 200u64;
-
-    for i in 0..order_count {
-        let mut add_row = synthetic_row(b'A', AddOrderNoMpidView::SIZE);
-        add_row[11..19].copy_from_slice(&(i + 1).to_be_bytes()); // order_reference_number
-        let add_recs = feed_one(&mut a, &add_row);
-        let order_id = match add_recs[0] {
-            MarketEvent::Mbo(m) => m.order_id,
-            other => panic!("expected Mbo, got {other:?}"),
-        };
-        assert_eq!(order_id, i + 1);
-    }
-    assert_eq!(a.order_count() as u64, order_count, "every Add rests");
-
-    for i in 0..order_count {
-        let add_row = synthetic_row(b'A', AddOrderNoMpidView::SIZE);
-        let v = AddOrderNoMpidView::parse(&add_row).unwrap();
-        let mut exec_row = synthetic_row(b'E', OrderExecutedView::SIZE);
-        exec_row[11..19].copy_from_slice(&(i + 1).to_be_bytes()); // order_reference_number
-        exec_row[19..23].copy_from_slice(&v.shares().to_be_bytes()); // full fill, same qty as the Add
-        feed_one(&mut a, &exec_row);
-    }
-
-    assert_eq!(
-        a.order_count(),
-        0,
-        "full execution with zero deletes must still evict every resting order"
-    );
 }
 
 #[test]
