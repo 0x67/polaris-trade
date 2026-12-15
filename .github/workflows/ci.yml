@@ -12,15 +12,13 @@ permissions:
   pull-requests: read
 
 jobs:
-  # whole workspace, default features, on the stable matrix: Linux and Windows
-  # on pull requests, Linux, macOS and Windows on pushes to main.
+  # whole workspace, default features, on the stable matrix: Linux and Windows.
   rust:
     uses: 0x67/ci/.github/workflows/rust-ci.yml@main
     with:
-      # macOS runs on pushes to main only: the account's few concurrent macOS
-      # runners left pull requests queued, and the pre-push hook already runs
-      # clippy and nextest on the contributor's machine.
-      os-matrix: ${{ github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]' }}
+      # no macOS leg: development happens on macOS, where the pre-push hook
+      # runs clippy and nextest, and the account's few macOS runners queued.
+      os-matrix: '["ubuntu-latest", "windows-latest"]'
 
   # same workspace with every host-buildable feature on. list matches
   # lefthook.yml verbatim; driver-dpdk stays out, macOS/Windows have no libdpdk.
@@ -29,8 +27,8 @@ jobs:
     uses: 0x67/ci/.github/workflows/rust-ci.yml@main
     with:
       concurrency-key: features
-      # same split as the rust job above
-      os-matrix: ${{ github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]' }}
+      # same platforms as the rust job above
+      os-matrix: '["ubuntu-latest", "windows-latest"]'
       workspace-args: --features polaris-transport-core/testing,polaris-transport-core/observability,polaris-transport-socket/tokio,polaris-transport-socket/mio,polaris-transport-socket/observability,polaris-transport-io-uring/observability,polaris-transport-afxdp/observability,polaris-transport-dpdk/observability,polaris-client-moldudp/observability,polaris-client-soupbintcp/tokio,polaris-client-soupbintcp/observability,polaris-client-soupbintcp/compressed,polaris-orderbook/testing,polaris-pipeline/tz,polaris-pipeline/testing,polaris-venue-nasdaq/adapter,polaris-datafeed/exporter,polaris-datafeed/source-websocket,polaris-datafeed/source-grpc-listen,polaris-broadcast/exporter,polaris-broadcast/compressed
 
   # opt-in gzip backends for the replay path; the default miniz backend is
