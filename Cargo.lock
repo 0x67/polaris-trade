@@ -2037,6 +2037,7 @@ version = "0.10.1"
 dependencies = [
  "libloading",
  "polaris-events",
+ "polaris-orderbook",
  "polaris-pipeline",
  "polaris-replay",
  "polaris-venue-common",
@@ -2171,7 +2172,6 @@ dependencies = [
  "polaris-pipeline",
  "polaris-replay",
  "polaris-venue-common",
- "rustc-hash",
 ]
 
 [[package]]

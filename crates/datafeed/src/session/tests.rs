@@ -183,7 +183,7 @@ fn stop_flag_drains_then_finishes() {
         iteration: md_capture::ITERATION_UNSPECIFIED,
     };
     let mut tap = MdCaptureTap::new(raw.clone(), &NASDAQ, meta, 24 * HOUR);
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
 
     // pre-set: the loop still drains the batch it already pulled, then stops.
@@ -279,7 +279,7 @@ fn tap_fault_publishes_frames_tapped_before_it() {
         &mut adapter,
         &mut seq,
         &mut tap,
-        &mut SessionState::default(),
+        &mut SessionState::for_venue(&NASDAQ),
         &mut RestartState::default(),
         RunControl {
             batch: 8,
@@ -313,7 +313,7 @@ fn derived_records_reach_sink() {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut tap = NoopTap;
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
 
     let (_stats, _source) = run(
         source,
@@ -364,7 +364,7 @@ fn nasdaq_replace_publishes_two_mbos_then_one_final_book_view() {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(CollectingSink::default(), SystemClock);
     let mut tap = NoopTap;
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
 
     let (stats, _source) = run(
         source,
@@ -384,20 +384,14 @@ fn nasdaq_replace_publishes_two_mbos_then_one_final_book_view() {
     assert!(stats.unknown_order_counts.is_empty());
     assert_atomic_replace_output(&seq.sink().records);
     let instrument = seq.sink().records[0].instrument_id;
-    let SessionBook::Engine(book) = &state.engines.book else {
-        panic!("a NASDAQ session runs the engine");
+    let SessionBook::PerInstrument(book) = &state.engines.book else {
+        panic!("a NASDAQ session runs the per-instrument book");
     };
-    assert!(
-        book.order_state(instrument, md_events::Side::Bid, 1001)
-            .is_none()
-    );
-    let replacement = book
-        .order_state(instrument, md_events::Side::Bid, 2002)
-        .expect("replacement order rests");
-    assert_eq!(replacement.qty, 80);
+    assert_eq!(book.order_count(), 1, "the replacement rests alone");
     assert_eq!(
-        book.queue_position(instrument, md_events::Side::Bid, 2002),
-        Some(0)
+        book.best(instrument, md_events::Side::Bid)
+            .map(|(_, qty)| qty),
+        Some(80)
     );
 }
 
@@ -1586,6 +1580,11 @@ fn a_table_book_with_complete_publishes_what_the_engine_does() {
 // The book follows the venue descriptor's `order_table`.
 #[test]
 fn from_config_builds_the_book_the_venue_asks_for() {
+    static IN_ADAPTER: VenueDescriptor = VenueDescriptor {
+        name: "test-in-adapter",
+        order_table: OrderTable::InAdapter,
+        ..NASDAQ
+    };
     static PER_VENUE: VenueDescriptor = VenueDescriptor {
         name: "test-per-venue",
         order_table: OrderTable::PerVenue,
@@ -1593,9 +1592,12 @@ fn from_config_builds_the_book_the_venue_asks_for() {
     };
     let mut config = nasdaq_config(0, r#"{"kind":"replay","path":"unused"}"#);
     let nasdaq = SessionState::from_config(&config).expect("state builds");
+    config.venue = &IN_ADAPTER;
+    let in_adapter = SessionState::from_config(&config).expect("state builds");
     config.venue = &PER_VENUE;
     let per_venue = SessionState::from_config(&config).expect("state builds");
 
-    assert!(matches!(nasdaq.engines.book, SessionBook::Engine(_)));
+    assert!(matches!(nasdaq.engines.book, SessionBook::PerInstrument(_)));
+    assert!(matches!(in_adapter.engines.book, SessionBook::Engine(_)));
     assert!(matches!(per_venue.engines.book, SessionBook::PerVenue(_)));
 }

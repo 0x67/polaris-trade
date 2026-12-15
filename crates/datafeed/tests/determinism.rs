@@ -215,7 +215,7 @@ fn run<Src: IngestSource>(source: Src, batch: usize) -> RunDigest {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(DigestTap::new(), VirtualClock::default());
     let mut tap = NoopTap;
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
     session::run(
         source,
@@ -308,7 +308,7 @@ fn collect_rtype(path: &Path, target: u8, cap: usize) -> Vec<Vec<u8>> {
         VirtualClock::default(),
     );
     let mut tap = NoopTap;
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
     session::run(
         source,
@@ -451,7 +451,7 @@ fn collect_ohlcv(frames: Vec<Frame>, batch: usize) -> Vec<Ohlcv> {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(OhlcvTap { bars: Vec::new() }, VirtualClock::default());
     let mut tap = NoopTap;
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
     session::run(
         VecSource::new(frames),
@@ -532,7 +532,7 @@ fn collect_order(frames: Vec<Frame>) -> Vec<u8> {
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(OrderTap { rtypes: Vec::new() }, VirtualClock::default());
     let mut tap = NoopTap;
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
     session::run(
         VecSource::new(frames),
@@ -616,7 +616,7 @@ fn replay_to_dir(dir: &Path, interval_ns: u64) {
     let mut tap = MdCaptureTap::new(dir.to_path_buf(), &NASDAQ, meta, interval_ns);
     let mut adapter = nasdaq_adapter();
     let mut seq = EgressSequencer::new(NullSink, VirtualClock::default());
-    let mut state = SessionState::default();
+    let mut state = SessionState::for_venue(&NASDAQ);
     let mut restart = RestartState::default();
     session::run(
         VecSource::new(synthetic_stream()),

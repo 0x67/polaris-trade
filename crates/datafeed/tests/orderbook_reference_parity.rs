@@ -7,11 +7,12 @@ use datafeed::{
     session::{self, DefaultVenuePolicy},
     sink::NullSink,
     tap::NoopTap,
+    venue::NASDAQ,
 };
 use md_events::{Action, BidAskPair, Mbo, Price, RecordFlags, RecordHeader, Side, rtype};
 use md_pipeline::{
-    EgressSequencer, IngestError, IngestFrame, IngestSource, OrderTable, StreamId, SystemClock,
-    VenueAdapter, VenueId, VirtualClock,
+    EgressSequencer, IngestError, IngestFrame, IngestSource, StreamId, SystemClock, VenueAdapter,
+    VenueId, VirtualClock,
 };
 use md_replay::BinaryFileReplay;
 use orderbook_engine::{ApplyResult, BookEngine};
@@ -36,7 +37,7 @@ fn synthetic_nasdaq_replay_matches_exact_l1_l2_l3_fixture() {
     });
     let mut sequence = EgressSequencer::new(ObservedBookTap::default(), SystemClock);
     let mut tap = NoopTap;
-    let mut state = session::SessionState::default();
+    let mut state = session::SessionState::for_venue(&NASDAQ);
 
     let (stats, _source) = session::run(
         source,
@@ -55,7 +56,6 @@ fn synthetic_nasdaq_replay_matches_exact_l1_l2_l3_fixture() {
     assert_eq!(stats.frames, 34);
     assert_eq!(stats.records, 39);
     assert!(stats.unknown_order_counts.is_empty());
-    assert_eq!(adapter.order_count(), 0);
     assert_eq!(adapter.stats().unknown_kind, 0);
     assert_eq!(adapter.stats().malformed, 0);
 
@@ -268,11 +268,14 @@ fn parity_session_state() -> (session::SessionState, String) {
             let resolved = datafeed::config::resolve_resolutions(&tokens)
                 .expect("PARITY_OHLCV_RESOLUTIONS tokens must resolve");
             (
-                session::SessionState::new(resolved, OrderTable::InAdapter),
+                session::SessionState::new(resolved, NASDAQ.order_table),
                 spec,
             )
         }
-        Err(_) => (session::SessionState::default(), "default".to_string()),
+        Err(_) => (
+            session::SessionState::for_venue(&NASDAQ),
+            "default".to_string(),
+        ),
     }
 }
 
@@ -300,7 +303,7 @@ fn full_day_nasdaq_replay_matches_reference_l1_l2_l3() {
     let mut sequence =
         EgressSequencer::new(ComparatorSink(Rc::clone(&shared)), VirtualClock::default());
     let mut tap = ComparatorTap(Rc::clone(&shared));
-    let mut state = session::SessionState::default();
+    let mut state = session::SessionState::for_venue(&NASDAQ);
     let started = Instant::now();
 
     let (stats, source) = session::run(

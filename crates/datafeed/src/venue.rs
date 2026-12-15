@@ -98,17 +98,17 @@ pub const NASDAQ: VenueDescriptor = VenueDescriptor {
     soupbin_live: false,
     iterations: proto_nasdaq::itch_v5::ITERATIONS,
     is_live: None,
-    order_table: OrderTable::InAdapter,
+    // ITCH lifecycle messages carry the stock locate beside the order
+    // reference, so the book finds the order under its instrument
+    order_table: OrderTable::PerInstrument,
     make: &make_nasdaq,
 };
 
 fn make_nasdaq(config: &DatafeedConfig) -> Result<Box<dyn DynAdapter>, FeedError> {
-    let mut adapter = NasdaqAdapter::new(nasdaq::Config {
+    Ok(Box::new(NasdaqAdapter::new(nasdaq::Config {
         venue: VenueId(config.venue_id),
         session_midnight_ns: config.session_midnight_ns,
-    });
-    adapter.reserve_orders(config.order_capacity);
-    Ok(Box::new(adapter))
+    })))
 }
 
 /// Every venue this binary ships, found by config name.

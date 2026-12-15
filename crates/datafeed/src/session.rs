@@ -30,6 +30,7 @@ use crate::{
     },
     restart::RestartState,
     tap::{CaptureTap, CaptureTapError},
+    venue::VenueDescriptor,
 };
 
 /// Permissive policy: accepts every book event, every board gets the full
@@ -177,6 +178,12 @@ impl SessionState {
             anchor_roll: None,
             kind_check: None,
         }
+    }
+
+    /// Build session state with the default OHLCV widths and the book
+    /// `venue` asks for, for a caller that drives [`run`] without a config.
+    pub fn for_venue(venue: &VenueDescriptor) -> Self {
+        Self::new(default_ohlcv_resolutions(), venue.order_table)
     }
 
     /// Build session state from a config, resolving its OHLCV resolution

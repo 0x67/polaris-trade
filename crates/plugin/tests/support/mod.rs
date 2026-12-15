@@ -40,7 +40,7 @@ polaris_plugin::export_adapter!(
         soupbin_live: false,
         session: SESSION,
         iterations: proto_nasdaq::itch_v5::ITERATIONS,
-        order_table: OrderTable::InAdapter,
+        order_table: OrderTable::PerInstrument,
     },
     config: config,
 );
