@@ -188,7 +188,7 @@ impl<S: OutputSink> AnyStream<S> {
 
 #[cfg(feature = "source-websocket")]
 mod websocket {
-    use source_websocket::{ChannelConfig, SubscribeMessage, WebSocketConfig, WebSocketLinkConfig};
+    use source_websocket::{ChannelConfig, ClientMessage, WebSocketConfig, WebSocketLinkConfig};
 
     use super::env_pairs;
     use crate::{
@@ -261,15 +261,15 @@ mod websocket {
     fn subscribe_message(
         message: &config::SubscribeMessage,
         url: &str,
-    ) -> Result<SubscribeMessage, ConfigError> {
+    ) -> Result<ClientMessage, ConfigError> {
         Ok(match message {
-            config::SubscribeMessage::Text(text) => SubscribeMessage::Text(text.clone()),
-            config::SubscribeMessage::TextEnv(var) => SubscribeMessage::Text(super::env(var)?),
+            config::SubscribeMessage::Text(text) => ClientMessage::Text(text.clone()),
+            config::SubscribeMessage::TextEnv(var) => ClientMessage::Text(super::env(var)?),
             config::SubscribeMessage::BinaryHex(hex) => {
                 let bytes = decode_hex(hex).ok_or_else(|| ConfigError::BinaryHexInvalid {
                     url: url.to_owned(),
                 })?;
-                SubscribeMessage::Binary(bytes.into())
+                ClientMessage::Binary(bytes.into())
             }
         })
     }

@@ -19,7 +19,7 @@ use tungstenite::{
 };
 
 use crate::{
-    config::{ChannelConfig, SubscribeMessage, WebSocketConfig},
+    config::{ChannelConfig, ClientMessage, WebSocketConfig},
     error::WebSocketError,
 };
 
@@ -29,7 +29,7 @@ pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 pub(crate) struct Dial<'a> {
     pub(crate) url: &'a str,
     pub(crate) headers: &'a [(String, String)],
-    pub(crate) subscribe: &'a [SubscribeMessage],
+    pub(crate) subscribe: &'a [ClientMessage],
     pub(crate) tls: Option<&'a Arc<rustls::ClientConfig>>,
     pub(crate) max_message_size: usize,
     pub(crate) max_frame_size: usize,
@@ -121,8 +121,8 @@ pub(crate) fn open(dial: &Dial<'_>) -> Result<Socket, Error> {
     tcp.set_write_timeout(Some(remaining(deadline)?))?;
     for message in dial.subscribe {
         ws.send(match message {
-            SubscribeMessage::Text(text) => Message::text(text.as_str()),
-            SubscribeMessage::Binary(bytes) => Message::binary(bytes.clone()),
+            ClientMessage::Text(text) => Message::text(text.as_str()),
+            ClientMessage::Binary(bytes) => Message::binary(bytes.clone()),
         })?;
     }
 

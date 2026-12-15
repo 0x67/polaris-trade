@@ -42,7 +42,7 @@ mod source;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use config::{ChannelConfig, SubscribeMessage, WebSocketConfig};
+pub use config::{ChannelConfig, ClientMessage, WebSocketConfig};
 pub use error::WebSocketError;
 #[cfg(feature = "sequenced")]
 pub use sequenced::{WebSocketLink, WebSocketLinkConfig};

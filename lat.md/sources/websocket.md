@@ -8,7 +8,7 @@ It lives in its own crate so a consumer with no use for WebSocket or TLS crates 
 
 [[crates/sources/websocket/src/source.rs#WebSocketSource]] polls one `tungstenite` socket per channel in turn, with no runtime and no `.await`, like the live SoupBinTCP source.
 
-Each channel in [[crates/sources/websocket/src/config.rs#ChannelConfig]] has a URL, a `StreamId`, request headers, and the subscribe messages sent after every connect, each a text or a binary [[crates/sources/websocket/src/config.rs#SubscribeMessage]]. `Debug` prints header names and subscribe message lengths only, since header values and a login message can hold credentials.
+Each channel in [[crates/sources/websocket/src/config.rs#ChannelConfig]] has a URL, a `StreamId`, request headers, and the subscribe messages sent after every connect, each a text or a binary [[crates/sources/websocket/src/config.rs#ClientMessage]]. `Debug` prints header names and subscribe message lengths only, since header values and a login message can hold credentials.
 
 A text or binary message becomes one [[crates/sources/websocket/src/source.rs#WebSocketFrame]] that holds the message `Bytes` as the library read them, so there is no copy, and `ts_recv` is stamped right after the read returns. The library answers pings and close frames itself, and control frames never become frames.
 
