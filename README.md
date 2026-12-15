@@ -70,7 +70,7 @@ On an Apple M4 Pro the `datafeed` session replays the first 100,000,000 messages
 
 ![NASDAQ pipeline stage latency, p50 and p99 per stage](crates/datafeed/docs/bench/nasdaq_stage_latency.svg)
 
-[BENCHMARKS.md](BENCHMARKS.md) has the per-stage percentiles and a comparison with three other open-source ITCH 5.0 projects.
+[BENCHMARKS.md](BENCHMARKS.md) has the per-stage percentiles and a comparison with four other open-source ITCH 5.0 projects.
 
 ## Documentation
 
