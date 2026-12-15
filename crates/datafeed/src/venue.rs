@@ -6,7 +6,7 @@
 use std::fmt;
 
 use md_pipeline::{
-    ClosureModel, DynAdapter, RollModel, SessionModel, StreamId, VenueAdapter, VenueId,
+    ClosureModel, DynAdapter, OrderTable, RollModel, SessionModel, StreamId, VenueAdapter, VenueId,
 };
 pub use proto_common::Iteration;
 use proto_nasdaq::adapter::{self as nasdaq, NasdaqAdapter};
@@ -55,6 +55,10 @@ pub struct VenueDescriptor {
     /// as `(stream, msg_type, iteration)`. `None` when every iteration has
     /// the same message types.
     pub is_live: Option<fn(StreamId, u8, u8) -> bool>,
+    /// Where the venue's resting orders are stored, and so which book its
+    /// sessions run: `BookEngine` when the adapter stores them, a book that
+    /// stores them and fills in the adapter's records otherwise.
+    pub order_table: OrderTable,
     /// Builds the venue's adapter, once per session and again when a live
     /// reconnect replays from sequence 1.
     pub make: &'static MakeAdapter,
@@ -94,6 +98,7 @@ pub const NASDAQ: VenueDescriptor = VenueDescriptor {
     soupbin_live: false,
     iterations: proto_nasdaq::itch_v5::ITERATIONS,
     is_live: None,
+    order_table: OrderTable::InAdapter,
     make: &make_nasdaq,
 };
 

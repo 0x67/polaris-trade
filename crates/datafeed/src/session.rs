@@ -1,6 +1,6 @@
 //! Venue session hot loop: pull an `IngestFrame` batch, tap and feed each
 //! frame through the venue adapter, route every drained
-//! [`md_pipeline::MarketEvent`] to `BookEngine`/`DeriveEngine`/`OhlcvEngine`,
+//! [`md_pipeline::MarketEvent`] to the order book, `DeriveEngine` and `OhlcvEngine`,
 //! and publish through `EgressSequencer`. One runner serves every venue, over a
 //! concrete adapter or a `dyn DynAdapter` alike. One venue session is one
 //! single-threaded loop; generic over `S: OutputSink` so the hot path never
@@ -12,15 +12,14 @@ use std::{
 };
 
 use md_events::{
-    Action, BreakRefKind, Mbo, Record, RecordFlags, RecordHeader, TradeBreak, TradingState,
+    Action, BreakRefKind, Mbo, Record, RecordFlags, RecordHeader, TradeBreak, TradingState, partial,
 };
 use md_pipeline::{
-    DynAdapter, EgressClock, EgressSequencer, IngestError, IngestFrame, IngestSource, MarketEvent,
-    OutputSink, StreamId,
+    COMPLETE_SPAN, DynAdapter, EgressClock, EgressSequencer, IngestError, IngestFrame,
+    IngestSource, MarketEvent, OrderTable, OutputSink, StreamId,
 };
 use orderbook_engine::{
-    ApplyResult, BoardId, BookEngine, BreakScope, DeriveEngine, Gate, OhlcvEngine, PurposeSet,
-    VenuePolicy,
+    ApplyResult, BoardId, BreakScope, DeriveEngine, Gate, OhlcvEngine, PurposeSet, VenuePolicy,
 };
 
 use crate::{
@@ -139,8 +138,8 @@ pub enum SessionError {
 pub struct SessionStats {
     pub frames: u64,
     pub records: u64,
-    /// Per-instrument count of `ApplyResult::UnknownOrder` from
-    /// `BookEngine::apply_mbo`. A non-empty entry flags that instrument's
+    /// Per-instrument count of `ApplyResult::UnknownOrder` from the book's
+    /// `apply_mbo`. A non-empty entry flags that instrument's
     /// book as possibly desynced (design's "count + flag maybe-bad-book").
     pub unknown_order_counts: HashMap<u32, u64>,
 }
@@ -149,7 +148,7 @@ pub struct SessionStats {
 /// book, derive engine, OHLCV aggregator, broken-trade lookup, and running
 /// telemetry. Grouped so `route_*_record` takes one param instead of five.
 struct SessionEngines<P: VenuePolicy> {
-    book: BookEngine<P>,
+    book: SessionBook<P>,
     derive: DeriveEngine,
     ohlcv: OhlcvEngine,
     trade_memo: TradeMemo,
@@ -169,18 +168,21 @@ pub struct SessionState {
 }
 
 impl SessionState {
-    /// Build session state whose OHLCV engine tracks the given bucket widths.
-    pub fn new(resolutions: Vec<u64>) -> Self {
+    /// Build session state whose OHLCV engine tracks the given bucket widths
+    /// and whose book is the one `order_table` asks for: the venue
+    /// descriptor's `order_table`.
+    pub fn new(resolutions: Vec<u64>, order_table: OrderTable) -> Self {
         SessionState {
-            engines: SessionEngines::new(DefaultVenuePolicy, resolutions),
+            engines: SessionEngines::new(DefaultVenuePolicy, resolutions, order_table),
             anchor_roll: None,
             kind_check: None,
         }
     }
 
     /// Build session state from a config, resolving its OHLCV resolution
-    /// tokens and reserving the book for its `order_capacity`. Fails before
-    /// any records are processed if a token is malformed.
+    /// tokens and building the book its venue's `order_table` asks for,
+    /// reserved for its `order_capacity`. Fails before any records are
+    /// processed if a token is malformed.
     ///
     /// A live source with `session_midnight_ns == 0` also rolls the adapter
     /// anchor: [`run`] installs each trade date's anchor before the first frame
@@ -191,7 +193,10 @@ impl SessionState {
     /// A venue whose descriptor sets `is_live` gets every frame's message
     /// type checked against the config's resolved `iteration`.
     pub fn from_config(config: &DatafeedConfig) -> Result<Self, ResolutionParseError> {
-        let mut state = Self::new(resolve_resolutions(&config.ohlcv_resolutions)?);
+        let mut state = Self::new(
+            resolve_resolutions(&config.ohlcv_resolutions)?,
+            config.venue.order_table,
+        );
         state.engines.book.reserve_orders(config.order_capacity);
         let replay = matches!(config.source, SourceConfig::Replay { .. });
         if !replay && config.session_midnight_ns == 0 {
@@ -207,16 +212,18 @@ impl SessionState {
     }
 }
 
+/// The default OHLCV widths and `BookEngine`, for a venue whose adapter
+/// stores its resting orders.
 impl Default for SessionState {
     fn default() -> Self {
-        SessionState::new(default_ohlcv_resolutions())
+        SessionState::new(default_ohlcv_resolutions(), OrderTable::InAdapter)
     }
 }
 
 impl<P: VenuePolicy> SessionEngines<P> {
-    fn new(policy: P, resolutions: Vec<u64>) -> Self {
+    fn new(policy: P, resolutions: Vec<u64>, order_table: OrderTable) -> Self {
         SessionEngines {
-            book: BookEngine::new(policy),
+            book: SessionBook::new(policy, order_table),
             derive: DeriveEngine::new(),
             ohlcv: OhlcvEngine::new(resolutions),
             trade_memo: TradeMemo::default(),
@@ -323,15 +330,32 @@ fn same_mbo_source_event(first: &Mbo, next: &Mbo) -> bool {
         && first.hdr.venue_seq == next.hdr.venue_seq
 }
 
+/// One frame's events and the adapter that emitted them, which completes a
+/// marked `Mbo` and the records after it in place.
+struct FrameEvents<'a, A: ?Sized> {
+    events: &'a mut [MarketEvent],
+    adapter: &'a mut A,
+}
+
 /// Applies one contiguous source-event MBO segment in adapter order, publishes
-/// every L3 mutation, then publishes only the final derived book view.
-fn route_mbo_segment<S, C>(
+/// every L3 mutation, then publishes only the final derived book view. The
+/// segment's records are `frame.events[seg_start..]`, in order.
+///
+/// A record the adapter marked `partial::NEEDS_COMPLETE` loses the mark and
+/// applies; the filled-in record goes back into the frame, the adapter
+/// completes it and the records after it, and every record of the segment it
+/// may have rewritten is copied back before the next one applies. Records
+/// after the segment are read from the frame when their turn comes.
+fn route_mbo_segment<A, S, C>(
     mbos: &mut [Mbo],
+    seg_start: usize,
+    frame: &mut FrameEvents<'_, A>,
     engines: &mut SessionEngines<DefaultVenuePolicy>,
     seq: &mut EgressSequencer<S, C>,
     stream: StreamId,
 ) -> Result<(), SessionError>
 where
+    A: DynAdapter + ?Sized,
     S: OutputSink,
     C: EgressClock,
 {
@@ -340,7 +364,10 @@ where
     }
     {
         let _apply = crate::obs::stage_timer(crate::obs::STAGE_BOOK_APPLY);
-        for mbo in mbos.iter_mut() {
+        for k in 0..mbos.len() {
+            let mbo = &mut mbos[k];
+            let marked = mbo._pad[partial::NEEDS_COMPLETE_BYTE] == partial::NEEDS_COMPLETE;
+            mbo._pad[partial::NEEDS_COMPLETE_BYTE] = 0;
             let outcome = engines.book.apply_mbo(mbo);
             if outcome.result == ApplyResult::UnknownOrder {
                 *engines
@@ -351,6 +378,9 @@ where
             }
             if outcome.suspect {
                 mbo.hdr.flags = mbo.hdr.flags.with(RecordFlags::SUSPECT);
+            }
+            if marked {
+                complete(mbos, k, seg_start, frame);
             }
         }
     }
@@ -369,17 +399,43 @@ where
     publish_book_derive(seq, stream, derived)
 }
 
-fn flush_mbo_batch<S, C>(
+/// Hands the filled-in `mbos[k]` to the adapter at its place in the frame and
+/// copies back each record of the segment that `complete` may have rewritten.
+fn complete<A: DynAdapter + ?Sized>(
+    mbos: &mut [Mbo],
+    k: usize,
+    seg_start: usize,
+    frame: &mut FrameEvents<'_, A>,
+) {
+    let at = seg_start + k;
+    frame.events[at] = MarketEvent::Mbo(mbos[k]);
+    frame.adapter.complete(frame.events, at);
+
+    let span = mbos.len().min(k + COMPLETE_SPAN);
+    for (mbo, event) in mbos[k..span].iter_mut().zip(&frame.events[at..]) {
+        if let MarketEvent::Mbo(completed) = event {
+            *mbo = *completed;
+        }
+    }
+}
+
+/// Applies and publishes `batch`, the segment that ends just before
+/// `frame.events[end]`, and empties it.
+fn flush_mbo_batch<A, S, C>(
     batch: &mut Vec<Mbo>,
+    end: usize,
+    frame: &mut FrameEvents<'_, A>,
     engines: &mut SessionEngines<DefaultVenuePolicy>,
     seq: &mut EgressSequencer<S, C>,
     stream: StreamId,
 ) -> Result<(), SessionError>
 where
+    A: DynAdapter + ?Sized,
     S: OutputSink,
     C: EgressClock,
 {
-    route_mbo_segment(batch.as_mut_slice(), engines, seq, stream)?;
+    let seg_start = end - batch.len();
+    route_mbo_segment(batch.as_mut_slice(), seg_start, frame, engines, seq, stream)?;
     batch.clear();
     Ok(())
 }
@@ -560,7 +616,15 @@ where
     if fault.is_none() {
         fault = adapter.fault().map(SessionError::Adapter);
     }
-    route_events(events, spans, &mut state.engines, seq, restart, mbo_batch)?;
+    route_events(
+        events,
+        spans,
+        adapter,
+        &mut state.engines,
+        seq,
+        restart,
+        mbo_batch,
+    )?;
     let routed = events.len() as u64;
     state.engines.stats.records += routed;
     // An idle live source polls empty batches in a tight loop; skip the
@@ -593,18 +657,21 @@ where
 
 /// Routes one batch's events in emission order, each on the stream of the
 /// frame that emitted it. An MBO segment never spans frames: it flushes at
-/// every frame's end. Each MBO's book lines are probed `PREFETCH_DISTANCE`
-/// events before it routes, so those cache misses resolve behind routing
-/// work; the probe is read-only, so order and output are unchanged.
-fn route_events<S, C>(
-    events: &[MarketEvent],
+/// every frame's end, and `adapter` completes records within one frame. Each
+/// MBO's book lines are probed `PREFETCH_DISTANCE` events before it routes, so
+/// those cache misses resolve behind routing work; the probe is read-only, so
+/// order and output are unchanged.
+fn route_events<A, S, C>(
+    events: &mut [MarketEvent],
     spans: &[(StreamId, usize)],
+    adapter: &mut A,
     engines: &mut SessionEngines<DefaultVenuePolicy>,
     seq: &mut EgressSequencer<S, C>,
     restart: &mut RestartState,
     mbo_batch: &mut Vec<Mbo>,
 ) -> Result<(), SessionError>
 where
+    A: DynAdapter + ?Sized,
     S: OutputSink,
     C: EgressClock,
 {
@@ -613,29 +680,51 @@ where
     }
     let mut start = 0;
     for &(stream, end) in spans {
-        for (i, &event) in (start..end).zip(&events[start..end]) {
+        for i in start..end {
             if let Some(ahead) = events.get(i + PREFETCH_DISTANCE) {
                 prefetch(&engines.book, ahead);
             }
-            route_event(event, engines, seq, restart, stream, mbo_batch)?;
+            let mut frame = FrameEvents {
+                events: &mut events[start..end],
+                adapter: &mut *adapter,
+            };
+            route_event(
+                &mut frame,
+                i - start,
+                engines,
+                seq,
+                restart,
+                stream,
+                mbo_batch,
+            )?;
         }
-        flush_mbo_batch(mbo_batch, engines, seq, stream)?;
+        let mut frame = FrameEvents {
+            events: &mut events[start..end],
+            adapter: &mut *adapter,
+        };
+        flush_mbo_batch(mbo_batch, end - start, &mut frame, engines, seq, stream)?;
         start = end;
     }
     Ok(())
 }
 
-fn prefetch(book: &BookEngine<DefaultVenuePolicy>, event: &MarketEvent) {
+fn prefetch(book: &SessionBook<DefaultVenuePolicy>, event: &MarketEvent) {
     if let MarketEvent::Mbo(mbo) = event {
         book.prefetch_mbo(mbo);
     }
 }
 
-/// Advances the OHLCV watermark to the event's time, so non-trade traffic
-/// closes due bars on time, then routes it. Consecutive MBOs from one source
-/// event collect in `mbo_batch` and apply as one segment.
-fn route_event<S, C>(
-    event: MarketEvent,
+/// Advances the OHLCV watermark to `frame.events[i]`'s time, so non-trade
+/// traffic closes due bars on time, then routes it. Consecutive MBOs from one
+/// source event collect in `mbo_batch` and apply as one segment.
+///
+/// The due bars publish before the pending segment flushes, as they always
+/// have, and the event is read only after the flush, since completing the
+/// segment may have rewritten it. `complete` never moves `ts_event`, so the
+/// bar advance reads the same time either way.
+fn route_event<A, S, C>(
+    frame: &mut FrameEvents<'_, A>,
+    i: usize,
     engines: &mut SessionEngines<DefaultVenuePolicy>,
     seq: &mut EgressSequencer<S, C>,
     restart: &mut RestartState,
@@ -643,45 +732,53 @@ fn route_event<S, C>(
     mbo_batch: &mut Vec<Mbo>,
 ) -> Result<(), SessionError>
 where
+    A: DynAdapter + ?Sized,
     S: OutputSink,
     C: EgressClock,
 {
-    for bar in engines.ohlcv.advance(event.header().ts_event) {
+    for bar in engines.ohlcv.advance(frame.events[i].header().ts_event) {
         publish_record(seq, stream, bar)?;
     }
-    match event {
-        MarketEvent::Mbo(mbo) => {
-            let starts_new_event = mbo_batch
-                .first()
-                .is_some_and(|first| !same_mbo_source_event(first, &mbo));
-            if starts_new_event {
-                flush_mbo_batch(mbo_batch, engines, seq, stream)?;
-            }
-            mbo_batch.push(mbo);
-        }
-        other => {
-            flush_mbo_batch(mbo_batch, engines, seq, stream)?;
-            route_record(other, engines, seq, restart, stream)?;
-        }
+    let ends_segment = match &frame.events[i] {
+        MarketEvent::Mbo(mbo) => mbo_batch
+            .first()
+            .is_some_and(|first| !same_mbo_source_event(first, mbo)),
+        _ => true,
+    };
+    if ends_segment {
+        flush_mbo_batch(mbo_batch, i, frame, engines, seq, stream)?;
+    }
+    match frame.events[i] {
+        MarketEvent::Mbo(mbo) => mbo_batch.push(mbo),
+        _ => route_record(frame, i, engines, seq, restart, stream)?,
     }
     Ok(())
 }
 
-/// Routes one event on its own, an MBO as a one-record segment.
-fn route_record<S, C>(
-    event: MarketEvent,
+/// Routes `frame.events[i]` on its own, an MBO as a one-record segment.
+fn route_record<A, S, C>(
+    frame: &mut FrameEvents<'_, A>,
+    i: usize,
     engines: &mut SessionEngines<DefaultVenuePolicy>,
     seq: &mut EgressSequencer<S, C>,
     restart: &mut RestartState,
     stream: StreamId,
 ) -> Result<(), SessionError>
 where
+    A: DynAdapter + ?Sized,
     S: OutputSink,
     C: EgressClock,
 {
-    match event {
+    match frame.events[i] {
         MarketEvent::Mbo(mut mbo) => {
-            route_mbo_segment(core::slice::from_mut(&mut mbo), engines, seq, stream)?;
+            route_mbo_segment(
+                core::slice::from_mut(&mut mbo),
+                i,
+                frame,
+                engines,
+                seq,
+                stream,
+            )?;
         }
         // The primary `Mbo` is the book's only writer. Secondary price levels are
         // enrichment: applying one would double-count or overwrite primary depth.
@@ -768,8 +865,10 @@ where
     Ok(())
 }
 
+mod book;
 mod kind_check;
 
+use book::SessionBook;
 use kind_check::KindCheck;
 
 #[cfg(test)]

@@ -113,6 +113,7 @@ pub unsafe fn load(path: &Path) -> Result<&'static VenueDescriptor, PluginLoadEr
         soupbin_live: venue.soupbin_live,
         iterations: &venue.iterations,
         is_live: None,
+        order_table: venue.order_table,
         make: Box::leak(Box::new(move |config: &DatafeedConfig| {
             make_adapter(plugin, &path, config)
         })),

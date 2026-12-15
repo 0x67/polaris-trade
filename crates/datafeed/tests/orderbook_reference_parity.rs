@@ -10,8 +10,8 @@ use datafeed::{
 };
 use md_events::{Action, BidAskPair, Mbo, Price, RecordFlags, RecordHeader, Side, rtype};
 use md_pipeline::{
-    EgressSequencer, IngestError, IngestFrame, IngestSource, StreamId, SystemClock, VenueAdapter,
-    VenueId, VirtualClock,
+    EgressSequencer, IngestError, IngestFrame, IngestSource, OrderTable, StreamId, SystemClock,
+    VenueAdapter, VenueId, VirtualClock,
 };
 use md_replay::BinaryFileReplay;
 use orderbook_engine::{ApplyResult, BookEngine};
@@ -267,7 +267,10 @@ fn parity_session_state() -> (session::SessionState, String) {
             let tokens: Vec<String> = spec.split(',').map(|t| t.trim().to_string()).collect();
             let resolved = datafeed::config::resolve_resolutions(&tokens)
                 .expect("PARITY_OHLCV_RESOLUTIONS tokens must resolve");
-            (session::SessionState::new(resolved), spec)
+            (
+                session::SessionState::new(resolved, OrderTable::InAdapter),
+                spec,
+            )
         }
         Err(_) => (session::SessionState::default(), "default".to_string()),
     }
