@@ -15,6 +15,7 @@ use crate::{
     config::{ChannelConfig, Connect, ConnectAttempt, ConnectPlan, PlanError, WebSocketConfig},
     connect::{Dial, Socket, native_roots, open},
     error::WebSocketError,
+    redact::RedactedUrl,
 };
 
 /// One WebSocket message: the payload bytes as the library read them, the
@@ -133,10 +134,10 @@ impl WebSocketSource {
             ensure_tls(&mut config.tls, &plan.url).map_err(WebSocketError::NativeRoots)?;
             let ws =
                 open(&Dial::new(&plan, &config)).map_err(|source| WebSocketError::Connect {
-                    url: plan.url.clone(),
+                    url: RedactedUrl(&plan.url).to_string(),
                     source: Box::new(source),
                 })?;
-            tracing::info!(url = %plan.url, stream = channel.stream.0, "websocket channel connected");
+            tracing::info!(url = %RedactedUrl(&plan.url), stream = channel.stream.0, "websocket channel connected");
             links.push(Link::Up {
                 ws: Box::new(ws),
                 failures: 0,
@@ -232,7 +233,7 @@ impl WebSocketSource {
         let plan = resolve(channel, index)?;
         ensure_tls(&mut self.config.tls, &plan.url)?;
         let ws = open(&Dial::new(&plan, &self.config))?;
-        tracing::info!(url = %plan.url, stream = channel.stream.0, "websocket channel reconnected");
+        tracing::info!(url = %RedactedUrl(&plan.url), stream = channel.stream.0, "websocket channel reconnected");
         Ok(ws)
     }
 
