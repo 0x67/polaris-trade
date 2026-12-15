@@ -69,7 +69,7 @@ impl ScriptedServer {
     }
 
     /// As [`ScriptedServer::start`], over TLS with a self-signed certificate
-    /// for `localhost`. [`ScriptedServer::tls_root`] is the certificate a
+    /// for `127.0.0.1`. [`ScriptedServer::tls_root`] is the certificate a
     /// client must trust.
     ///
     /// # Errors
@@ -77,7 +77,7 @@ impl ScriptedServer {
     /// When the certificate, the port, the runtime or the server thread
     /// cannot be set up.
     pub fn start_tls(scripts: Vec<Script>) -> io::Result<Self> {
-        let tls = localhost_tls()?;
+        let tls = loopback_tls()?;
         let identity = Identity::from_pem(&tls.cert_pem, &tls.key_pem);
         Self::spawn(scripts, Some((identity, tls.cert_pem)))
     }
@@ -88,7 +88,7 @@ impl ScriptedServer {
         let port = listener.local_addr()?.port();
         let (endpoint, builder, tls_root) = match tls {
             Some((identity, root)) => (
-                format!("https://localhost:{port}"),
+                format!("https://127.0.0.1:{port}"),
                 Server::builder()
                     .tls_config(ServerTlsConfig::new().identity(identity))
                     .map_err(io::Error::other)?,
@@ -238,14 +238,16 @@ async fn play(
     state.open.fetch_sub(1, Ordering::SeqCst);
 }
 
-/// A fresh self-signed certificate for `localhost` and its key. The
-/// certificate is also the root a client must trust.
+/// A fresh self-signed certificate for `127.0.0.1` and its key. The
+/// certificate is also the root a client must trust. It names the address the
+/// test servers listen on, not `localhost`, which a client resolves to `::1`
+/// first.
 ///
 /// # Errors
 ///
 /// When the certificate cannot be generated.
-pub fn localhost_tls() -> io::Result<ListenTls> {
-    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+pub fn loopback_tls() -> io::Result<ListenTls> {
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()])
         .map_err(io::Error::other)?;
     Ok(ListenTls {
         cert_pem: cert.cert.pem().into_bytes(),

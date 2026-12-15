@@ -10,7 +10,7 @@ use std::{
 
 use source_grpc::{
     GrpcAcceptLink, GrpcError, GrpcListenConfig,
-    testing::{Dial, dial_in, localhost_tls},
+    testing::{Dial, dial_in, loopback_tls},
 };
 use source_sequenced::{
     SequencedLink,
@@ -104,7 +104,7 @@ fn accept_link_matches_scripted_link() {
 #[test]
 fn accept_link_matches_scripted_link_over_tls_with_a_token() {
     run_link_cases(&CASES, |scripts| {
-        let tls = localhost_tls().expect("certificate");
+        let tls = loopback_tls().expect("certificate");
         let root = tls.cert_pem.clone();
         let config = GrpcListenConfig {
             token: Some(TOKEN.into()),
@@ -113,7 +113,7 @@ fn accept_link_matches_scripted_link_over_tls_with_a_token() {
         };
         let link = GrpcAcceptLink::bind(config).expect("bind");
         let dial = Dial {
-            endpoint: format!("https://localhost:{}", link.local_addr().port()),
+            endpoint: format!("https://127.0.0.1:{}", link.local_addr().port()),
             token: Some(TOKEN.into()),
             tls_root: Some(root),
         };
