@@ -164,6 +164,10 @@
         {
           "type": "generic",
           "path": "crates/sources/sequenced/Cargo.toml"
+        },
+        {
+          "type": "generic",
+          "path": "crates/sources/grpc/Cargo.toml"
         }
       ]
     }

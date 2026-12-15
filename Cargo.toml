@@ -29,6 +29,7 @@ members = [
   "crates/broadcast",
   "crates/sources/websocket",
   "crates/sources/sequenced",
+  "crates/sources/grpc",
 ]
 # detached: own workspace and lock, built by cargo-fuzz on nightly
 exclude = ["fuzz"]
@@ -56,6 +57,7 @@ proto-codegen = { package = "polaris-codegen", path = "crates/codegen" }
 proto-nasdaq = { package = "polaris-venue-nasdaq", path = "crates/venues/nasdaq" }
 source-sequenced = { package = "polaris-source-sequenced", path = "crates/sources/sequenced" }
 source-websocket = { package = "polaris-source-websocket", path = "crates/sources/websocket" }
+source-grpc = { package = "polaris-source-grpc", path = "crates/sources/grpc" }
 polaris-exporter = { path = "crates/exporter" }
 
 # git dependency: a crate that enables it cannot be published to crates.io
