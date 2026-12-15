@@ -21,8 +21,8 @@ path = "src/main.rs"
 required-features = ["bin"]
 
 # Runs the built `datafeed` binary, so it exists only where the binary does.
-# `--no-default-features` builds (the embedded CI job and the `datafeed-embedded`
-# pre-push command) skip it; the workspace pre-push `nextest` runs it.
+# `--no-default-features` builds (the CI `feature-checks` job and the
+# `datafeed-embedded` pre-push command) skip it; the workspace pre-push `nextest` runs it.
 [[test]]
 name = "binary_deploy"
 required-features = ["bin"]

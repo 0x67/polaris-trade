@@ -11,6 +11,11 @@ on:
     - cron: '50 2 * * *'
   workflow_dispatch:
 
+# a new push to a PR cancels that PR's older scan
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # RustSec advisory scan of the committed Cargo.lock. New advisories can hit
   # an unchanged lockfile, hence the daily schedule on top of Cargo changes.

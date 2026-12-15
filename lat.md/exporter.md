@@ -22,7 +22,7 @@ The function takes the config, the binary's default service name and the histogr
 
 The code moved out of `polaris-datafeed` when a second binary needed it. Left in `datafeed`, it would make that binary depend on the entire feed runtime for one function.
 
-The `install` feature is off by default because `datafeed` parses the block in builds that link no exporter: its `--no-default-features` and `observability`-only builds depend on this crate for the two types and must not pull in `observability`, any `opentelemetry` crate, `tonic` or `metrics-exporter-prometheus`. The CI `datafeed-embedded` job checks that tree.
+The `install` feature is off by default because `datafeed` parses the block in builds that link no exporter: its `--no-default-features` and `observability`-only builds depend on this crate for the two types and must not pull in `observability`, any `opentelemetry` crate, `tonic` or `metrics-exporter-prometheus`. The CI `feature-checks` job checks that tree.
 
 ## Tests
 

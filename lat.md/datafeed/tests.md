@@ -131,13 +131,13 @@ The `stream::tests` unit tests build sessions against a port where no broker lis
 
 `tests/host_process.rs` is unix-only and holds two cases: one builds, polls and closes a replay `FeedSession`, the other runs a replay config through `app::run_config` with a never-set stop flag.
 
-Each reads the SIGINT and SIGTERM dispositions before and after and expects them unchanged, and expects no global `tracing` subscriber. A library that registered a handler or installed a subscriber, in the session or in `run_config`, fails it. CI runs it with `--no-default-features` in the `datafeed-embedded` job, where the `bin` feature and its crates are absent from the build.
+Each reads the SIGINT and SIGTERM dispositions before and after and expects them unchanged, and expects no global `tracing` subscriber. A library that registered a handler or installed a subscriber, in the session or in `run_config`, fails it. CI runs it with `--no-default-features` in the `feature-checks` job, where the `bin` feature and its crates are absent from the build.
 
 ## Deployed binary
 
 `tests/binary_deploy.rs` runs the built `datafeed` binary on the vendored order book reference fixture with a raw capture tap, and compares what it leaves on disk with the library path and the committed seam baseline.
 
-The binary's sink discards records and the tap stores raw frames, so the binary's normalized output is not observed. The digest checks prove the capture holds the baseline frames, normalized by an adapter the test builds from its own config values. The target is declared with `required-features = ["bin"]`, so builds without the feature (the `datafeed-embedded` CI job and pre-push command) skip it; the workspace pre-push `nextest` runs it.
+The binary's sink discards records and the tap stores raw frames, so the binary's normalized output is not observed. The digest checks prove the capture holds the baseline frames, normalized by an adapter the test builds from its own config values. The target is declared with `required-features = ["bin"]`, so builds without the feature (the `feature-checks` CI job and the `datafeed-embedded` pre-push command) skip it; the workspace pre-push `nextest` runs it.
 
 ### Binary capture matches the library and the baseline
 
