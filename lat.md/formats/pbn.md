@@ -56,4 +56,4 @@ Decompression is bounded by a ratio cap (decompressed size at most a fixed multi
 
 Three targets in the detached `fuzz/` crate cover the frame walk, the record round trip and the container reader. [[clients#Fuzzing]] lists what each one asserts.
 
-The advisory `miri-pbn` CI job runs the library tests under Miri (`cargo miri nextest run -p polaris-format-pbn --lib`), which covers the raw byte view in [[crates/formats/pbn/src/stream.rs#write_record]] and the checked decode. The three zstd container tests carry `cfg_attr(miri, ignore)`: zstd is a C library, which Miri cannot execute. The uncompressed container and stream tests reach the same `write_record` path.
+The advisory `miri` workflow runs the library tests under Miri (`cargo miri nextest run -p polaris-format-pbn --lib`), which covers the raw byte view in [[crates/formats/pbn/src/stream.rs#write_record]] and the checked decode. The three zstd container tests carry `cfg_attr(miri, ignore)`: zstd is a C library, which Miri cannot execute. The uncompressed container and stream tests reach the same `write_record` path.

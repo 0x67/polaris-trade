@@ -65,6 +65,6 @@ Cases: login accepted (after an early server heartbeat), rejected and timed out,
 
 ### Feature builds
 
-The workspace feature list that CI and `lefthook.yml` share turns `compressed` on. The workspace jobs then run the protocol table over the plain and the zlib stream in one build.
+The workspace feature list that CI and `lefthook.yml` share turns `compressed` on. The feature set of the CI workspace job then runs the protocol table over the plain and the zlib stream in one build.
 
-The build without the feature is the only one that refuses a zlib config. The CI `rust` job tests it with default features. The CI `member-defaults` job and the lefthook `check-member-defaults` pre-push command lint and test it with `tokio`, which is step 3 of the post-task checklist in `AGENTS.md`; no other local command builds it. Members whose peer or mock server writes plain packets share the workspace build with the feature on, since their configs ask for the plain stream ([[tests#Live session against a mock server]]).
+The build without the feature is the only one that refuses a zlib config. The CI `rust` job tests it with default features. The CI `feature-checks` job and the lefthook `check-member-defaults` pre-push command lint and test it with `tokio`, which is step 3 of the post-task checklist in `AGENTS.md`; no other local command builds it. Members whose peer or mock server writes plain packets share the workspace build with the feature on, since their configs ask for the plain stream ([[tests#Live session against a mock server]]).

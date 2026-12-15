@@ -8,7 +8,7 @@ Message payloads pass through unread. The server therefore works for any venue t
 
 The crate is a library with a small dependency set, so a host can embed the server without the feed stack.
 
-Its dependencies are the SoupBinTCP client crate for the codec, `polaris-transport-core` for the stream traits, `thiserror` and `tracing`. It depends on none of `polaris-datafeed`, `polaris-pipeline`, `polaris-orderbook`, `polaris-events` or a venue crate. The CI `member-defaults` job builds and tests the crate alone and fails when `cargo tree -p polaris-broadcast -e normal` lists one of them; the `check-member-defaults` pre-push command builds and tests it alone too. Default features are empty. The `bin` feature adds [[broadcast#Config]], [[broadcast#Host]] and [[broadcast#Binary]] with their dependencies: the socket transport, the replay readers and the pipeline crate that has their source trait, the exporter crate for its config type, the YAML loader, the signal handlers and the log subscriber. The `compressed` feature adds `flate2` for [[broadcast#Client session#Compressed stream]] and turns on the client crate's `compressed` for a zlib login upstream ([[broadcast#Upstream driver]]). The crate sets `dist = false`: the release installers contain the `datafeed` binary only.
+Its dependencies are the SoupBinTCP client crate for the codec, `polaris-transport-core` for the stream traits, `thiserror` and `tracing`. It depends on none of `polaris-datafeed`, `polaris-pipeline`, `polaris-orderbook`, `polaris-events` or a venue crate. The CI `feature-checks` job builds and tests the crate alone and fails when `cargo tree -p polaris-broadcast -e normal` lists one of them; the `check-member-defaults` pre-push command builds and tests it alone too. Default features are empty. The `bin` feature adds [[broadcast#Config]], [[broadcast#Host]] and [[broadcast#Binary]] with their dependencies: the socket transport, the replay readers and the pipeline crate that has their source trait, the exporter crate for its config type, the YAML loader, the signal handlers and the log subscriber. The `compressed` feature adds `flate2` for [[broadcast#Client session#Compressed stream]] and turns on the client crate's `compressed` for a zlib login upstream ([[broadcast#Upstream driver]]). The crate sets `dist = false`: the release installers contain the `datafeed` binary only.
 
 ## Sequence store
 
@@ -58,7 +58,7 @@ From a logged-in client, a Client Heartbeat, a Debug packet and Unsequenced Data
 
 `poll` returns at most one [[crates/broadcast/src/session.rs#SessionEvent]]: `LoggedIn` with the account and sequence, or `Closed` with a [[crates/broadcast/src/session.rs#CloseCause]], reported once. A close drops the transport, which closes the connection. `next_deadline` is the running timeout: login before the login, client afterwards. For a logged-in session whose socket is writable it is the next heartbeat when that is sooner. A full socket takes no heartbeat, so the heartbeat is left out then and writable readiness wakes the host. A deadline in the past would make a parked host spin.
 
-The read into the buffer's spare capacity is the crate's one `unsafe` block. The `miri-broadcast` CI job runs `tests/session.rs` under Miri.
+The read into the buffer's spare capacity is the crate's one `unsafe` block. The `miri` workflow runs `tests/session.rs` under Miri.
 
 ### Compressed stream
 
@@ -182,13 +182,13 @@ A `Host` is built on the thread that runs it, because the replay reader cannot m
 
 [[crates/broadcast/src/cli/telemetry.rs#install]] installs the process's one `tracing` subscriber. Without an `observability` block it writes to stderr with the `RUST_LOG` filter, `warn` by default. With one, the `exporter` feature installs `polaris-exporter` under the service name `polaris-broadcast`, and a binary built without that feature refuses the config. The server records no histogram, and the Prometheus exporter refuses an empty bucket list, so the install passes one bound that nothing uses.
 
-[[crates/broadcast/README.md]] has the config reference and the notes on credentials, the network and memory. The workspace feature list builds the crate with `compressed` and with `exporter`, which is `bin` and `observability` together. The CI `member-defaults` job and the `check-member-defaults` pre-push command therefore also test it with `bin` alone, the binary without an exporter, and with `observability` alone, the build of a host that embeds the library and records metrics.
+[[crates/broadcast/README.md]] has the config reference and the notes on credentials, the network and memory. The workspace feature list builds the crate with `compressed` and with `exporter`, which is `bin` and `observability` together. The CI `feature-checks` job and the `check-member-defaults` pre-push command therefore also test it with `bin` alone, the binary without an exporter, and with `observability` alone, the build of a host that embeds the library and records metrics.
 
 ## Throughput bench
 
 `benches/fanout.rs` measures the three per-message paths in messages per second, so a later change can be compared with the numbers before it.
 
-It has a custom harness and no bench framework, which keeps the crate's dependency list unchanged. `cargo bench -p polaris-broadcast --bench fanout` runs one million 30-byte messages five times per case and prints the median and the best rate. `-- --test` runs 2,000 messages as a smoke check, which the CI `member-defaults` job runs, and clippy with `--all-targets` compiles the bench on every change.
+It has a custom harness and no bench framework, which keeps the crate's dependency list unchanged. `cargo bench -p polaris-broadcast --bench fanout` runs one million 30-byte messages five times per case and prints the median and the best rate. `-- --test` runs 2,000 messages as a smoke check, which the CI `feature-checks` job runs, and clippy with `--all-targets` compiles the bench on every change.
 
 The cases are a store append, live delivery through [[broadcast#Server]] to 1, 8 and 64 logged-in clients with a poll after every batch of 256 appends, and the replay of the stored session to one late client. Each client is a sink that is never full and copies every write once into its own buffer, as a socket buffer would. The bench makes no system call, so the rates are the library's ceiling in memory and a socket will be slower. Each delivery case asserts the byte count of every client, and the append case the size of the store. Every store is filled once and restarted before it is timed, so the page faults of a fresh arena are not counted as appends.
 

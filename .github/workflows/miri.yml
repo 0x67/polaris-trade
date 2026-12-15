@@ -1,0 +1,84 @@
+name: miri
+
+# The unsafe code Miri can interpret: the pools and the bypass shell of
+# polaris-transport-core, the AF_XDP ring, the broadcast session read, the
+# record decode of polaris-events, the pbn format and the C ABI and plugin
+# entry points. Every push to main runs it. A PR runs it when it touches a
+# crate whose unsafe code these slices reach, the lockfile or the toolchain.
+# Advisory: a red run annotates and never blocks.
+
+on:
+  pull_request:
+    paths:
+      - 'crates/transports/core/**'
+      - 'crates/transports/afxdp/**'
+      - 'crates/broadcast/**'
+      - 'crates/events/**'
+      - 'crates/formats/pbn/**'
+      - 'crates/datafeed-ffi/**'
+      - 'crates/plugin/**'
+      # the datafeed-ffi lib tests run sessions through both
+      - 'crates/datafeed/**'
+      - 'crates/pipeline/**'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/miri.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a new push to a PR cancels that PR's older run; every push to main runs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # one slice per line, each its own `cargo miri nextest run`, so one crate's
+  # test filter never applies to another's tests.
+  #   pool and ring arithmetic, and the bypass shell over the testing feature.
+  #   broadcast: the session's read into spare capacity (`recv_into`, then
+  #   `set_len`), driven over the in-memory pipe of the test support module.
+  #   afxdp: the runner is already the Linux target Miri interprets here, so
+  #   no --target flag.
+  #   events: the record-from-bytes idiom (decode_prefix, MaybeUninit plus a
+  #   byte copy). polaris-format-mdc stays out: it compresses through the zstd
+  #   C library, a foreign call Miri cannot execute, and holds no unsafe of
+  #   its own.
+  #   pbn: the record-from-bytes idiom (write_record raw view, checked
+  #   decode). the three zstd container tests call zstd through C FFI and
+  #   carry cfg_attr(miri, ignore); the unsafe they reach indirectly
+  #   (write_record building the body) runs in the uncompressed container and
+  #   stream suites.
+  miri:
+    # the release PR and its merge commit only move versions; see ci.yml
+    if: &not-release ${{ github.head_ref != 'release-please--branches--main' && !startsWith(github.event.head_commit.message, 'chore(release):') }}
+    uses: 0x67/ci/.github/workflows/rust-miri.yml@main
+    with:
+      miri-args: |
+        -p polaris-transport-core --test miri_pool
+        -p polaris-transport-core --features testing --test bypass
+        -p polaris-broadcast --test session
+        -p polaris-transport-afxdp --lib ring
+        -p polaris-events
+        -p polaris-format-pbn --lib
+      advisory: true
+
+  # C ABI entry points (null checks, record writes into the caller's array,
+  # the boxed handle, the panic guard and poison) through the lib tests, which
+  # call them from Rust, for the embedding API and the plugin ABI (export
+  # entries, the host wrapper and the record rebuild from bytes). the C host
+  # tests and the NASDAQ plugin test stay out: Miri cannot run a C compiler or
+  # load the cdylib, and the full fixture is too slow interpreted. the
+  # datafeed-ffi lib tests replay the committed NASDAQ fixture file, so Miri
+  # needs host file access; that flag covers the whole job, so these slices
+  # keep a job of their own.
+  miri-datafeed-ffi:
+    if: *not-release
+    uses: 0x67/ci/.github/workflows/rust-miri.yml@main
+    with:
+      miri-args: -p polaris-datafeed-ffi -p polaris-plugin --lib
+      miri-flags: -Zmiri-disable-isolation
+      advisory: true

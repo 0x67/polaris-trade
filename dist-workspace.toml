@@ -19,6 +19,8 @@ install-updater = false
 create-release = false
 # Build only the required packages, and individually
 precise-builds = true
+# Skip the plan job on pull requests; releases run from the tag
+pr-run-mode = "skip"
 # every member sets publish = false, which dist reads as "do not ship";
 # polaris-codegen and polaris-mdex opt back out, so datafeed is the one app
 dist = true

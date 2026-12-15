@@ -1,8 +1,10 @@
 name: pr-title
 
+# the title changes only on these events; a push to the branch leaves it as
+# it was, so it starts no run
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, edited, reopened]
 
 # the reusable lint job asks for pull-requests: read, which the repo's
 # read-only default token omits; without it the run fails at startup.

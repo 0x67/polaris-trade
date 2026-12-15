@@ -83,12 +83,12 @@ pre-push:
       # `observability` alone for a host that embeds it and records metrics.
       # The feature list turns on `compressed` for polaris-broadcast and the
       # SoupBinTCP client, so both are linted here without it, and the client
-      # is tested without it. Same checks as the CI member-defaults job.
+      # is tested without it. Same checks as the CI feature-checks job.
       run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin && cargo nextest run -p polaris-broadcast --features observability && cargo clippy -p polaris-broadcast --all-targets --features bin -- -D warnings && cargo clippy -p polaris-client-soupbintcp --all-targets --features tokio -- -D warnings && cargo nextest run -p polaris-client-soupbintcp --features tokio
 
     datafeed-embedded:
       # polaris-datafeed without `bin` or a broker source, with the C ABI crate
-      # that embeds it, as the CI datafeed-embedded job builds them: the
+      # that embeds it, as the CI feature-checks job builds them: the
       # commands above build polaris-datafeed with `bin` and both broker
       # sources on (`source-grpc-listen` turns on `source-grpc`).
       run: cargo clippy -p polaris-datafeed -p polaris-datafeed-ffi --all-targets --no-default-features -- -D warnings && cargo nextest run -p polaris-datafeed -p polaris-datafeed-ffi --no-default-features
