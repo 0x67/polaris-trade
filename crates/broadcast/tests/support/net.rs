@@ -257,7 +257,8 @@ impl Downstream {
         loop {
             let transport = MioTcp::connect(&tcp).expect("connect");
             let mut downstream = Self {
-                client: SoupBinClient::start(transport, login.clone()).expect("login sent"),
+                client: SoupBinClient::start(transport, login.clone(), Instant::now())
+                    .expect("login sent"),
                 accepted: 0,
                 heartbeats: 0,
             };

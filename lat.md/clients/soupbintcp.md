@@ -32,6 +32,8 @@ The session's `queue` and `queue_login` call these encoders, and `tests/common` 
 
 `start` (queues login) and `poll` ([[crates/clients/soupbintcp/src/session.rs]]) run a whole session with no runtime over `StreamRecv + StreamTrySend`.
 
+Both take the caller's `now` and read no clock themselves, so the login timeout counts from the instant passed to `start` on the same clock as every `poll`, and a host on a replay or test clock gets the same timeouts as a live one.
+
 Each `poll(now)` resumes partial writes, queues a client heartbeat when due (before receiving, so a busy feed never starves it), then receives and dispatches until a message or a drained socket; `None` therefore means the socket reported nothing, safe for edge-triggered parking on a `ReadySet` ([[socket#Readiness]]). It yields data and every lifecycle event in [[crates/clients/soupbintcp/src/event.rs#SoupBinEvent]], including login accepted or rejected and heartbeat timeout. Closed sessions flush what is queued, then return `EndOfSession`; a login timeout drops the unsent login, so the next `poll` returns `EndOfSession` too. Peer close without end of session is `Transport(PeerClosed)`.
 
 ## Async API
