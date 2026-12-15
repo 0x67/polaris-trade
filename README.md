@@ -32,7 +32,7 @@ The twenty-seven members share one version, and a release tags the repository `v
 | [`crates/transports/dpdk`](crates/transports/dpdk/README.md) | `polaris-transport-dpdk` | DPDK poll-mode receive over a caller-initialised EAL, one mbuf per frame |
 | [`crates/clients/moldudp`](crates/clients/moldudp/README.md) | `polaris-client-moldudp` | MoldUDP64 client: wire codec, sequence reassembler, gap request handler, A/B arbiter, receiver |
 | [`crates/clients/soupbintcp`](crates/clients/soupbintcp/README.md) | `polaris-client-soupbintcp` | SoupBinTCP v3.0 client with wire codec, session state, heartbeats, and compressed variant |
-| `crates/sources/websocket` | `polaris-source-websocket` | WebSocket ingest source over tungstenite: one connection per stream, non-blocking polls, reconnect inside the batch call |
+| [`crates/sources/websocket`](crates/sources/websocket/README.md) | `polaris-source-websocket` | WebSocket ingest source over tungstenite: one connection per stream, non-blocking polls, reconnect inside the batch call |
 | [`crates/sources/sequenced`](crates/sources/sequenced/README.md) | `polaris-source-sequenced` | The polaris feed contract (`polaris.feed.v1`): sequenced messages a broker sends over gRPC or WebSocket |
 | [`crates/events`](crates/events/README.md) | `polaris-events` | Normalized market-data event contract: records, flags, price, actions, trading state |
 | [`crates/pipeline`](crates/pipeline/README.md) | `polaris-pipeline` | Ingest/output traits, egress sequencing, instrument identity, versioned config, coverage |

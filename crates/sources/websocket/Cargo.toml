@@ -12,8 +12,18 @@ publish = false
 [lib]
 name = "source_websocket"
 
+[features]
+# `WebSocketLink`: the polaris feed contract over a WebSocket, as the link of a `SequencedSource`
+sequenced = ["dep:source-sequenced", "dep:prost"]
+# `testing::Server`, a scripted local WebSocket server, plain or TLS; with `sequenced`,
+# `testing::feed_server`, which plays link scripts
+testing = ["dep:rcgen", "source-sequenced?/testing"]
+
 [dependencies]
 md-pipeline = { workspace = true }
+prost = { workspace = true, optional = true }
+rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
+source-sequenced = { workspace = true, optional = true }
 bytes = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -24,7 +34,9 @@ rustls-native-certs = "0.8.4"
 
 [dev-dependencies]
 md-pipeline = { workspace = true, features = ["testing"] }
-rcgen = "=0.14.10"
+# the integration tests use the crate's own test server and link
+polaris-source-websocket = { path = ".", features = ["sequenced", "testing"] }
+prost = { workspace = true }
 
 # Custom harness (no criterion): keeps the dep graph small and lets the bench
 # run offline. `cargo bench --bench read_path -- --test` smoke-runs it.

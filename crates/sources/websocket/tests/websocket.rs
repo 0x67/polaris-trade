@@ -1,19 +1,22 @@
 //! `WebSocketSource` against a local scripted server, plain and over TLS.
 
-mod support;
-
 use std::{
     sync::{Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use md_pipeline::{
     IngestError, IngestFrame, IngestSource, StreamId,
     ingest::testing::{IngestCase, ScenarioSpec, run_ingest_cases},
 };
-use source_websocket::{WebSocketConfig, WebSocketFrame, WebSocketSource};
-use support::{Server, text_frame};
+use source_websocket::{
+    ChannelConfig, Reconnect, SubscribeMessage, WebSocketConfig, WebSocketError, WebSocketFrame,
+    WebSocketSource,
+    testing::{Server, text_frame},
+};
+use tungstenite::Message;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -168,33 +171,96 @@ fn half_received_frame_reads_as_nothing_ready_tls() {
     half_frame(true);
 }
 
-fn reconnect_replays_subscribe(tls: bool) {
+fn reconnect_replays_headers_and_subscribe(tls: bool) {
     let server = Server::start(tls, 2, |index, conn| {
-        let subscribed = vec![conn.read_text(), conn.read_text()];
+        let seen = (conn.header("x-api-key"), [conn.read(), conn.read()]);
         conn.send_text(if index == 0 { "first" } else { "second" });
         if index == 1 {
             conn.hold();
         }
-        subscribed
+        seen
     });
-    let mut config = server.config(&["sub-a", "sub-b"]);
-    config.reconnect_attempts = 3;
+    let mut config = server.config(&[
+        SubscribeMessage::Text("sub-a".to_string()),
+        SubscribeMessage::Binary(Bytes::from_static(&[0x00, 0x01, 0xff])),
+    ]);
+    config.channels[0].headers = vec![("x-api-key".to_string(), "key-123".to_string())];
+    config.reconnect_attempts = Some(3);
     config.backoff_initial = Duration::from_millis(1);
     let mut src = WebSocketSource::connect(config).expect("connect");
     assert_eq!(payloads(&collect(&mut src, 2)), ["first", "second"]);
     drop(src);
-    let subscribed = server.join();
-    assert_eq!(subscribed, [["sub-a", "sub-b"], ["sub-a", "sub-b"]]);
+    let expected = (
+        Some("key-123".to_string()),
+        [
+            Message::text("sub-a"),
+            Message::binary(vec![0x00, 0x01, 0xff]),
+        ],
+    );
+    assert_eq!(server.join(), [expected.clone(), expected]);
 }
 
 #[test]
-fn reconnect_replays_subscribe_messages_plain() {
-    reconnect_replays_subscribe(false);
+fn reconnect_replays_headers_and_subscribe_messages_plain() {
+    reconnect_replays_headers_and_subscribe(false);
 }
 
 #[test]
-fn reconnect_replays_subscribe_messages_tls() {
-    reconnect_replays_subscribe(true);
+fn reconnect_replays_headers_and_subscribe_messages_tls() {
+    reconnect_replays_headers_and_subscribe(true);
+}
+
+#[test]
+fn reconnect_skips_one_sequence_number() {
+    let server = Server::start(false, 2, |index, conn| {
+        if index == 0 {
+            conn.send_text("a");
+            conn.send_text("b");
+        } else {
+            conn.send_text("c");
+            conn.hold();
+        }
+    });
+    let mut config = server.config(&[]);
+    config.reconnect_attempts = Some(3);
+    config.backoff_initial = Duration::from_millis(1);
+    let mut src = WebSocketSource::connect(config).expect("connect");
+    let frames = collect(&mut src, 3);
+    assert_eq!(payloads(&frames), ["a", "b", "c"]);
+    let seqs: Vec<u64> = frames.iter().map(IngestFrame::venue_seq).collect();
+    assert_eq!(seqs, [1, 2, 4]);
+    let mut reconnects = Vec::new();
+    src.drain_reconnects(&mut reconnects);
+    assert_eq!(
+        reconnects,
+        [Reconnect {
+            stream: StreamId(0),
+            skipped_seq: 3
+        }],
+        "the skipped number is reported"
+    );
+}
+
+#[test]
+fn no_attempt_limit_keeps_retrying() {
+    // the one connection drops at once and every reconnect meets a closed
+    // port; with a 2 ms backoff a limit of any size would be spent long
+    // before the 300 ms mark
+    let server = Server::start(false, 1, |_, _| {});
+    let mut config = server.config(&[]);
+    config.reconnect_attempts = None;
+    config.backoff_initial = Duration::from_millis(1);
+    config.backoff_max = Duration::from_millis(2);
+    config.connect_timeout = Duration::from_millis(50);
+    let mut src = WebSocketSource::connect(config).expect("connect");
+    server.join();
+    let start = Instant::now();
+    let mut out = Vec::new();
+    while start.elapsed() < Duration::from_millis(300) {
+        assert_eq!(src.recv_batch(&mut out, 8), Ok(0));
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(src.failed_reconnects() > 3, "refused attempts are counted");
 }
 
 fn message_size_cap(tls: bool) {
@@ -245,13 +311,51 @@ fn channels_tag_their_own_stream() {
 }
 
 #[test]
+fn channels_sharing_a_stream_are_refused() {
+    // refused before any connect, so the port needs no server
+    let channel = |stream| ChannelConfig {
+        url: "ws://127.0.0.1:1/".to_string(),
+        stream,
+        headers: Vec::new(),
+        subscribe: Vec::new(),
+    };
+    let config = WebSocketConfig::new(vec![
+        channel(StreamId(3)),
+        channel(StreamId(4)),
+        channel(StreamId(3)),
+    ]);
+    assert!(matches!(
+        WebSocketSource::connect(config),
+        Err(WebSocketError::DuplicateStream(StreamId(3)))
+    ));
+}
+
+#[test]
+fn debug_output_hides_credentials() {
+    let channel = ChannelConfig {
+        url: "wss://feed.example/".to_string(),
+        stream: StreamId(0),
+        headers: vec![("authorization".to_string(), "Bearer tok-123".to_string())],
+        subscribe: vec![
+            SubscribeMessage::Text(r#"{"login":"pw-456"}"#.to_string()),
+            SubscribeMessage::Binary(Bytes::from_static(b"pw-789")),
+        ],
+    };
+    let printed = format!("{:?}", WebSocketConfig::new(vec![channel]));
+    assert!(printed.contains("authorization"), "{printed}");
+    for secret in ["tok-123", "pw-456", "pw-789"] {
+        assert!(!printed.contains(secret), "{secret} in {printed}");
+    }
+}
+
+#[test]
 fn backoff_waits_without_blocking_the_call() {
     let (dropped_tx, dropped_rx) = mpsc::channel();
     let server = Server::start(false, 1, move |_, _| {
         dropped_tx.send(Instant::now()).expect("dropped");
     });
     let mut config = server.config(&[]);
-    config.reconnect_attempts = 2;
+    config.reconnect_attempts = Some(2);
     config.backoff_initial = Duration::from_millis(150);
     // the reconnects meet a closed port. Windows retries a refused loopback
     // SYN for about two seconds, so the connect budget, not the refusal, ends
@@ -295,7 +399,7 @@ fn flapping_connection_is_rate_limited_and_gives_up() {
     let backoff = Duration::from_millis(500);
     let server = Server::start(false, 2, |_, conn| conn.close_and_wait());
     let mut config = server.config(&[]);
-    config.reconnect_attempts = 1;
+    config.reconnect_attempts = Some(1);
     config.backoff_initial = backoff;
     config.backoff_max = backoff;
     let start = Instant::now();

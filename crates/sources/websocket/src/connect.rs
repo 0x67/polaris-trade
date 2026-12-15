@@ -13,16 +13,42 @@ use tungstenite::{
     client::{IntoClientRequest, uri_mode},
     client_tls_with_config,
     handshake::HandshakeError,
+    http::{HeaderName, HeaderValue},
     protocol::WebSocketConfig as WsConfig,
     stream::{MaybeTlsStream, Mode},
 };
 
 use crate::{
-    config::{ChannelConfig, WebSocketConfig},
+    config::{ChannelConfig, SubscribeMessage, WebSocketConfig},
     error::WebSocketError,
 };
 
 pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// One connect: where to, what to send after the upgrade, and its limits.
+pub(crate) struct Dial<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) headers: &'a [(String, String)],
+    pub(crate) subscribe: &'a [SubscribeMessage],
+    pub(crate) tls: Option<&'a Arc<rustls::ClientConfig>>,
+    pub(crate) max_message_size: usize,
+    pub(crate) max_frame_size: usize,
+    pub(crate) connect_timeout: Duration,
+}
+
+impl<'a> Dial<'a> {
+    pub(crate) fn channel(channel: &'a ChannelConfig, cfg: &'a WebSocketConfig) -> Self {
+        Dial {
+            url: &channel.url,
+            headers: &channel.headers,
+            subscribe: &channel.subscribe,
+            tls: cfg.tls.as_ref(),
+            max_message_size: cfg.max_message_size,
+            max_frame_size: cfg.max_frame_size,
+            connect_timeout: cfg.connect_timeout,
+        }
+    }
+}
 
 /// Pause between handshake steps while the peer has not answered yet.
 const HANDSHAKE_POLL: Duration = Duration::from_millis(1);
@@ -48,11 +74,18 @@ pub(crate) fn native_roots() -> Result<Arc<rustls::ClientConfig>, WebSocketError
     ))
 }
 
-/// Connect one channel and subscribe within `cfg.connect_timeout` in total.
-/// The returned socket is non-blocking.
-pub(crate) fn open(channel: &ChannelConfig, cfg: &WebSocketConfig) -> Result<Socket, Error> {
-    let deadline = Instant::now() + cfg.connect_timeout;
-    let request = channel.url.as_str().into_client_request()?;
+/// Connect and subscribe within `dial.connect_timeout` in total. The returned
+/// socket is non-blocking.
+pub(crate) fn open(dial: &Dial<'_>) -> Result<Socket, Error> {
+    let deadline = Instant::now() + dial.connect_timeout;
+    let mut request = dial.url.into_client_request()?;
+    for (name, value) in dial.headers {
+        let mut value = HeaderValue::from_str(value)?;
+        value.set_sensitive(true);
+        request
+            .headers_mut()
+            .append(HeaderName::from_bytes(name.as_bytes())?, value);
+    }
     let port = match (request.uri().port_u16(), uri_mode(request.uri())?) {
         (Some(port), _) => port,
         (None, Mode::Plain) => 80,
@@ -65,9 +98,9 @@ pub(crate) fn open(channel: &ChannelConfig, cfg: &WebSocketConfig) -> Result<Soc
     tcp.set_nonblocking(true)?;
 
     let ws_cfg = WsConfig::default()
-        .max_message_size(Some(cfg.max_message_size))
-        .max_frame_size(Some(cfg.max_frame_size));
-    let connector = cfg.tls.clone().map(Connector::Rustls);
+        .max_message_size(Some(dial.max_message_size))
+        .max_frame_size(Some(dial.max_frame_size));
+    let connector = dial.tls.cloned().map(Connector::Rustls);
     let mut step = client_tls_with_config(request, tcp, Some(ws_cfg), connector);
     let mut ws = loop {
         match step {
@@ -86,8 +119,11 @@ pub(crate) fn open(channel: &ChannelConfig, cfg: &WebSocketConfig) -> Result<Soc
     let tcp = tcp_of(&mut ws)?;
     tcp.set_nonblocking(false)?;
     tcp.set_write_timeout(Some(remaining(deadline)?))?;
-    for message in &channel.subscribe {
-        ws.send(Message::text(message.as_str()))?;
+    for message in dial.subscribe {
+        ws.send(match message {
+            SubscribeMessage::Text(text) => Message::text(text.as_str()),
+            SubscribeMessage::Binary(bytes) => Message::binary(bytes.clone()),
+        })?;
     }
 
     let tcp = tcp_of(&mut ws)?;

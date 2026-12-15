@@ -55,6 +55,7 @@ proto-common = { package = "polaris-venue-common", path = "crates/venues/common"
 proto-codegen = { package = "polaris-codegen", path = "crates/codegen" }
 proto-nasdaq = { package = "polaris-venue-nasdaq", path = "crates/venues/nasdaq" }
 source-sequenced = { package = "polaris-source-sequenced", path = "crates/sources/sequenced" }
+source-websocket = { package = "polaris-source-websocket", path = "crates/sources/websocket" }
 polaris-exporter = { path = "crates/exporter" }
 
 # git dependency: a crate that enables it cannot be published to crates.io
