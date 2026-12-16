@@ -2,6 +2,49 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.12.0](https://github.com/0x67/polaris-trade/compare/v0.11.0...v0.12.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **source-websocket:** send a keepalive on a timer ([#134](https://github.com/0x67/polaris-trade/issues/134))
+* **source-websocket:** build each connect from a host plan ([#131](https://github.com/0x67/polaris-trade/issues/131))
+* **source-websocket:** rename SubscribeMessage to ClientMessage ([#130](https://github.com/0x67/polaris-trade/issues/130))
+* **soupbintcp:** take the caller's clock in SoupBinClient::start ([#129](https://github.com/0x67/polaris-trade/issues/129))
+
+### Features
+
+* **source-websocket:** add a keepalive timer ([#133](https://github.com/0x67/polaris-trade/issues/133)) ([6468ce3](https://github.com/0x67/polaris-trade/commit/6468ce39f27a02299d9c6e8d5fb71e5eb72bd97d))
+* **source-websocket:** build each connect from a host plan ([#131](https://github.com/0x67/polaris-trade/issues/131)) ([f5af5ae](https://github.com/0x67/polaris-trade/commit/f5af5aec7fdf2d7e7b644528d7e967e27fc5f4be))
+* **source-websocket:** let a host source add its own frames ([#135](https://github.com/0x67/polaris-trade/issues/135)) ([c708745](https://github.com/0x67/polaris-trade/commit/c708745bbf8785b2c58baf12af2ae7b1b68fd393))
+* **source-websocket:** send a keepalive on a timer ([#134](https://github.com/0x67/polaris-trade/issues/134)) ([2ee5b90](https://github.com/0x67/polaris-trade/commit/2ee5b90341a40396b71880aeeaaf9edeaeec4a08))
+
+
+### Bug fixes
+
+* **soupbintcp:** take the caller's clock in SoupBinClient::start ([#129](https://github.com/0x67/polaris-trade/issues/129)) ([fe24a09](https://github.com/0x67/polaris-trade/commit/fe24a09bfdf4692580a767fe3abc54690018cd33))
+* **source-websocket:** keep url query and userinfo out of logs ([#132](https://github.com/0x67/polaris-trade/issues/132)) ([648a94c](https://github.com/0x67/polaris-trade/commit/648a94c924cce10d9a2a8e610916eebbb8bcf7c7))
+
+
+### Refactor
+
+* **source-websocket:** convert a client message in one place ([#138](https://github.com/0x67/polaris-trade/issues/138)) ([aeb82bc](https://github.com/0x67/polaris-trade/commit/aeb82bc867a6163e963822e41ed0506bb6c66c9a))
+* **source-websocket:** rename SubscribeMessage to ClientMessage ([#130](https://github.com/0x67/polaris-trade/issues/130)) ([e83d2b9](https://github.com/0x67/polaris-trade/commit/e83d2b99c2ec2dd98ca79a7d3760d0b001329396))
+
+
+### Documentation
+
+* **benchmarks:** publish the v0.11.0 comparison with four ITCH projects ([#127](https://github.com/0x67/polaris-trade/issues/127)) ([1f6806c](https://github.com/0x67/polaris-trade/commit/1f6806c1848cc4e35fa3a9353f7e4a051ae15cc7))
+
+
+### CI
+
+* **release:** skip the full matrix on the release pr and its merge ([#125](https://github.com/0x67/polaris-trade/issues/125)) ([28fe9ac](https://github.com/0x67/polaris-trade/commit/28fe9ac2b9c8751251296e90a5fe6d1f154d065f))
+* **source-websocket:** check the crate alone without features ([#136](https://github.com/0x67/polaris-trade/issues/136)) ([2db469d](https://github.com/0x67/polaris-trade/commit/2db469d80f842f2a236f0abed1e6aaad5f025952))
+* **tests:** stop running the test matrix on macos ([#123](https://github.com/0x67/polaris-trade/issues/123)) ([59ea6fd](https://github.com/0x67/polaris-trade/commit/59ea6fd8c3e83af00bb5ee997ce56b1e8398a6c6))
+* **workflows:** cut the jobs each pull request push starts ([#126](https://github.com/0x67/polaris-trade/issues/126)) ([10622e9](https://github.com/0x67/polaris-trade/commit/10622e9ddb8d058e5a7c04777b4ca1b1432f5685))
+* **workflows:** skip ci on markdown-only pull requests and run lat check ([#128](https://github.com/0x67/polaris-trade/issues/128)) ([059f1de](https://github.com/0x67/polaris-trade/commit/059f1de06dc34d03ad5745c961db26d931a43b4e))
+
 ## [0.11.0](https://github.com/0x67/polaris-trade/compare/v0.10.1...v0.11.0) (2026-12-15)
 
 
