@@ -14,8 +14,8 @@ use md_pipeline::{
     ingest::testing::{IngestCase, ScenarioSpec, run_ingest_cases},
 };
 use source_websocket::{
-    ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, ConnectPlanner, Reconnect,
-    WebSocketConfig, WebSocketError, WebSocketFrame, WebSocketSource,
+    ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, ConnectPlanner, Keepalive,
+    Reconnect, WebSocketConfig, WebSocketError, WebSocketFrame, WebSocketSource,
     testing::{Conn, Server, text_frame},
 };
 use support::{assert_no_secret, capture, event};
@@ -395,6 +395,7 @@ fn channels_sharing_a_stream_are_refused() {
             headers: Vec::new(),
             subscribe: Vec::new(),
         }),
+        keepalive: None,
     };
     let config = WebSocketConfig::new(vec![
         channel(StreamId(3)),
@@ -419,6 +420,11 @@ fn debug_output_hides_credentials() {
                 ClientMessage::Binary(Bytes::from_static(b"pw-789")),
             ],
         }),
+        keepalive: Some(Keepalive {
+            message: ClientMessage::Text("pw-keepalive".to_string()),
+            interval: Duration::from_secs(1),
+            timeout: Duration::from_secs(1),
+        }),
     };
     let captured = "pw-planner".to_string();
     let planned = ChannelConfig {
@@ -426,6 +432,7 @@ fn debug_output_hides_credentials() {
         connect: Connect::Planned(Arc::new(move |_| {
             Err(format!("no plan for {captured}").into())
         })),
+        keepalive: None,
     };
 
     let printed = format!("{:?}", WebSocketConfig::new(vec![fixed, planned]));
@@ -433,7 +440,14 @@ fn debug_output_hides_credentials() {
     for shown in ["feed.example/feed", "authorization", "Planned"] {
         assert!(printed.contains(shown), "{shown} missing from {printed}");
     }
-    for secret in ["tok-000", "tok-123", "pw-456", "pw-789", "pw-planner"] {
+    for secret in [
+        "tok-000",
+        "tok-123",
+        "pw-456",
+        "pw-789",
+        "pw-planner",
+        "pw-keepalive",
+    ] {
         assert!(!printed.contains(secret), "{secret} in {printed}");
     }
 }
@@ -530,6 +544,7 @@ fn planner_supplies_each_connect_and_counts_failed_attempts() {
     config.channels[0] = ChannelConfig {
         stream: StreamId(3),
         connect: Connect::Planned(planner),
+        keepalive: None,
     };
     config.reconnect_attempts = Some(5);
     config.backoff_initial = Duration::from_millis(1);
@@ -574,10 +589,12 @@ fn planner_counts_attempts_per_channel() {
         ChannelConfig {
             stream: StreamId(0),
             connect: Connect::Planned(planner_0),
+            keepalive: None,
         },
         ChannelConfig {
             stream: StreamId(1),
             connect: Connect::Planned(planner_1),
+            keepalive: None,
         },
     ]);
     config.reconnect_attempts = Some(3);
@@ -660,6 +677,7 @@ fn planner_error_on_first_connect_fails_connect() {
     let config = WebSocketConfig::new(vec![ChannelConfig {
         stream: StreamId(5),
         connect: Connect::Planned(planner),
+        keepalive: None,
     }]);
 
     let result = WebSocketSource::connect(config);
@@ -697,6 +715,7 @@ fn urls_reach_logs_errors_and_debug_without_secrets() {
     config.channels[0] = ChannelConfig {
         stream: StreamId(7),
         connect: Connect::Planned(planner),
+        keepalive: None,
     };
     config.reconnect_attempts = Some(5);
     config.backoff_initial = Duration::from_millis(1);
@@ -740,6 +759,7 @@ fn urls_reach_logs_errors_and_debug_without_secrets() {
             headers: Vec::new(),
             subscribe: Vec::new(),
         }),
+        keepalive: None,
     }]);
     let err = WebSocketSource::connect(refused)
         .err()
@@ -748,4 +768,224 @@ fn urls_reach_logs_errors_and_debug_without_secrets() {
         assert!(printed.contains("/feed"), "{printed}");
         assert!(!printed.contains("SECRET_Q"), "{printed}");
     }
+}
+
+fn text_keepalive(interval_ms: u64, timeout_ms: u64) -> Keepalive {
+    Keepalive {
+        message: ClientMessage::Text("ping".to_string()),
+        interval: Duration::from_millis(interval_ms),
+        timeout: Duration::from_millis(timeout_ms),
+    }
+}
+
+/// Answers the first `answers` pings with `pong`, then reads until the client
+/// goes away. Returns how many pings arrived.
+fn answer_pings(conn: &mut Conn, answers: usize) -> usize {
+    let mut pings = 0;
+    while let Some(message) = conn.try_read() {
+        if message == Message::text("ping") {
+            pings += 1;
+            if pings <= answers {
+                conn.send_text("pong");
+            }
+        }
+    }
+    pings
+}
+
+#[test]
+fn keepalive_goes_out_each_interval_and_replies_arrive_as_frames() {
+    let pinged = Server::start(false, 1, |_, conn| answer_pings(conn, 5));
+    let quiet = Server::start(false, 1, |_, conn| {
+        std::iter::from_fn(|| conn.try_read()).collect::<Vec<_>>()
+    });
+    let mut config = WebSocketConfig::new(vec![
+        pinged.channel(StreamId(0), &[]),
+        quiet.channel(StreamId(1), &[ClientMessage::Text("sub".to_string())]),
+    ]);
+    config.channels[0].keepalive = Some(text_keepalive(50, 1000));
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    let start = Instant::now();
+    let mut frames = Vec::new();
+    while frames.len() < 5 || start.elapsed() < Duration::from_millis(400) {
+        src.recv_batch(&mut frames, 8).expect("source open");
+        assert!(start.elapsed() < DEADLINE, "got {} pongs", frames.len());
+        thread::sleep(Duration::from_millis(1));
+    }
+    let mut reconnects = Vec::new();
+    src.drain_reconnects(&mut reconnects);
+    drop(src);
+
+    assert!(reconnects.is_empty(), "{reconnects:?}");
+    assert_eq!(payloads(&frames), ["pong"; 5]);
+    let seen: Vec<(StreamId, u64)> = frames.iter().map(|f| (f.stream(), f.venue_seq())).collect();
+    assert_eq!(
+        seen,
+        (1..=5).map(|seq| (StreamId(0), seq)).collect::<Vec<_>>()
+    );
+    let pings = pinged.join()[0];
+    assert!(pings >= 5, "{pings} pings");
+    assert_eq!(quiet.join(), [vec![Message::text("sub")]]);
+}
+
+#[test]
+fn zero_keepalive_interval_or_timeout_is_refused() {
+    for (interval, timeout) in [(0, 1000), (1000, 0)] {
+        // refused before any connect, so the port needs no server
+        let mut config = WebSocketConfig::new(vec![ChannelConfig {
+            stream: StreamId(2),
+            connect: Connect::Fixed(ConnectPlan {
+                url: "ws://127.0.0.1:1/".to_string(),
+                headers: Vec::new(),
+                subscribe: Vec::new(),
+            }),
+            keepalive: None,
+        }]);
+        config.channels[0].keepalive = Some(text_keepalive(interval, timeout));
+        assert!(
+            matches!(
+                WebSocketSource::connect(config),
+                Err(WebSocketError::InvalidKeepalive(StreamId(2)))
+            ),
+            "interval {interval} ms, timeout {timeout} ms"
+        );
+    }
+
+    let server = Server::start(false, 1, |_, conn| conn.hold());
+    let mut config = WebSocketConfig::new(vec![server.channel(StreamId(2), &[])]);
+    config.channels[0].keepalive = Some(text_keepalive(1, 1));
+    drop(WebSocketSource::connect(config).expect("1 ms interval and timeout"));
+    server.join();
+}
+
+#[test]
+fn unanswered_keepalive_drops_the_channel() {
+    let server = Server::start(false, 2, |index, conn| {
+        if index == 0 {
+            conn.hold();
+            0
+        } else {
+            answer_pings(conn, 1)
+        }
+    });
+    let mut config = server.config(&[]);
+    config.channels[0].keepalive = Some(text_keepalive(50, 100));
+    config.reconnect_attempts = Some(3);
+    config.backoff_initial = Duration::from_millis(1);
+
+    let ((frames, reconnects), events) = capture(|| {
+        let mut src = WebSocketSource::connect(config).expect("connect");
+        let frames = collect(&mut src, 1);
+        let mut reconnects = Vec::new();
+        src.drain_reconnects(&mut reconnects);
+        (frames, reconnects)
+    });
+
+    assert_eq!(
+        reconnects,
+        [Reconnect {
+            stream: StreamId(0),
+            skipped_seq: 1,
+        }]
+    );
+    assert_eq!(payloads(&frames), ["pong"]);
+    assert_eq!(frames[0].venue_seq(), 2);
+    let lost = event(&events, "websocket channel lost");
+    assert_eq!(lost.field("stream"), Some("0"));
+    let err = lost.field("err").expect("err field");
+    let waited = err
+        .split("keepalive unanswered for ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no wait in {err}"));
+    let waited_ms: f64 = if let Some(ms) = waited.strip_suffix("ms") {
+        ms.parse().expect("milliseconds")
+    } else {
+        let secs: f64 = waited.trim_end_matches('s').parse().expect("seconds");
+        secs * 1000.0
+    };
+    assert!(waited_ms >= 100.0, "{err}");
+    assert_eq!(server.join(), [0, 1]);
+}
+
+#[test]
+fn data_without_a_reply_keeps_the_channel() {
+    let server = Server::start(false, 1, |_, conn| {
+        for _ in 0..25 {
+            conn.send_text("data");
+            thread::sleep(Duration::from_millis(20));
+        }
+        // keepalives wait in the socket while the data goes out
+        std::iter::from_fn(|| conn.try_read())
+            .filter(|message| *message == Message::text("ping"))
+            .count()
+    });
+    let mut config = server.config(&[]);
+    config.channels[0].keepalive = Some(text_keepalive(50, 100));
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    assert_eq!(payloads(&collect(&mut src, 25)), ["data"; 25]);
+    let mut reconnects = Vec::new();
+    src.drain_reconnects(&mut reconnects);
+    drop(src);
+
+    assert!(reconnects.is_empty(), "{reconnects:?}");
+    let pings = server.join()[0];
+    assert!(pings >= 5, "{pings} keepalives");
+}
+
+#[test]
+fn keepalive_behind_a_full_socket_stays_queued() {
+    const SIZE: usize = 4 << 20;
+    let keepalive = Bytes::from(vec![0x5a; SIZE]);
+    let expected = keepalive.clone();
+    let server = Server::start(false, 1, move |_, conn| {
+        // the client's keepalives back up while this side does not read
+        for _ in 0..15 {
+            conn.send_text("data");
+            thread::sleep(Duration::from_millis(20));
+        }
+        // three keepalives are more than the kernel buffers of either side
+        // hold, so at least one of them waited in the library's write buffer
+        let mut received = Vec::new();
+        while let Some(message) = conn.try_read() {
+            if let Message::Binary(bytes) = message {
+                received.push(bytes == expected);
+                if received.len() == 3 {
+                    conn.send_text("got");
+                }
+            }
+        }
+        received
+    });
+    let mut config = server.config(&[]);
+    config.channels[0].keepalive = Some(Keepalive {
+        message: ClientMessage::Binary(keepalive),
+        interval: Duration::from_millis(50),
+        timeout: Duration::from_secs(2),
+    });
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    let start = Instant::now();
+    let mut frames = Vec::new();
+    let mut slowest = Duration::ZERO;
+    while !payloads(&frames).iter().any(|payload| payload == "got") {
+        let poll = Instant::now();
+        src.recv_batch(&mut frames, 8).expect("source open");
+        slowest = slowest.max(poll.elapsed());
+        assert!(start.elapsed() < DEADLINE, "no keepalive arrived");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let mut reconnects = Vec::new();
+    src.drain_reconnects(&mut reconnects);
+    drop(src);
+
+    assert!(reconnects.is_empty(), "{reconnects:?}");
+    assert!(
+        slowest < Duration::from_millis(100),
+        "a poll took {slowest:?}"
+    );
+    let received = server.join().remove(0);
+    assert!(received.len() >= 3, "{received:?}");
+    assert!(received.iter().all(|whole| *whole), "{received:?}");
 }

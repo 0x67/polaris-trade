@@ -27,7 +27,7 @@ A lost connection reconnects inside `recv_batch`: the call polls the live channe
 
 | Field | Meaning |
 | --- | --- |
-| `channels` | One `ChannelConfig` per stream: its `stream` and its `connect`. `Connect::Fixed(ConnectPlan)` holds the `url`, the `headers` of the upgrade request, and the `subscribe` messages, text or binary, sent in order after every connect. `Connect::Planned` holds a planner that builds a `ConnectPlan` before each connect. `connect` refuses channels that share a stream with `WebSocketError::DuplicateStream`. |
+| `channels` | One `ChannelConfig` per stream: its `stream` and its `connect`. `Connect::Fixed(ConnectPlan)` holds the `url`, the `headers` of the upgrade request, and the `subscribe` messages, text or binary, sent in order after every connect. `Connect::Planned` holds a planner that builds a `ConnectPlan` before each connect. `keepalive`, when set, is a message sent every `interval`; a channel that delivers nothing for `timeout` after an unanswered one reconnects. `connect` refuses channels that share a stream with `WebSocketError::DuplicateStream`, and a keepalive with a zero interval or timeout with `WebSocketError::InvalidKeepalive`. |
 | `tls` | A `rustls::ClientConfig` for `wss://` channels, in place of the platform root store. |
 | `max_message_size`, `max_frame_size` | A message or frame over the cap drops the connection. |
 | `connect_timeout` | Bound on one connect: the socket connect, the TLS and upgrade handshakes and the subscribe messages. |

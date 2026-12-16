@@ -12,9 +12,13 @@ use md_pipeline::{IngestError, IngestFrame, IngestSource, StreamId};
 use tungstenite::{Error, Message};
 
 use crate::{
-    config::{ChannelConfig, Connect, ConnectAttempt, ConnectPlan, PlanError, WebSocketConfig},
+    config::{
+        ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, Keepalive, PlanError,
+        WebSocketConfig,
+    },
     connect::{Dial, Socket, native_roots, open},
     error::WebSocketError,
+    keepalive::{KeepaliveAction, KeepaliveState},
     redact::RedactedUrl,
 };
 
@@ -79,6 +83,8 @@ enum Link {
     Up {
         ws: Box<Socket>,
         failures: u32,
+        /// Timer of the channel's keepalive, restarted at each connect.
+        keepalive: Option<KeepaliveState>,
     },
     Down {
         failures: u32,
@@ -109,7 +115,9 @@ impl WebSocketSource {
     ///
     /// [`WebSocketError::NoChannels`] for an empty channel list,
     /// [`WebSocketError::DuplicateStream`] when two channels share a stream,
-    /// [`WebSocketError::Plan`] for the first planner that fails,
+    /// [`WebSocketError::InvalidKeepalive`] for a keepalive with a zero
+    /// interval or timeout, [`WebSocketError::Plan`] for the first planner
+    /// that fails,
     /// [`WebSocketError::NativeRoots`] when a `wss://` URL meets no TLS config
     /// and the platform root store gives no usable certificate, or
     /// [`WebSocketError::Connect`] for the first channel that fails to connect.
@@ -123,6 +131,13 @@ impl WebSocketSource {
                 .any(|c| c.stream == channel.stream)
             {
                 return Err(WebSocketError::DuplicateStream(channel.stream));
+            }
+        }
+        for channel in &config.channels {
+            if let Some(keepalive) = &channel.keepalive
+                && (keepalive.interval.is_zero() || keepalive.timeout.is_zero())
+            {
+                return Err(WebSocketError::InvalidKeepalive(channel.stream));
             }
         }
         let mut links = Vec::with_capacity(config.channels.len());
@@ -141,6 +156,7 @@ impl WebSocketSource {
             links.push(Link::Up {
                 ws: Box::new(ws),
                 failures: 0,
+                keepalive: started(channel),
             });
         }
         Ok(WebSocketSource {
@@ -199,6 +215,7 @@ impl WebSocketSource {
                 self.links[i] = Link::Up {
                     ws: Box::new(ws),
                     failures: failures + 1,
+                    keepalive: started(&self.config.channels[i]),
                 };
                 // messages sent while the channel was down are lost, so the
                 // adapter must see a sequence gap before the next one
@@ -249,6 +266,63 @@ impl WebSocketSource {
             .saturating_mul(1 << failures.min(16))
             .min(self.config.backoff_max)
     }
+}
+
+/// A new timer for a channel that just connected, if it has a keepalive.
+fn started(channel: &ChannelConfig) -> Option<KeepaliveState> {
+    channel
+        .keepalive
+        .as_ref()
+        .map(|keepalive| KeepaliveState::started(Instant::now(), keepalive))
+}
+
+/// Act on a channel's keepalive timer after its read. `delivered`: the read
+/// returned a message. `drained`: it read until the socket had nothing more.
+/// `Err` means the connection is gone.
+fn keep_alive(
+    ws: &mut Socket,
+    state: &mut KeepaliveState,
+    keepalive: &Keepalive,
+    now: Instant,
+    delivered: bool,
+    drained: bool,
+) -> Result<(), Error> {
+    match state.step(now, delivered, drained, keepalive) {
+        KeepaliveAction::Wait => Ok(()),
+        KeepaliveAction::Expired { waited } => Err(Error::Io(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("keepalive unanswered for {waited:?}"),
+        ))),
+        KeepaliveAction::Flush => match ws.flush() {
+            Ok(()) => {
+                state.flushed();
+                Ok(())
+            }
+            Err(err) if would_block(&err) => Ok(()),
+            Err(err) => Err(err),
+        },
+        KeepaliveAction::Send => {
+            let message = match &keepalive.message {
+                ClientMessage::Text(text) => Message::text(text.as_str()),
+                ClientMessage::Binary(bytes) => Message::binary(bytes.clone()),
+            };
+            let written = ws.write(message).and_then(|()| ws.flush());
+            state.sent(now, keepalive);
+            match written {
+                Ok(()) => Ok(()),
+                // the library keeps the frame in its write buffer
+                Err(err) if would_block(&err) => {
+                    state.blocked();
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            }
+        }
+    }
+}
+
+fn would_block(err: &Error) -> bool {
+    matches!(err, Error::Io(io) if io.kind() == io::ErrorKind::WouldBlock)
 }
 
 /// The plan for one connect: borrowed for a fixed channel, built by the
@@ -334,14 +408,28 @@ impl IngestSource for WebSocketSource {
         }
         let channels = self.links.len();
         let mut n = 0;
+        // read once per call, and only when a channel has a keepalive
+        let mut now: Option<Instant> = None;
         for step in 0..channels {
             let i = (self.first + step) % channels;
-            if let Link::Up { ws, failures } = &mut self.links[i] {
-                let stream = self.config.channels[i].stream;
-                let (read, end) = drain(ws, stream, &mut self.next_seq[i], out, max - n);
+            if let Link::Up {
+                ws,
+                failures,
+                keepalive,
+            } = &mut self.links[i]
+            {
+                let channel = &self.config.channels[i];
+                let budget = max - n;
+                let (read, mut end) = drain(ws, channel.stream, &mut self.next_seq[i], out, budget);
                 n += read;
                 if read > 0 {
                     *failures = 0;
+                }
+                if end.is_ok()
+                    && let (Some(state), Some(settings)) = (keepalive, &channel.keepalive)
+                {
+                    let now = *now.get_or_insert_with(Instant::now);
+                    end = keep_alive(ws, state, settings, now, read > 0, read < budget);
                 }
                 if let Err(err) = end {
                     let failures = *failures;

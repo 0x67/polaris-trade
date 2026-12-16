@@ -10,7 +10,9 @@
 //! Each connect of a channel follows a [`ConnectPlan`]: the URL, upgrade
 //! headers and subscribe messages. A [`Connect::Fixed`] channel uses one plan
 //! every time; a [`Connect::Planned`] channel asks the host's planner for a new
-//! one before every attempt, for feeds whose login token expires.
+//! one before every attempt, for feeds whose login token expires. A channel
+//! can also send a [`Keepalive`] on a timer from inside `recv_batch` and
+//! reconnect when nothing answers it in time.
 //!
 //! A lost connection reconnects inside `recv_batch`: the call polls the live
 //! channels first, and the lost channel retries after a backoff with a blocking
@@ -41,7 +43,6 @@
 mod config;
 mod connect;
 mod error;
-#[cfg(test)]
 mod keepalive;
 mod redact;
 #[cfg(feature = "sequenced")]

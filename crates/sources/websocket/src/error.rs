@@ -19,6 +19,9 @@ pub enum WebSocketError {
     /// The platform root store gave no usable certificate for `wss://` channels.
     #[error("loading platform root certificates failed")]
     NativeRoots(#[source] std::io::Error),
+    /// A channel's keepalive has a zero interval or timeout.
+    #[error("keepalive of {0:?} needs a nonzero interval and timeout")]
+    InvalidKeepalive(StreamId),
     /// The planner of a channel failed on its first connect.
     #[error("connect plan for {stream:?} failed")]
     Plan {
