@@ -47,6 +47,16 @@ impl<'a> Dial<'a> {
     }
 }
 
+impl ClientMessage {
+    /// The library frame for this message, for a subscribe or a keepalive.
+    pub(crate) fn to_message(&self) -> Message {
+        match self {
+            Self::Text(text) => Message::text(text.as_str()),
+            Self::Binary(bytes) => Message::binary(bytes.clone()),
+        }
+    }
+}
+
 /// Pause between handshake steps while the peer has not answered yet.
 const HANDSHAKE_POLL: Duration = Duration::from_millis(1);
 
@@ -117,10 +127,7 @@ pub(crate) fn open(dial: &Dial<'_>) -> Result<Socket, Error> {
     tcp.set_nonblocking(false)?;
     tcp.set_write_timeout(Some(remaining(deadline)?))?;
     for message in dial.subscribe {
-        ws.send(match message {
-            ClientMessage::Text(text) => Message::text(text.as_str()),
-            ClientMessage::Binary(bytes) => Message::binary(bytes.clone()),
-        })?;
+        ws.send(message.to_message())?;
     }
 
     let tcp = tcp_of(&mut ws)?;

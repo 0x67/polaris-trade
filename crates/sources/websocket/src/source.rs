@@ -13,8 +13,7 @@ use tungstenite::{Error, Message};
 
 use crate::{
     config::{
-        ChannelConfig, ClientMessage, Connect, ConnectAttempt, ConnectPlan, Keepalive, PlanError,
-        WebSocketConfig,
+        ChannelConfig, Connect, ConnectAttempt, ConnectPlan, Keepalive, PlanError, WebSocketConfig,
     },
     connect::{Dial, Socket, native_roots, open},
     error::WebSocketError,
@@ -314,11 +313,9 @@ fn keep_alive(
             Err(err) => Err(err),
         },
         KeepaliveAction::Send => {
-            let message = match &keepalive.message {
-                ClientMessage::Text(text) => Message::text(text.as_str()),
-                ClientMessage::Binary(bytes) => Message::binary(bytes.clone()),
-            };
-            let written = ws.write(message).and_then(|()| ws.flush());
+            let written = ws
+                .write(keepalive.message.to_message())
+                .and_then(|()| ws.flush());
             state.sent(now, keepalive);
             match written {
                 Ok(()) => Ok(()),
