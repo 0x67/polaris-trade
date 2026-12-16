@@ -137,11 +137,13 @@ fn live_config_with_iteration_is_refused() {
         SourceConfig::Live {
             endpoint,
             soupbin: Default::default(),
+            password_env: None,
         },
         SourceConfig::LiveDual {
             primary_endpoint: endpoint,
             secondary_endpoint: endpoint,
             soupbin: Default::default(),
+            password_env: None,
         },
     ];
     for source in sources {

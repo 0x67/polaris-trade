@@ -15,6 +15,7 @@ fn live_source_round_trips() {
         source: SourceConfig::Live {
             endpoint: "127.0.0.1:18001".parse().unwrap(),
             soupbin: SoupBinClientConfig::default(),
+            password_env: None,
         },
         sink: SinkKind::Null,
         taps: TapConfig::default(),
@@ -24,6 +25,9 @@ fn live_source_round_trips() {
         observability: None,
     };
     let json = serde_json::to_string(&cfg).expect("serialize live config");
+    // the client writes an empty password, which the block lets through
+    assert!(json.contains(r#""password":"""#), "{json}");
+    assert!(!json.contains("password_env"), "{json}");
     let back = decode(&json).expect("deserialize live config");
     assert_eq!(back.venue.name, NASDAQ.name);
     match back.source {
@@ -354,4 +358,121 @@ fn resolve_rejects_zero_dedups_sorts() {
         resolve_resolutions(&[]),
         Err(ResolutionParseError::Empty)
     ));
+}
+
+/// A YAML config file with `source` as its source block.
+fn yaml_config(source: &str) -> String {
+    let source: String = source.lines().map(|line| format!("  {line}\n")).collect();
+    format!("venue: nasdaq\nvenue_id: 1\nsession_midnight_ns: 0\nsource:\n{source}")
+}
+
+/// The message of the YAML parse error `source` fails with.
+fn yaml_refusal(source: &str) -> String {
+    let err = serde_norway::from_str::<ConfigFile>(&yaml_config(source))
+        .map(drop)
+        .map_err(ConfigError::from)
+        .expect_err("the config is refused");
+    assert!(matches!(err, ConfigError::Yaml(_)), "{err:?}");
+    err.to_string()
+}
+
+const LIVE: &str = "kind: live\nendpoint: 127.0.0.1:1";
+const LIVE_DUAL: &str =
+    "kind: live-dual\nprimary_endpoint: 127.0.0.1:1\nsecondary_endpoint: 127.0.0.1:2";
+
+#[test]
+fn inline_soupbin_password_is_refused() {
+    for kind in [LIVE, LIVE_DUAL] {
+        let message = yaml_refusal(&format!(
+            "{kind}\nsoupbin: {{ username: FEED01, password: inline-1 }}"
+        ));
+        assert!(message.contains("source.password_env"), "{message}");
+        assert!(!message.contains("inline-1"), "{message}");
+    }
+
+    let json = r#"{"venue": "nasdaq", "venue_id": 1, "session_midnight_ns": 0,
+        "source": {"kind": "live", "endpoint": "127.0.0.1:1",
+                   "soupbin": {"username": "FEED01", "password": "inline-1"}}}"#;
+    let err = serde_json::from_str::<ConfigFile>(json)
+        .map(drop)
+        .map_err(ConfigError::from)
+        .expect_err("the config is refused");
+    let message = err.to_string();
+    assert!(matches!(err, ConfigError::Json(_)), "{err:?}");
+    assert!(message.contains("source.password_env"), "{message}");
+    assert!(!message.contains("inline-1"), "{message}");
+}
+
+// a typed read of an unquoted number prints it, so the block is checked first
+#[test]
+fn numeric_inline_password_is_refused_without_its_value() {
+    let message = yaml_refusal(&format!(
+        "{LIVE}\nsoupbin: {{ username: FEED01, password: 8675309 }}"
+    ));
+
+    assert!(message.contains("source.password_env"), "{message}");
+    assert!(!message.contains("8675309"), "{message}");
+}
+
+#[test]
+fn password_env_fills_the_soupbin_password() {
+    for kind in [LIVE, LIVE_DUAL] {
+        let yaml = yaml_config(&format!(
+            "{kind}\npassword_env: FEED_PASSWORD\nsoupbin: {{ username: FEED01 }}"
+        ));
+        let mut config: ConfigFile = serde_norway::from_str(&yaml).expect("the config decodes");
+
+        soupbin_password(&mut config.source, |name| {
+            assert_eq!(name, "FEED_PASSWORD");
+            Ok(Secret::new("pw-1".to_owned()))
+        })
+        .expect("the secret is found");
+
+        let (SourceConfig::Live { soupbin, .. } | SourceConfig::LiveDual { soupbin, .. }) =
+            &config.source
+        else {
+            panic!("a live source: {:?}", config.source);
+        };
+        assert_eq!(soupbin.username, "FEED01");
+        assert_eq!(soupbin.password, "pw-1");
+    }
+}
+
+#[test]
+fn missing_password_secret_names_it() {
+    let mut source = SourceConfig::Live {
+        endpoint: "127.0.0.1:1".parse().expect("socket address"),
+        soupbin: SoupBinClientConfig::default(),
+        password_env: Some("FEED_PASSWORD".to_owned()),
+    };
+
+    let err = soupbin_password(&mut source, |name| {
+        Err(CredentialError::NotFound {
+            name: name.to_owned(),
+        })
+    })
+    .expect_err("a missing secret fails the load");
+
+    assert!(matches!(err, ConfigError::Secret(_)), "{err:?}");
+    assert!(err.to_string().contains("FEED_PASSWORD"), "{err}");
+}
+
+#[test]
+fn live_source_without_a_password_still_loads() {
+    let config = decode(
+        r#"{"venue": "nasdaq", "venue_id": 1, "session_midnight_ns": 0,
+            "source": {"kind": "live", "endpoint": "127.0.0.1:1"}}"#,
+    )
+    .expect("the config loads");
+
+    let SourceConfig::Live {
+        soupbin,
+        password_env,
+        ..
+    } = config.source
+    else {
+        panic!("a live source: {:?}", config.source);
+    };
+    assert_eq!(password_env, None);
+    assert_eq!(soupbin.password, "");
 }

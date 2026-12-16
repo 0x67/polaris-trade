@@ -95,7 +95,7 @@ impl<S: OutputSink> AnyStream<S> {
                 idle_timeout,
             } => {
                 let mut settings = source_grpc::GrpcConfig::new(endpoint.as_str());
-                settings.metadata = env_pairs(metadata_env)?;
+                settings.metadata = secret_pairs(metadata_env)?;
                 settings.connect_timeout = reconnect.connect_timeout;
                 let link = source_grpc::GrpcLink::connect(settings).map_err(SourceError::from)?;
                 let source =
@@ -113,7 +113,7 @@ impl<S: OutputSink> AnyStream<S> {
                 idle_timeout,
             } => {
                 let mut settings = source_grpc::GrpcListenConfig::new(*bind);
-                settings.token = token_env.as_deref().map(env).transpose()?;
+                settings.token = token_env.as_deref().map(secret).transpose()?;
                 settings.tls = tls.as_ref().map(listen_tls).transpose()?;
                 let link =
                     source_grpc::GrpcAcceptLink::bind(settings).map_err(SourceError::from)?;
@@ -192,7 +192,7 @@ mod websocket {
         ChannelConfig, ClientMessage, Connect, ConnectPlan, WebSocketConfig, WebSocketLinkConfig,
     };
 
-    use super::env_pairs;
+    use super::secret_pairs;
     use crate::{
         ConfigError,
         config::{self, ReconnectConfig, WebSocketChannel},
@@ -222,7 +222,7 @@ mod websocket {
                     stream,
                     connect: Connect::Fixed(ConnectPlan {
                         url: channel.url.clone(),
-                        headers: env_pairs(&channel.header_env)?,
+                        headers: secret_pairs(&channel.header_env)?,
                         subscribe: channel
                             .subscribe
                             .iter()
@@ -258,7 +258,7 @@ mod websocket {
             });
         };
         let mut settings = WebSocketLinkConfig::new(channel.url.clone());
-        settings.headers = env_pairs(&channel.header_env)?;
+        settings.headers = secret_pairs(&channel.header_env)?;
         settings.connect_timeout = reconnect.connect_timeout;
         Ok(settings)
     }
@@ -269,7 +269,7 @@ mod websocket {
     ) -> Result<ClientMessage, ConfigError> {
         Ok(match message {
             config::SubscribeMessage::Text(text) => ClientMessage::Text(text.clone()),
-            config::SubscribeMessage::TextEnv(var) => ClientMessage::Text(super::env(var)?),
+            config::SubscribeMessage::TextEnv(name) => ClientMessage::Text(super::secret(name)?),
             config::SubscribeMessage::BinaryHex(hex) => {
                 let bytes = decode_hex(hex).ok_or_else(|| ConfigError::BinaryHexInvalid {
                     url: url.to_owned(),
@@ -317,20 +317,20 @@ fn sequenced(reconnect: &ReconnectConfig, idle_timeout: Duration) -> SequencedCo
     }
 }
 
-/// The value of the environment variable `var`, which holds a credential.
+/// The value of the secret `name`, read through `polaris_credentials::lookup`.
 #[cfg(any(feature = "source-websocket", feature = "source-grpc"))]
-fn env(var: &str) -> Result<String, ConfigError> {
-    std::env::var(var).map_err(|_| ConfigError::EnvUnset {
-        var: var.to_owned(),
-    })
+fn secret(name: &str) -> Result<String, ConfigError> {
+    Ok(polaris_credentials::lookup(name)?.expose().to_owned())
 }
 
-/// Header or metadata name to the value of the environment variable it names.
+/// Header or metadata name to the value of the secret it names.
 #[cfg(any(feature = "source-websocket", feature = "source-grpc"))]
-fn env_pairs(names: &BTreeMap<String, String>) -> Result<Vec<(String, String)>, ConfigError> {
+pub(super) fn secret_pairs(
+    names: &BTreeMap<String, String>,
+) -> Result<Vec<(String, String)>, ConfigError> {
     names
         .iter()
-        .map(|(name, var)| Ok((name.clone(), env(var)?)))
+        .map(|(key, name)| Ok((key.clone(), secret(name)?)))
         .collect()
 }
 

@@ -60,6 +60,7 @@ source-sequenced = { package = "polaris-source-sequenced", path = "crates/source
 source-websocket = { package = "polaris-source-websocket", path = "crates/sources/websocket" }
 source-grpc = { package = "polaris-source-grpc", path = "crates/sources/grpc" }
 polaris-exporter = { path = "crates/exporter" }
+polaris-credentials = { path = "crates/credentials" }
 
 # git dependency: a crate that enables it cannot be published to crates.io
 observability = { git = "https://github.com/0x67/observability", tag = "observability-v0.8.0" }

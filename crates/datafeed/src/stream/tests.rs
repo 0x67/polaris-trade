@@ -147,10 +147,24 @@ mod websocket {
             .header_env
             .insert("authorization".to_string(), var.to_string());
         let err = build_error(websocket(Framing::Opaque, vec![with_header]));
+        // `NotFound`, or on a macOS host whose Keychain can't be read
+        // `Keychain`; both name the variable
         assert!(
-            matches!(&err, FeedError::Config(ConfigError::EnvUnset { var: unset }) if unset == var),
+            matches!(&err, FeedError::Config(ConfigError::Secret(_)))
+                && err.to_string().contains(var),
             "{err}"
         );
+    }
+
+    #[test]
+    fn header_env_value_comes_from_the_lookup() {
+        // every test environment sets PATH
+        let names = BTreeMap::from([("x-path".to_string(), "PATH".to_string())]);
+
+        let pairs = crate::stream::any::secret_pairs(&names).expect("PATH is set");
+
+        let path = std::env::var("PATH").expect("PATH is set");
+        assert_eq!(pairs, [("x-path".to_string(), path)]);
     }
 
     #[test]

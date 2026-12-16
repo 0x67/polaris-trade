@@ -195,6 +195,12 @@ With the `exporter` feature and `OTEL_EXPORTER_OTLP_HEADERS` set, an OTLP export
 
 [[crates/datafeed/tests/binary_deploy.rs#binary_refuses_otlp_headers_from_the_environment_unless_told_to_merge]] sets the variable on the child process only. The default run must fail with a stderr chain that names the variable and leaves its value out, and capture nothing. The second run sets `env_headers: merge`, `temporality: delta` and `export_interval: 10s`. It must succeed and push metrics, so a value one of these keys does not take fails the test.
 
+### Binary logs the source of the SoupBinTCP password
+
+A live config with `password_env` makes the binary log, on stderr, the secret's name and the source that answered, never the value; `RUST_LOG` overrides that default.
+
+[[crates/datafeed/tests/binary_deploy.rs#binary_logs_where_the_soupbin_password_came_from]] sets `FEED_PASSWORD` on the child only and gives the live source a set `session_midnight_ns`, which fails the run after the config loads and before any dial. Without `RUST_LOG` a stderr line must hold `FEED_PASSWORD` and `environment`, and no line the value. With `RUST_LOG=error` no line may hold the secret's name. Both runs must end on the anchor refusal, which proves the lookup ran.
+
 ## Plugin loading
 
 `tests/plugin.rs` loads real shared libraries, the test plugins under `tests/plugins/`, through a config and through `plugin::load`, on Linux, macOS and Windows.

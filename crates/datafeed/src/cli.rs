@@ -93,9 +93,14 @@ fn run_file(
     registry: impl FnOnce() -> Result<VenueRegistry, ConfigError>,
     stop: Arc<AtomicBool>,
 ) -> Result<(), FeedError> {
-    let config = load_config(&path, overrides, registry()?)?;
-    // Held to the end of the run: dropping it stops the exporter.
-    let telemetry = telemetry::install(config.observability.as_ref())?;
+    // The lookups of the config's secrets log where each came from, before the
+    // config says where logs go, so the start has a stderr logger of its own.
+    let (config, telemetry) = tracing::subscriber::with_default(telemetry::start_logger(), || {
+        let config = load_config(&path, overrides, registry()?)?;
+        // Held to the end of the run: dropping it stops the exporter.
+        let telemetry = telemetry::install(config.observability.as_ref())?;
+        Ok::<_, FeedError>((config, telemetry))
+    })?;
     let outcome = run_config(config, stop);
     // `run` prints the error on stderr after the exporter has stopped, so a
     // run with an exporter also records it here. Without one, the fallback

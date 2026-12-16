@@ -2030,6 +2030,7 @@ dependencies = [
  "metrics-util",
  "plotters",
  "polaris-client-soupbintcp",
+ "polaris-credentials",
  "polaris-events",
  "polaris-exporter",
  "polaris-format-mdc",

@@ -174,10 +174,9 @@ pub enum ConfigError {
         kind: &'static str,
         feature: &'static str,
     },
-    /// The config names an environment variable for a credential, and the
-    /// variable is unset or not valid unicode.
-    #[error("environment variable {var} is unset or not valid unicode")]
-    EnvUnset { var: String },
+    /// A secret the config names can't be read; the error names it.
+    #[error(transparent)]
+    Secret(#[from] polaris_credentials::CredentialError),
     /// A broker feed has the wrong number of channels: opaque framing takes
     /// one per venue stream, and sequenced framing takes one.
     #[error(

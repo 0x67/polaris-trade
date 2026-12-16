@@ -390,6 +390,56 @@ fn binary_refuses_otlp_headers_from_the_environment_unless_told_to_merge() {
     assert!(!collector.bodies("/v1/metrics").is_empty());
 }
 
+// @lat: [[tests#Deployed binary#Binary logs the source of the SoupBinTCP password]]
+#[test]
+fn binary_logs_where_the_soupbin_password_came_from() {
+    let scratch = Scratch::new("password_env");
+    let config = scratch.0.join("live.json");
+    // A set anchor fails a live run after the config has loaded and before
+    // the first dial, so the binary exits on its own.
+    let live = json!({
+        "venue": "nasdaq",
+        "venue_id": 2,
+        "session_midnight_ns": 1,
+        "source": {
+            "kind": "live",
+            "endpoint": "127.0.0.1:9",
+            "password_env": "FEED_PASSWORD",
+            "soupbin": {"username": "FEED01"},
+        },
+    });
+    fs::write(&config, live.to_string()).expect("write config");
+    let run = |rust_log: Option<&str>| {
+        let mut command = binary(&config);
+        command
+            .env("FEED_PASSWORD", "pw-cli")
+            .env_remove("RUST_LOG");
+        if let Some(filter) = rust_log {
+            command.env("RUST_LOG", filter);
+        }
+        let run = command.output().expect("run datafeed");
+        let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(
+            !run.status.success(),
+            "a set anchor fails the run: {stderr}"
+        );
+        assert!(stderr.contains("session_midnight_ns"), "{stderr}");
+        stderr
+    };
+
+    let stderr = run(None);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("FEED_PASSWORD") && line.contains("environment")),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("pw-cli"), "{stderr}");
+
+    let quiet = run(Some("error"));
+    assert!(!quiet.contains("FEED_PASSWORD"), "{quiet}");
+}
+
 /// The prefix spans many 64-frame batches, which the reference fixture does
 /// not, so this checks the capture across batch boundaries. Needs
 /// `NASDAQ_ITCH_PREFIX`; see the `seam_parity` module doc.

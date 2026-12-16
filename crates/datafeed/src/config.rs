@@ -6,8 +6,9 @@
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, time::Duration};
 
 use client_soupbintcp::SoupBinClientConfig;
+use polaris_credentials::{CredentialError, Secret};
 pub use polaris_exporter::{MetricsExporterConfig, ObservabilityConfig};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use thiserror::Error;
 
 use crate::{
@@ -94,15 +95,26 @@ pub enum SourceConfig {
     /// Single-channel live venue: one SoupBinTCP session.
     Live {
         endpoint: SocketAddr,
-        #[serde(default)]
+        /// The client settings. A config file can't hold the password here;
+        /// it names the secret in `password_env`.
+        #[serde(default, deserialize_with = "soupbin_block")]
         soupbin: SoupBinClientConfig,
+        /// Name of the secret holding the SoupBinTCP password, read through
+        /// `polaris_credentials::lookup` when a config file loads. A source
+        /// built in code sets `soupbin.password` itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password_env: Option<String>,
     },
     /// Dual-channel live venue: primary + secondary channel, each its own TCP session.
     LiveDual {
         primary_endpoint: SocketAddr,
         secondary_endpoint: SocketAddr,
-        #[serde(default)]
+        /// See [`SourceConfig::Live`].
+        #[serde(default, deserialize_with = "soupbin_block")]
         soupbin: SoupBinClientConfig,
+        /// See [`SourceConfig::Live`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password_env: Option<String>,
     },
     /// Replay from a capture file on disk.
     Replay {
@@ -203,6 +215,48 @@ impl SourceConfig {
             _ => None,
         }
     }
+}
+
+/// The refusal of a password written into the config file. It names no value.
+const INLINE_PASSWORD: &str =
+    "source.soupbin.password is refused; give the secret's name in source.password_env";
+
+/// Reads a `soupbin` block untyped, refuses a `password` that isn't the empty
+/// string, then types the rest. The check runs before typing because a typed
+/// read of an unquoted number prints the number in its error. The client's
+/// `Serialize` writes `password: ""`, so the empty string is let through.
+fn soupbin_block<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SoupBinClientConfig, D::Error> {
+    let block = serde_norway::Mapping::deserialize(deserializer)?;
+    if block
+        .get("password")
+        .is_some_and(|password| password.as_str() != Some(""))
+    {
+        return Err(D::Error::custom(INLINE_PASSWORD));
+    }
+    serde_norway::from_value(serde_norway::Value::Mapping(block)).map_err(D::Error::custom)
+}
+
+/// Puts the secret `password_env` names into `soupbin.password`.
+fn soupbin_password(
+    source: &mut SourceConfig,
+    lookup: impl Fn(&str) -> Result<Secret, CredentialError>,
+) -> Result<(), ConfigError> {
+    if let SourceConfig::Live {
+        soupbin,
+        password_env: Some(name),
+        ..
+    }
+    | SourceConfig::LiveDual {
+        soupbin,
+        password_env: Some(name),
+        ..
+    } = source
+    {
+        soupbin.password = lookup(name)?.expose().to_owned();
+    }
+    Ok(())
 }
 
 fn default_step_ns() -> u64 {
@@ -425,8 +479,11 @@ impl ConfigFile {
     /// session would otherwise decode the feed with another venue's adapter.
     /// A live source that asks for a zlib stream the client cannot read, and a
     /// broker feed whose source this build left out, are refused before
-    /// anything loads.
-    pub(crate) fn resolve(self, mut venues: VenueRegistry) -> Result<DatafeedConfig, FeedError> {
+    /// anything loads. A live source's `password_env` is then looked up.
+    pub(crate) fn resolve(
+        mut self,
+        mut venues: VenueRegistry,
+    ) -> Result<DatafeedConfig, FeedError> {
         if let SourceConfig::Live { soupbin, .. } | SourceConfig::LiveDual { soupbin, .. } =
             &self.source
             && !soupbin.compression.is_available()
@@ -440,6 +497,7 @@ impl ConfigFile {
             }
             .into());
         }
+        soupbin_password(&mut self.source, polaris_credentials::lookup)?;
 
         if let Some(path) = &self.plugin {
             // SAFETY: the config's author names the library and vouches for it, as the field's
@@ -478,9 +536,10 @@ impl DatafeedConfig {
     ///
     /// # Errors
     ///
-    /// [`FeedError::Config`] for JSON that is no config, an unknown venue
-    /// name, or a plugin whose venue the config does not select or whose name
-    /// is taken; [`FeedError::Plugin`] for a plugin that does not load.
+    /// [`FeedError::Config`] for JSON that is no config, a secret that
+    /// `password_env` names and the lookup can't find, an unknown venue name,
+    /// or a plugin whose venue the config does not select or whose name is
+    /// taken; [`FeedError::Plugin`] for a plugin that does not load.
     pub fn from_json(json: &str, venues: VenueRegistry) -> Result<Self, FeedError> {
         let file: ConfigFile = serde_json::from_str(json).map_err(ConfigError::from)?;
         file.resolve(venues)

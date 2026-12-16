@@ -61,9 +61,20 @@ The parser is chosen by file extension: `.yaml`/`.yml` is YAML (the default, so
 comments live beside each option), `.json` is strict JSON, and any other
 extension falls back to YAML (a JSON superset). `config.yaml`, `config.yml` and
 `config.json` are gitignored inside `crates/datafeed/`, so a local config with
-live endpoints or SoupBinTCP credentials placed there stays out of git; the
-`config.example.*` template stays checked in. A config kept anywhere else in the
-repository is not ignored.
+live endpoints placed there stays out of git; the `config.example.*` template
+stays checked in. A config kept anywhere else in the repository is not ignored.
+
+A config gives the names of its secrets, never their values.
+`source.password_env` is the name of the SoupBinTCP password, and `header_env`,
+`metadata_env`, `text_env` and `token_env` name the broker feed credentials. At
+start the binary looks each name up in the process environment, then in the file
+of that name in `$CREDENTIALS_DIRECTORY` (set by systemd's `LoadCredential=`),
+then on macOS in the Keychain item with service `polaris` and the name as
+account, which `security add-generic-password -s polaris -a FEED_PASSWORD -w`
+adds after asking for the value. A `password` written inside `source.soupbin`
+fails the start without printing it. Stderr gets one line per secret with its
+name and the source that answered, never the value. `RUST_LOG` replaces the
+default filter.
 
 ### Venue plugins
 
