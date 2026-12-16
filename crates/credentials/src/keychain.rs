@@ -17,7 +17,7 @@ const SECURITY: &str = "/usr/bin/security";
 
 /// What `security` writes to stderr, and nothing else, for a missing item.
 const NOT_FOUND: &[u8] =
-    b"SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n";
+    b"security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n";
 
 /// What a `security` call came to.
 #[derive(Debug, PartialEq, Eq)]

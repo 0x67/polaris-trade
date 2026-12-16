@@ -4,8 +4,10 @@ use super::*;
 
 #[test]
 fn exit_status_and_stderr_are_classified() {
-    let sandbox: &[u8] = b"SecKeychainSearchCreateFromAttributes: One or more parameters passed to a function were not valid.\nSecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n";
-    let cases: [(Option<i32>, &[u8], Outcome); 7] = [
+    let sandbox: &[u8] = b"security: SecKeychainSearchCreateFromAttributes: One or more parameters passed to a function were not valid.\nsecurity: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n";
+    let unprefixed: &[u8] =
+        b"SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n";
+    let cases: [(Option<i32>, &[u8], Outcome); 8] = [
         (Some(0), b"", Outcome::Found),
         (Some(44), NOT_FOUND, Outcome::Missing),
         (
@@ -16,6 +18,11 @@ fn exit_status_and_stderr_are_classified() {
         (
             Some(44),
             b"",
+            Outcome::Failed(KeychainFailure::Unreachable { exit: 44 }),
+        ),
+        (
+            Some(44),
+            unprefixed,
             Outcome::Failed(KeychainFailure::Unreachable { exit: 44 }),
         ),
         (
