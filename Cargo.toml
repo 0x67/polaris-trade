@@ -30,6 +30,7 @@ members = [
   "crates/sources/websocket",
   "crates/sources/sequenced",
   "crates/sources/grpc",
+  "crates/credentials",
 ]
 # detached: own workspace and lock, built by cargo-fuzz on nightly
 exclude = ["fuzz"]
@@ -93,6 +94,8 @@ serde_yaml_ng = "0.10"
 sha2 = "0.11.0"
 time = { version = "0.3", features = ["macros"] }
 zstd = "0.13"
+# overwrites a secret's bytes when it drops
+zeroize = "1.9.0"
 
 # build only; cc also finds the C compiler for the polaris-datafeed-ffi C host tests
 cc = "1.4.7"

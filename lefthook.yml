@@ -84,10 +84,11 @@ pre-push:
       # checked and tested alone because hosts embed it without the rest of the
       # workspace, with `bin` alone for the binary that has no exporter, and with
       # `observability` alone for a host that embeds it and records metrics.
+      # polaris-credentials is checked alone because hosts link it the same way.
       # The feature list turns on `compressed` for polaris-broadcast and the
       # SoupBinTCP client, so both are linted here without it, and the client
       # is tested without it. Same checks as the CI feature-checks job.
-      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-source-websocket && cargo check -p polaris-broadcast && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin && cargo nextest run -p polaris-broadcast --features observability && cargo clippy -p polaris-broadcast --all-targets --features bin -- -D warnings && cargo clippy -p polaris-client-soupbintcp --all-targets --features tokio -- -D warnings && cargo nextest run -p polaris-client-soupbintcp --features tokio
+      run: cargo check -p polaris-venue-nasdaq && cargo check -p polaris-orderbook && cargo check -p polaris-pipeline && cargo check -p polaris-source-websocket && cargo check -p polaris-broadcast && cargo check -p polaris-credentials && cargo nextest run -p polaris-broadcast && cargo nextest run -p polaris-broadcast --features bin && cargo nextest run -p polaris-broadcast --features observability && cargo clippy -p polaris-broadcast --all-targets --features bin -- -D warnings && cargo clippy -p polaris-client-soupbintcp --all-targets --features tokio -- -D warnings && cargo nextest run -p polaris-client-soupbintcp --features tokio
 
     datafeed-embedded:
       # polaris-datafeed without `bin` or a broker source, with the C ABI crate
