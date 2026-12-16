@@ -40,7 +40,7 @@ With the `sequenced` feature, [[crates/sources/websocket/src/sequenced.rs#WebSoc
 
 Each `subscribe` closes the current connection with a best-effort close frame and opens a new one through the same connect path as a channel. The upgrade sends the headers of [[crates/sources/websocket/src/sequenced.rs#WebSocketLinkConfig]], and the first message is the binary `SubscribeRequest` with the cursors, so nothing from the old subscription arrives after it returns. `poll` reads the non-blocking socket and decodes each binary message as one `FeedMessage`. It drops a text message or a binary one that does not decode, with one `warn` per connection, and reads on. A close or a read error ends the link. When the error comes after messages in the same poll, the poll hands those out first and reports the error on the next call. Reconnect, backoff, idle bound and gaps belong to the source, so the link has no retry of its own.
 
-Without the feature the crate does not depend on prost or `polaris-source-sequenced`.
+Without the feature the crate does not depend on prost or `polaris-source-sequenced`. Dev-dependencies turn the feature on in every workspace build, so the CI `feature-checks` job and the lefthook `check-member-defaults` command check the crate alone to build it without.
 
 ## Tests
 
