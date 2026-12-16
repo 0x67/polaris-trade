@@ -26,6 +26,18 @@ impl fmt::Debug for ClientMessage {
     }
 }
 
+/// A message a channel sends on a timer to keep the connection open.
+#[derive(Clone, Debug)]
+pub struct Keepalive {
+    /// Sent as is; the server's reply reaches the adapter as a frame.
+    pub message: ClientMessage,
+    /// Time from the connect to the first send, and between sends.
+    pub interval: Duration,
+    /// How long the channel may deliver no message after an unanswered send
+    /// before the source drops it.
+    pub timeout: Duration,
+}
+
 /// What one connect sends: the URL, the upgrade headers and the subscribe
 /// messages, in order.
 ///
