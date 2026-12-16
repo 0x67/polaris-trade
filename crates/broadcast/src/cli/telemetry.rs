@@ -2,6 +2,7 @@
 //! the metrics exporter.
 
 use polaris_exporter::ObservabilityConfig;
+use tracing::Subscriber;
 use tracing_subscriber::EnvFilter;
 
 use super::CliError;
@@ -14,19 +15,37 @@ pub type Telemetry = polaris_exporter::ExporterGuard;
 #[cfg(not(feature = "exporter"))]
 pub type Telemetry = std::convert::Infallible;
 
+/// Filter of the fallback subscriber unless `RUST_LOG` is set: warnings, and
+/// the lookups that say where each secret came from.
+const DEFAULT_FILTER: &str = "warn,polaris_credentials=info";
+
+/// Filter of the start logger unless `RUST_LOG` is set: the lookups alone. An
+/// error at start reaches stderr once, as the line `main` prints.
+const START_FILTER: &str = "polaris_credentials=info";
+
+/// A stderr subscriber for the start, before the config says where logs go.
+pub fn start_logger() -> impl Subscriber + Send + Sync {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(filter(START_FILTER))
+        .finish()
+}
+
+fn filter(default: &str) -> EnvFilter {
+    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default))
+}
+
 /// Install logging and metrics for the run. With an `observability` block
 /// the exporter comes up and logs are JSON lines on stdout at `info`.
 /// Without one, logs go to stderr and `RUST_LOG` sets the filter, which is
-/// `warn` when unset.
+/// [`DEFAULT_FILTER`] when unset.
 pub fn install(config: Option<&ObservabilityConfig>) -> Result<Option<Telemetry>, CliError> {
     let Some(config) = config else {
         // an error means a subscriber exists, which nothing installs before
         // this call
         let _ = tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
-            .with_env_filter(
-                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
-            )
+            .with_env_filter(filter(DEFAULT_FILTER))
             .try_init();
         return Ok(None);
     };

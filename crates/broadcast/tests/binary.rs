@@ -29,7 +29,7 @@ fn wrong_command_lines_and_refused_configs_exit_non_zero() {
     let unknown_key = scratch(
         "unknown-key.yaml",
         "
-upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass } }
+upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password_env: UPSTREAM_PASSWORD } }
 listen: 127.0.0.1:0
 accounts: [{ username: DESK01, password: desk-pass }]
 listen_backlog: 5
@@ -110,6 +110,54 @@ observability: { exporter: { kind: prometheus, bind: 127.0.0.1:0 } }
         stderr.contains("built without the `exporter` feature"),
         "{stderr}"
     );
+}
+
+// The duplicate account is refused after the upstream password is looked up,
+// so each run ends on its own once the lookup has logged.
+#[test]
+fn binary_logs_where_the_upstream_password_came_from() {
+    let config = scratch(
+        "password-source.yaml",
+        "
+upstream: { kind: live, endpoint: 127.0.0.1:9, login: { username: USER01, password_env: UPSTREAM_PASSWORD } }
+listen: 127.0.0.1:0
+accounts: [{ username: DESK01, password: desk-pass }, { username: desk01, password: other-pass }]
+",
+    );
+    let run_with = |filter: Option<&str>| {
+        let mut command = Command::new(BINARY);
+        command
+            .arg(&config)
+            .env("UPSTREAM_PASSWORD", "up-pass")
+            .env_remove("RUST_LOG");
+        if let Some(filter) = filter {
+            command.env("RUST_LOG", filter);
+        }
+        command.output().expect("run the binary")
+    };
+
+    let default = run_with(None);
+    let stderr = String::from_utf8_lossy(&default.stderr);
+    assert_eq!(default.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("user name is already in the list"),
+        "{stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("UPSTREAM_PASSWORD") && line.contains("environment")),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("up-pass"), "{stderr}");
+
+    let quiet = run_with(Some("error"));
+    let stderr = String::from_utf8_lossy(&quiet.stderr);
+    assert!(
+        stderr.contains("user name is already in the list"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("UPSTREAM_PASSWORD"), "{stderr}");
 }
 
 // Tests that stop the server with a signal or start it through `sh`.

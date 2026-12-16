@@ -23,6 +23,7 @@ use polaris_broadcast::{
 use support::{
     net::{Downstream, Exchange, Leg, RunningHost},
     rig::LOGIN_ACCEPTED_LEN,
+    secrets::upstream_password,
     soup::{login_request, payload},
 };
 
@@ -61,7 +62,7 @@ fn live(exchange: &Exchange) -> String {
 
 fn live_at(endpoint: SocketAddr) -> String {
     config(&format!(
-        "{{ kind: live, endpoint: '{endpoint}', login: {{ username: USER01, password: up-pass }} }}"
+        "{{ kind: live, endpoint: '{endpoint}', login: {{ username: USER01, password_env: UPSTREAM_PASSWORD }} }}"
     ))
 }
 
@@ -161,7 +162,7 @@ fn compressed_exchange_to_plain_client() {
         payload,
     );
     let upstream = format!(
-        "{{ kind: live, endpoint: '{}', login: {{ username: USER01, password: up-pass }}, compression: zlib }}",
+        "{{ kind: live, endpoint: '{}', login: {{ username: USER01, password_env: UPSTREAM_PASSWORD }}, compression: zlib }}",
         exchange.addr
     );
     let host = RunningHost::start(&config(&upstream));
@@ -210,7 +211,7 @@ fn compressed_exchange_to_compressed_client() {
         payload,
     );
     let upstream = format!(
-        "{{ kind: live, endpoint: '{}', login: {{ username: USER01, password: up-pass }}, compression: zlib }}",
+        "{{ kind: live, endpoint: '{}', login: {{ username: USER01, password_env: UPSTREAM_PASSWORD }}, compression: zlib }}",
         exchange.addr
     );
     let host = RunningHost::start(&format!("{}compression: zlib\n", config(&upstream)));
@@ -377,7 +378,8 @@ fn store_that_cannot_be_reserved_is_refused() {
     // more than a `Vec` can hold, and more than an address space has
     for bytes in [u64::MAX, 1 << 60] {
         let yaml = replay(Path::new(FIXTURE)).replace("20000000", &bytes.to_string());
-        let config = BroadcastConfig::from_yaml(&yaml).expect("config");
+        let config =
+            BroadcastConfig::from_yaml(&yaml, upstream_password("up-pass")).expect("config");
 
         let Err(error) = Host::bind(config) else {
             panic!("a store of {bytes} bytes was reserved");
@@ -399,7 +401,8 @@ fn unusable_replay_files_are_refused() {
         (unknown, "unrecognized replay container"),
         (missing, "container detect io"),
     ] {
-        let config = BroadcastConfig::from_yaml(&replay(&path)).expect("config");
+        let config = BroadcastConfig::from_yaml(&replay(&path), upstream_password("up-pass"))
+            .expect("config");
 
         let Err(error) = Host::bind(config) else {
             panic!("{} was accepted", path.display());

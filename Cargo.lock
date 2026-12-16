@@ -1939,6 +1939,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "polaris-client-soupbintcp",
+ "polaris-credentials",
  "polaris-exporter",
  "polaris-format-mdc",
  "polaris-pipeline",

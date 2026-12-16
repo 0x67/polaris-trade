@@ -24,7 +24,7 @@ The server runs until SIGINT or SIGTERM and exits with code 0. It exits with cod
 
 Each client connection takes one file descriptor, and the server needs about ten more. Set the process limit (`ulimit -n`) above `max_connections` plus ten: the default limit of 256 on macOS is below the default `max_connections`. Out of descriptors the server logs `accept failed` and tries again every turn of its loop; Linux leaves the waiting connections queued meanwhile and macOS resets them.
 
-Logs go to stderr. `RUST_LOG` sets the filter and the default is `warn`; `RUST_LOG=info` adds logins, disconnects and upstream session changes. With an `observability` block, logs are JSON lines on stdout at `info`.
+Logs go to stderr. `RUST_LOG` sets the filter and the default is `warn,polaris_credentials=info`: warnings, and the line that says where the exchange password came from. `RUST_LOG=info` adds logins, disconnects and upstream session changes. With an `observability` block, logs are JSON lines on stdout at `info`, after the start has written the password line to stderr.
 
 After a restart the server logs in upstream from sequence 1 and stores the session again. Until the exchange has accepted that login, a client login is rejected with reason `S` (session not available), and the client tries again. After it, a client that asks for a sequence that is not stored yet is accepted and waits for it.
 
@@ -36,7 +36,7 @@ After a restart the server logs in upstream from sequence 1 and stores the sessi
 | --- | --- | --- | --- |
 | `upstream.kind` | yes | | `live` for an exchange, `replay` for a file |
 | `upstream.endpoint` | `live` | | exchange address as `ip:port` |
-| `upstream.login.username`, `upstream.login.password` | `live` | | exchange credentials, at most 6 and 10 bytes |
+| `upstream.login.username`, `upstream.login.password_env` | `live` | | exchange user name, at most 6 bytes, and the name of the secret that stores its password, at most 10 bytes |
 | `upstream.compression` | no, `live` only | `plain` | `zlib` when the exchange sends the compressed SoupBinTCP variant. Needs the `compressed` feature |
 | `upstream.path` | `replay` | | file of length-prefixed messages (`.bin`, `.itch`), the same in gzip (`.gz`), or a capture container. A pcap file is refused |
 | `listen` | yes | | address clients connect to, as `ip:port` |
@@ -73,10 +73,11 @@ Each connection has its own zlib stream, so the server deflates the session once
 
 ## Accounts and credentials
 
-1. The exchange login and the account passwords are in the config file in plain text. Make it readable by the server's user only (`chmod 600`).
-2. The exchange credentials are sent on the upstream login only. A downstream account is checked locally and is never sent upstream.
-3. Passwords are not written to a log line, an error message or a metric.
-4. An account has one connection. A second login on an account closes its first connection, so a client that lost its socket can log in again at once.
+1. The exchange password stays out of the config file. `upstream.login.password_env` gives the name of its secret, which the server looks up at start in the process environment, then in the file of that name in `$CREDENTIALS_DIRECTORY` (set by systemd's `LoadCredential=`), then on macOS in the Keychain item with service `polaris` and the name as account. `security add-generic-password -s polaris -a UPSTREAM_PASSWORD -w` adds that item after asking for the value. A `password` key in `upstream.login` fails the start without printing its value.
+2. The account passwords are in the config file in plain text. Make it readable by the server's user only (`chmod 600`).
+3. The exchange credentials are sent on the upstream login only. A downstream account is checked locally and is never sent upstream.
+4. Passwords are not written to a log line, an error message or a metric.
+5. An account has one connection. A second login on an account closes its first connection, so a client that lost its socket can log in again at once.
 
 ## Network
 

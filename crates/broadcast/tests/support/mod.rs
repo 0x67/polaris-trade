@@ -9,5 +9,7 @@ pub mod net;
 pub mod pipe;
 #[allow(dead_code)]
 pub mod rig;
+#[cfg(feature = "bin")]
+pub mod secrets;
 #[allow(dead_code)]
 pub mod soup;
