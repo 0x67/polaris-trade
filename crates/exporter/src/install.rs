@@ -7,6 +7,7 @@ use observability::{
     OtlpConfig, OtlpEnvHeaders, OtlpMetricsConfig, OtlpProtocol, OtlpTemporality, PipelineConfig,
     PrometheusConfig, PrometheusHistograms,
 };
+use polaris_credentials::{CredentialError, Secret};
 use tokio::runtime::Runtime;
 
 use crate::{EnvHeaders, MetricsExporterConfig, ObservabilityConfig, Temporality};
@@ -22,13 +23,14 @@ pub struct ExporterGuard {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum InstallError {
-    /// A configured header names an environment variable that is not set.
-    #[error("observability header {header:?} reads environment variable {var:?}, which is not set")]
-    HeaderEnv {
+    /// The secret a configured header names can't be read.
+    #[error("OTLP header {header}: {source}")]
+    Header {
         /// Request header the config asks to send.
         header: String,
-        /// Environment variable its value was to come from.
-        var: String,
+        /// Why the lookup failed; it names the secret.
+        #[source]
+        source: CredentialError,
     },
     /// The runtime for the exporter's background tasks did not start.
     #[error("tokio runtime: {0}")]
@@ -38,20 +40,20 @@ pub enum InstallError {
     Pipeline(#[from] observability::PipelineError),
 }
 
-/// Read each OTLP header's value from the environment variable its config
-/// entry names, through `lookup`. A variable that is not set fails the start,
-/// so a run never exports without the credential its config asks it to send.
-fn headers_from_env(
+/// Read each OTLP header's value from the secret its config entry names,
+/// through `lookup`. A secret that can't be read fails the start, so a run
+/// never exports without the credential its config asks it to send.
+fn lookup_headers(
     header_env: &BTreeMap<String, String>,
-    lookup: impl Fn(&str) -> Option<String>,
+    lookup: impl Fn(&str) -> Result<Secret, CredentialError>,
 ) -> Result<BTreeMap<String, String>, InstallError> {
     header_env
         .iter()
-        .map(|(header, var)| match lookup(var) {
-            Some(value) => Ok((header.clone(), value)),
-            None => Err(InstallError::HeaderEnv {
+        .map(|(header, name)| match lookup(name) {
+            Ok(secret) => Ok((header.clone(), secret.expose().to_owned())),
+            Err(source) => Err(InstallError::Header {
                 header: header.clone(),
-                var: var.clone(),
+                source,
             }),
         })
         .collect()
@@ -68,7 +70,7 @@ fn headers_from_env(
 ///
 /// # Errors
 ///
-/// [`InstallError::HeaderEnv`] when a header's variable is not set,
+/// [`InstallError::Header`] when a header's secret can't be read,
 /// [`InstallError::Runtime`] when the runtime does not start,
 /// [`InstallError::Pipeline`] when the recorder or exporter fails to install.
 pub fn install(
@@ -117,7 +119,7 @@ pub fn install(
                     } else {
                         OtlpProtocol::HttpProtobuf
                     },
-                    headers: headers_from_env(header_env, |var| std::env::var(var).ok())?,
+                    headers: lookup_headers(header_env, polaris_credentials::lookup)?,
                     resource: resource.clone(),
                     env_headers: otlp_env_headers(*env_headers),
                     ..OtlpConfig::default()
@@ -182,10 +184,11 @@ mod tests {
 
     #[test]
     fn header_value_comes_from_the_named_variable() {
-        let headers = headers_from_env(&header_env(), |var| {
-            (var == "COLLECTOR_KEY").then(|| "s3cret".to_string())
+        let headers = lookup_headers(&header_env(), |name| {
+            assert_eq!(name, "COLLECTOR_KEY");
+            Ok(Secret::new("s3cret".to_string()))
         })
-        .expect("the variable is set");
+        .expect("the secret is found");
 
         assert_eq!(
             headers,
@@ -195,16 +198,21 @@ mod tests {
 
     #[test]
     fn unset_header_variable_fails_the_start() {
-        let err =
-            headers_from_env(&header_env(), |_| None).expect_err("an unset variable is refused");
+        let err = lookup_headers(&header_env(), |name| {
+            Err(CredentialError::NotFound {
+                name: name.to_owned(),
+            })
+        })
+        .expect_err("a missing secret is refused");
 
         assert!(
-            matches!(
-                &err,
-                InstallError::HeaderEnv { header, var }
-                    if header == "api-key" && var == "COLLECTOR_KEY"
-            ),
+            matches!(&err, InstallError::Header { header, .. } if header == "api-key"),
             "{err:?}"
+        );
+        let message = err.to_string();
+        assert!(
+            message.contains("api-key") && message.contains("COLLECTOR_KEY"),
+            "{message}"
         );
     }
 }
