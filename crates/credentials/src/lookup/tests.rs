@@ -18,6 +18,7 @@ fn sources(
     Sources {
         env: move |name: &str| env.get(name).cloned(),
         credentials_dir: dir.map(Path::to_path_buf),
+        keychain: |_| Ok(None),
     }
 }
 
@@ -120,6 +121,7 @@ fn names_outside_the_allowed_set_are_refused() {
     let sources = Sources {
         env: |_: &str| Some(OsString::from("from-env")),
         credentials_dir: Some(dir),
+        keychain: |_| Ok(Some(Secret::new("from-keychain".to_owned()))),
     };
     let too_long = "a".repeat(MAX_NAME_LEN + 1);
 
@@ -193,4 +195,45 @@ fn lookup_logs_the_source_without_the_value() {
         "{fields}"
     );
     assert!(!fields.contains("pw-1"), "{fields}");
+}
+
+#[test]
+fn keychain_is_read_after_the_environment_and_the_directory() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut sources = sources(&[("ENV_PW", "env-1".into())], Some(dir.path()));
+    sources.keychain = |name| Ok(Some(Secret::new(format!("keychain-{name}"))));
+    fs::write(dir.path().join("FILE_PW"), "file-1").expect("write");
+
+    assert_eq!(
+        found(sources.find("ENV_PW")),
+        ("env-1".to_owned(), Source::Environment)
+    );
+    assert_eq!(
+        found(sources.find("FILE_PW")),
+        ("file-1".to_owned(), Source::CredentialsDirectory)
+    );
+    assert_eq!(
+        found(sources.find("KC_PW")),
+        ("keychain-KC_PW".to_owned(), Source::Keychain)
+    );
+}
+
+#[test]
+fn keychain_failure_fails_the_lookup() {
+    let mut sources = sources(&[], None);
+    sources.keychain = |name| {
+        Err(CredentialError::Keychain {
+            service: "polaris",
+            account: name.to_owned(),
+            failure: crate::KeychainFailure::Unreachable { exit: 44 },
+        })
+    };
+
+    let error = sources.find("KC_PW").expect_err("unreachable");
+
+    assert!(
+        matches!(&error, CredentialError::Keychain { account, failure: crate::KeychainFailure::Unreachable { exit: 44 }, .. }
+            if account == "KC_PW"),
+        "{error:?}"
+    );
 }

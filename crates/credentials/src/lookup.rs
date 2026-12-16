@@ -2,6 +2,8 @@ use std::{ffi::OsString, fmt, fs, io, path::PathBuf};
 
 use zeroize::Zeroize;
 
+#[cfg(target_os = "macos")]
+use crate::keychain;
 use crate::{CredentialError, Secret};
 
 /// The variable systemd sets to the directory of a unit's `LoadCredential=`
@@ -11,9 +13,20 @@ const CREDENTIALS_DIRECTORY: &str = "CREDENTIALS_DIRECTORY";
 /// Longest name accepted, in bytes.
 const MAX_NAME_LEN: usize = 64;
 
+/// Reads the Keychain item of a name.
+pub(crate) type KeychainRead = fn(&str) -> Result<Option<Secret>, CredentialError>;
+
+/// The Keychain step of [`lookup`]: the item with service `polaris` on macOS,
+/// nothing elsewhere.
+#[cfg(target_os = "macos")]
+const KEYCHAIN: KeychainRead = |name| keychain::find(keychain::STATIC_SERVICE, name);
+#[cfg(not(target_os = "macos"))]
+const KEYCHAIN: KeychainRead = |_| Ok(None);
+
 /// Looks `name` up in the process environment, then in
-/// `$CREDENTIALS_DIRECTORY/<name>` when that variable is set. Logs the source
-/// that answered at `info`, without the value.
+/// `$CREDENTIALS_DIRECTORY/<name>` when that variable is set, then on macOS in
+/// the Keychain item with service `polaris` and account `name`. Logs the
+/// source that answered at `info`, without the value.
 ///
 /// An environment value is taken whole. A file loses one trailing newline
 /// (`\n` or `\r\n`), the one `echo` and most editors add.
@@ -25,6 +38,7 @@ const MAX_NAME_LEN: usize = 64;
 /// digit, `_`, `.` and `-`. [`CredentialError::NotFound`] when no source has
 /// the name, [`CredentialError::NotUnicode`] for a value that isn't UTF-8, and
 /// [`CredentialError::CredentialsFile`] for a file that exists but can't be
+/// read. On macOS, [`CredentialError::Keychain`] when the Keychain can't be
 /// read.
 pub fn lookup(name: &str) -> Result<Secret, CredentialError> {
     let sources = Sources {
@@ -32,6 +46,7 @@ pub fn lookup(name: &str) -> Result<Secret, CredentialError> {
         credentials_dir: std::env::var_os(CREDENTIALS_DIRECTORY)
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from),
+        keychain: KEYCHAIN,
     };
     sources.find(name).map(|(secret, _)| secret)
 }
@@ -44,6 +59,8 @@ pub enum Source {
     Environment,
     /// A file in `$CREDENTIALS_DIRECTORY`.
     CredentialsDirectory,
+    /// A macOS Keychain item with service `polaris`.
+    Keychain,
 }
 
 impl fmt::Display for Source {
@@ -51,15 +68,17 @@ impl fmt::Display for Source {
         f.write_str(match self {
             Self::Environment => "environment",
             Self::CredentialsDirectory => "credentials_directory",
+            Self::Keychain => "keychain",
         })
     }
 }
 
-/// The sources a lookup reads, in order. Tests pass a fake environment and a
-/// temporary directory.
+/// The sources a lookup reads, in order. Tests pass a fake environment, a
+/// temporary directory and a fake Keychain.
 pub(crate) struct Sources<E> {
     pub(crate) env: E,
     pub(crate) credentials_dir: Option<PathBuf>,
+    pub(crate) keychain: KeychainRead,
 }
 
 impl<E: Fn(&str) -> Option<OsString>> Sources<E> {
@@ -68,17 +87,23 @@ impl<E: Fn(&str) -> Option<OsString>> Sources<E> {
         // the name becomes a file name under the credentials directory
         check_name(name)?;
 
-        let (bytes, source) = if let Some(value) = (self.env)(name) {
-            (value.into_encoded_bytes(), Source::Environment)
+        let (secret, source) = if let Some(value) = (self.env)(name) {
+            let source = Source::Environment;
+            (
+                into_secret(value.into_encoded_bytes(), name, source)?,
+                source,
+            )
         } else if let Some(bytes) = self.read_file(name)? {
-            (bytes, Source::CredentialsDirectory)
+            let source = Source::CredentialsDirectory;
+            (into_secret(bytes, name, source)?, source)
+        } else if let Some(secret) = (self.keychain)(name)? {
+            (secret, Source::Keychain)
         } else {
             return Err(CredentialError::NotFound {
                 name: name.to_owned(),
             });
         };
 
-        let secret = into_secret(bytes, name, source)?;
         tracing::info!(name, %source, "secret found");
         Ok((secret, source))
     }
@@ -129,7 +154,11 @@ fn drop_trailing_newline(bytes: &mut Vec<u8>) {
 
 /// Moves `bytes` into a `Secret` without a copy, or clears them when they
 /// aren't UTF-8.
-fn into_secret(bytes: Vec<u8>, name: &str, source: Source) -> Result<Secret, CredentialError> {
+pub(crate) fn into_secret(
+    bytes: Vec<u8>,
+    name: &str,
+    source: Source,
+) -> Result<Secret, CredentialError> {
     String::from_utf8(bytes).map(Secret::new).map_err(|error| {
         error.into_bytes().zeroize();
         CredentialError::NotUnicode {
