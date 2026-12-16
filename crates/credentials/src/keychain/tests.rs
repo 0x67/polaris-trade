@@ -52,6 +52,38 @@ fn exit_status_and_stderr_are_classified() {
     }
 }
 
+#[test]
+fn password_line_is_decoded() {
+    let cases: [(&[u8], Option<&[u8]>); 8] = [
+        (b"password: \"deadbeef\"\n", Some(b"deadbeef")),
+        (
+            b"password: 0x70C3A4737377C3B67264  \"p\\303\\244ssw\\303\\266rd\"\n",
+            Some("p\u{e4}ssw\u{f6}rd".as_bytes()),
+        ),
+        (
+            b"password: 0x6122625C63  \"a\"b\\134c\"\n",
+            Some(b"a\"b\\c"),
+        ),
+        (b"password: \n", Some(b"")),
+        (
+            b"password: \"v\"\nkeychain: \"/Users/x/login.keychain-db\"\n",
+            Some(b"v"),
+        ),
+        (b"password: 0x7G\n", None),
+        (b"password: 0x616\n", None),
+        (b"keychain: \"/Users/x/login.keychain-db\"\n", None),
+    ];
+
+    for (stderr, expected) in cases {
+        assert_eq!(
+            password_from(stderr).as_deref(),
+            expected,
+            "{:?}",
+            String::from_utf8_lossy(stderr)
+        );
+    }
+}
+
 /// A generic password item under an account no other run uses, deleted when
 /// the guard drops, so a failed assertion still leaves the Keychain as it was.
 struct TestItem {
@@ -108,8 +140,7 @@ fn missing_item_is_none() {
     assert!(found.is_none(), "{found:?}");
 }
 
-// Pins the text form: if `-w` printed non-ASCII values as hex, this fails with
-// the hex in the message, and the lookup would need `-g` to tell them apart.
+// `-w` prints this value as hex; the `-g` line gives it back as text.
 #[test]
 #[ignore = "reads and writes the login Keychain"]
 fn non_ascii_value_read_back() {

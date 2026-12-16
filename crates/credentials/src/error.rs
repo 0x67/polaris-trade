@@ -115,6 +115,9 @@ pub enum KeychainFailure {
         /// The longest value accepted.
         limit: usize,
     },
+    /// The tool's `password:` line is in a form the crate doesn't read.
+    #[error("security printed the password in an unknown form")]
+    UnknownFormat,
     /// The value read back after a write differs from the value written.
     #[error("the value read back differs from the value written")]
     ReadBack,

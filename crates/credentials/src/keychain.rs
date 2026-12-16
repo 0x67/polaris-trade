@@ -4,6 +4,8 @@
 
 use std::process::{Command, Stdio};
 
+use zeroize::Zeroize;
+
 use crate::{
     CredentialError, KeychainFailure, Secret,
     lookup::{Source, into_secret},
@@ -28,8 +30,11 @@ enum Outcome {
 }
 
 /// The value of the generic password item with `service` and `account`, or
-/// `None` when there is no such item. The tool's stderr is read only to tell
-/// a missing item from an unreachable Keychain, and is never kept.
+/// `None` when there is no such item.
+///
+/// `-w` would print a value with a non-ASCII byte as hex, which can't be told
+/// from a value that is hex text, so the value comes from the `password:` line
+/// that `-g` writes to stderr. Stderr is cleared once read and never kept.
 pub(crate) fn find(
     service: &'static str,
     account: &str,
@@ -41,23 +46,57 @@ pub(crate) fn find(
     };
 
     let output = Command::new(SECURITY)
-        .args(["find-generic-password", "-s", service, "-a", account, "-w"])
+        .args(["find-generic-password", "-s", service, "-a", account, "-g"])
         .stdin(Stdio::null())
+        .stdout(Stdio::null())
         .output()
         .map_err(|error| failed(KeychainFailure::Spawn { kind: error.kind() }))?;
+    let mut stderr = output.stderr;
 
-    match classify(output.status.code(), &output.stderr) {
-        Outcome::Found => {
-            let mut value = output.stdout;
-            // `-w` ends the value with a newline
-            if value.last() == Some(&b'\n') {
-                value.pop();
-            }
-            into_secret(value, account, Source::Keychain).map(Some)
-        }
+    let found = match classify(output.status.code(), &stderr) {
+        Outcome::Found => match password_from(&stderr) {
+            Some(value) => into_secret(value, account, Source::Keychain).map(Some),
+            None => Err(failed(KeychainFailure::UnknownFormat)),
+        },
         Outcome::Missing => Ok(None),
         Outcome::Failed(failure) => Err(failed(failure)),
+    };
+
+    stderr.zeroize();
+    found
+}
+
+/// The value in the `password:` line of `-g`: `password: "<text>"` for plain
+/// printable text, `password: 0x<HEX>  "<escaped>"` otherwise, and nothing
+/// after the colon for an empty value.
+fn password_from(stderr: &[u8]) -> Option<Vec<u8>> {
+    let rest = stderr
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"password: "))?;
+    if rest.is_empty() {
+        return Some(Vec::new());
     }
+    if let Some(hex) = rest.strip_prefix(b"0x") {
+        let digits = hex.split(u8::is_ascii_whitespace).next()?;
+        return decode_hex(digits);
+    }
+    rest.strip_prefix(b"\"")?
+        .strip_suffix(b"\"")
+        .map(<[u8]>::to_vec)
+}
+
+fn decode_hex(digits: &[u8]) -> Option<Vec<u8>> {
+    let (pairs, []) = digits.as_chunks::<2>() else {
+        return None;
+    };
+    pairs
+        .iter()
+        .map(|&[high, low]| {
+            let high = char::from(high).to_digit(16)?;
+            let low = char::from(low).to_digit(16)?;
+            u8::try_from(high * 16 + low).ok()
+        })
+        .collect()
 }
 
 /// The exit status and stderr of a `security` call, to found, missing or
