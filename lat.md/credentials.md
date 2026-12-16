@@ -1,8 +1,8 @@
 # Credentials
 
-`polaris-credentials` under `crates/credentials/` holds the secret type, the lookup of a secret by name and the errors that polaris hosts and binaries share for secrets and renewable credentials.
+`polaris-credentials` under `crates/credentials/` holds the secret type, the lookup of a secret by name, a credential's fields and where its tokens persist, and the errors that polaris hosts and binaries share for secrets and renewable credentials.
 
-A host links the crate without the feed stack: it has no features and depends on `thiserror`, `tracing` and `zeroize` alone, with no `polaris-*` crate and no async runtime.
+A host links the crate without the feed stack: it has no features and depends on `base64`, `serde`, `serde_json`, `thiserror`, `tracing` and `zeroize` alone, with no `polaris-*` crate and no async runtime.
 
 ## Secret
 
@@ -20,6 +20,14 @@ The name is checked before any source is read, because it becomes a file name: a
 
 [[crates/credentials/src/lookup.rs#Sources]] holds the sources the lookup reads, so tests pass a fake environment, a temporary directory and a fake Keychain: edition 2024 makes `std::env::set_var` unsafe, and no polaris test sets a variable. Its Keychain step is a function pointer, which is `keychain::find` on macOS and returns nothing elsewhere.
 
+## Fields and token stores
+
+A credential's values are [[crates/credentials/src/credential.rs#Fields]], one [[crates/credentials/src/credential.rs#Field]] per label, each a `Secret` with an optional expiry. `label` has the common labels: `username`, `password`, `pin`, `access` and `refresh`.
+
+A [[crates/credentials/src/store.rs#TokenStore]] keeps a credential's token fields between processes, keyed by the credential's name. A host picks one at build time. [[crates/credentials/src/store.rs#MemoryOnly]] doesn't keep or return any tokens, and a production restart therefore logs in again. On macOS, [[crates/credentials/src/store.rs#Keychain]] keeps one item per credential with service `polaris.tokens`, for local development, where a restart should reuse the tokens.
+
+The Keychain item contains the token document of [[crates/credentials/src/credential/document.rs#encode]]: the fields as JSON (`{"access":{"value":"<token>","expires":1797379200}}`, expiry in Unix seconds rounded down, `null` for none), then base64url without padding. That line has no space or quote for `security -i` to split on, and it starts with `ey`, never with `-`. [[crates/credentials/src/credential/document.rs#decode]] turns every failure into `Malformed` with the credential's name, since a parser's message can quote the document and so a token. The document has no version key: it caches tokens on a developer's Mac, and one that fails to decode costs a login. The module builds on macOS and in tests only, the one store that writes documents being macOS only.
+
 ## Keychain
 
 On macOS, [[crates/credentials/src/keychain.rs#find]] reads a generic password item by running `/usr/bin/security find-generic-password -g` by absolute path, so a `PATH` entry can't replace the tool.
@@ -27,6 +35,8 @@ On macOS, [[crates/credentials/src/keychain.rs#find]] reads a generic password i
 The tool is used in place of the Security framework because a rebuilt binary loses read access to items an earlier build wrote in-process, and can't read items the tool made at all, while the tool reads both after any number of rebuilds. [[crates/credentials/src/keychain.rs#classify]] turns the exit status and stderr into found, missing or failed: exit 44 means missing only when stderr is the not-found line alone, any other exit 44 and exit 161 mean the Keychain is unreachable (a sandbox, a locked keychain), and other exits or a signal are `Exit`.
 
 The value comes from the `password:` line that `-g` writes to stderr, read by [[crates/credentials/src/keychain.rs#password_from]]. The tool writes `password: "<text>"` for printable ASCII and `password: 0x<HEX>  "<escaped>"` for any other value, a backslash included, so the `0x` marks hex text without doubt. `-w` prints the value alone but turns a non-ASCII value into lowercase hex, which looks the same as a value that is hex text. A line in neither form fails with `UnknownFormat`. Stderr is cleared once read. `KeychainFailure` holds exit codes and an `io::ErrorKind` only, which keeps tool output out of every error, and the module itself is built on macOS alone.
+
+[[crates/credentials/src/keychain.rs#save]] writes an item as one `add-generic-password -U` line on the stdin of `security -i`, which keeps the value out of the process list, then reads the item back and fails with `ReadBack` when it differs. `security -i` reads lines of about 4,096 characters and stores a longer value cut short with exit 1, so [[crates/credentials/src/keychain.rs#add_command]] refuses a value over 3,840 bytes with `TooLong` before the tool runs. The line is built in a buffer sized up front, so a reallocation doesn't leave a stray copy of the value.
 
 ## Errors
 
@@ -36,10 +46,12 @@ Every failure is one of the enums below, and their messages and fields leave out
 
 ## Tests
 
-In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, and the classification of `security` results.
+In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, and the `security` calls.
 
 `debug_and_display_print_the_marker` checks that `{:?}`, `{:#?}` and `{}` print the marker and that a struct deriving `Debug` around a `Secret` shows its other fields but not the value. The two `compile_fail` doc tests on `Secret` run under `cargo test --doc`.
 
 The lookup tests in `src/lookup/tests.rs` use a fake environment and a temporary credentials directory. They check that the environment is read before a file, that a file is used when the environment lacks the name, the newline rule on both sides, `NotFound` and `CredentialsFile` naming the secret, that every refused name fails before a source that answers any name is read, that a 64-byte name is accepted, that a non-UTF-8 value fails without its value in the error, that the one `info` event has the name and source but not the value, that the Keychain is read after the environment and the directory, and that a Keychain failure fails the lookup.
 
-`exit_status_and_stderr_are_classified` and `password_line_is_decoded` in `src/keychain/tests.rs` run on macOS without touching the Keychain. Three more tests there are `#[ignore]`, since they use the login Keychain of the user who runs them. They check that an item added with `security add-generic-password` is found by `lookup`, a missing item is `None`, and a non-ASCII value reads back as text. Each adds its item under an account unique to the run and deletes it when the test ends. Run them with `cargo nextest run -p polaris-credentials --run-ignored ignored-only`.
+The document tests in `src/credential/document/tests.rs` pin the encoding of a two-field document, so a change that would make stored documents unreadable fails, and decode the pinned text back. An expiry of `1797379200.9` must decode to the whole second, and text that isn't base64url, an `expires` that isn't a number, a document cut short and a negative expiry must be `Malformed` without the token in `Display` or `Debug`.
+
+`exit_status_and_stderr_are_classified`, `password_line_is_decoded`, `value_at_the_limit_builds_one_line` and `value_over_the_limit_is_refused_before_running` in `src/keychain/tests.rs` run on macOS without touching the Keychain. Four more tests there are `#[ignore]`, since they use the login Keychain of the user who runs them. They check that an item added with `security add-generic-password` is found by `lookup`, a missing item is `None`, a non-ASCII value reads back as text, and a two-field document saved by the `Keychain` store loads back with the same labels, values and expiries. Each adds its item under an account unique to the run and deletes it when the test ends. Run them with `cargo nextest run -p polaris-credentials --run-ignored ignored-only`.

@@ -2,9 +2,12 @@
 //! access to the items an earlier build wrote in-process, while the tool keeps
 //! reading them, so every call goes through it.
 
-use std::process::{Command, Stdio};
+use std::{
+    io::Write as _,
+    process::{Command, Stdio},
+};
 
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     CredentialError, KeychainFailure, Secret,
@@ -14,8 +17,17 @@ use crate::{
 /// The service of the items a developer adds by hand, one per secret name.
 pub(crate) const STATIC_SERVICE: &str = "polaris";
 
+/// The service of the token documents, one item per credential.
+pub(crate) const TOKEN_SERVICE: &str = "polaris.tokens";
+
 /// Run by absolute path, so a `PATH` entry can't stand in for it.
 const SECURITY: &str = "/usr/bin/security";
+
+/// Longest value `save` writes, in bytes. `security -i` reads one line of
+/// about 4,096 characters and stores a longer one cut short. Values up to
+/// 3,907 characters came back whole, and this leaves room for the command and
+/// a 64-byte account.
+const VALUE_LIMIT: usize = 3_840;
 
 /// What `security` writes to stderr, and nothing else, for a missing item.
 const NOT_FOUND: &[u8] =
@@ -64,6 +76,86 @@ pub(crate) fn find(
 
     stderr.zeroize();
     found
+}
+
+/// Stores `value` as the generic password item with `service` and `account`,
+/// replacing one already there, then reads it back to compare.
+///
+/// The value reaches `security -i` on stdin, which keeps it out of the process
+/// list. It must have no space or quote, since the tool splits its line on
+/// them, and must not start with `-`.
+pub(crate) fn save(
+    service: &'static str,
+    account: &str,
+    value: &str,
+) -> Result<(), CredentialError> {
+    let failed = |failure| CredentialError::Keychain {
+        service,
+        account: account.to_owned(),
+        failure,
+    };
+    let spawn_failed =
+        |error: std::io::Error| failed(KeychainFailure::Spawn { kind: error.kind() });
+
+    // checked before the tool runs: a line over its limit would replace the
+    // stored value with a cut one
+    let line = add_command(service, account, value).map_err(failed)?;
+
+    let mut child = Command::new(SECURITY)
+        .arg("-i")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(spawn_failed)?;
+    // stdin drops after the write, which ends the tool's input
+    let written = child
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut stdin| stdin.write_all(line.as_bytes()));
+    let status = child.wait().map_err(spawn_failed)?;
+    written.map_err(spawn_failed)?;
+    if let Outcome::Failed(failure) = classify(status.code(), b"") {
+        return Err(failed(failure));
+    }
+
+    match find(service, account)? {
+        Some(stored) if stored.expose() == value => Ok(()),
+        _ => Err(failed(KeychainFailure::ReadBack)),
+    }
+}
+
+/// The `security -i` line that stores `value`, or `TooLong` for a value the
+/// tool would store cut short.
+fn add_command(
+    service: &'static str,
+    account: &str,
+    value: &str,
+) -> Result<Zeroizing<String>, KeychainFailure> {
+    if value.len() > VALUE_LIMIT {
+        return Err(KeychainFailure::TooLong {
+            len: value.len(),
+            limit: VALUE_LIMIT,
+        });
+    }
+
+    let parts = [
+        "add-generic-password -U -s ",
+        service,
+        " -a ",
+        account,
+        " -w ",
+        value,
+        "\n",
+    ];
+    // sized up front, so no reallocation leaves a copy of the value behind
+    let mut line = Zeroizing::new(String::with_capacity(
+        parts.iter().map(|part| part.len()).sum(),
+    ));
+    for part in parts {
+        line.push_str(part);
+    }
+    Ok(line)
 }
 
 /// The value in the `password:` line of `-g`: `password: "<text>"` for plain

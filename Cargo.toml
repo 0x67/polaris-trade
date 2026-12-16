@@ -97,6 +97,8 @@ time = { version = "0.3", features = ["macros"] }
 zstd = "0.13"
 # overwrites a secret's bytes when it drops
 zeroize = "1.9.0"
+# the token document in a Keychain item, as base64url
+base64 = "0.22.1"
 
 # build only; cc also finds the C compiler for the polaris-datafeed-ffi C host tests
 cc = "1.4.7"
