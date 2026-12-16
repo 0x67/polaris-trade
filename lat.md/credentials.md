@@ -36,6 +36,14 @@ The config has the credential's name, the provider and account for the logs, and
 
 Stored fields that don't decode cost a login: the load logs a `warn` event naming the credential and goes on without tokens. Other store errors, such as an unreachable Keychain, fail it. On success one `info` event, `credential loaded`, gives the credential, provider and account, with `tokens` set to `stored` or `none`. Load each credential name once per process, or it renews twice.
 
+## Handle
+
+Readers such as a WebSocket source's connect planner hold a [[crates/credentials/src/handle.rs#CredentialHandle]] and read the current fields from memory, without I/O and without waiting for a renewal.
+
+`read` locks the state, clones two `Arc`s and unlocks, returning a [[crates/credentials/src/handle.rs#Current]]: the static fields and one generation of token fields. `Current::field` returns a token field ahead of a static field with the same label. Reads fail with an error that contains the credential's name: `LoginInProgress` before the first login, `Expired` from the instant the earliest token field expires, and `Refused` after a reader reported the current tokens refused.
+
+A reader that sees the provider refuse a token passes its `Current` to `report_refused`. The report marks that generation refused and logs one `warn` event, `token refused`, with the credential's name; a report about a generation that a publish has replaced does nothing. Each publish of new token fields moves the generation on, clears a refusal and wakes `wait_ready`, which blocks a host until a read would succeed or its stop flag is set, checking the flag every second. A `Mutex` guards the state, and a poisoned lock is read through `PoisonError::into_inner`, since every write replaces the whole state.
+
 ## Keychain
 
 On macOS, [[crates/credentials/src/keychain.rs#find]] reads a generic password item by running `/usr/bin/security find-generic-password -g` by absolute path, so a `PATH` entry can't replace the tool.
@@ -54,7 +62,7 @@ Every failure is one of the enums below, and their messages and fields leave out
 
 ## Tests
 
-In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, the credential load, and the `security` calls.
+In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, the credential load, the handle, and the `security` calls.
 
 `debug_and_display_print_the_marker` checks that `{:?}`, `{:#?}` and `{}` print the marker and that a struct deriving `Debug` around a `Secret` shows its other fields but not the value. The two `compile_fail` doc tests on `Secret` run under `cargo test --doc`.
 
@@ -63,5 +71,7 @@ The lookup tests in `src/lookup/tests.rs` use a fake environment and a temporary
 The document tests in `src/credential/document/tests.rs` pin the encoding of a two-field document, so a change that would make stored documents unreadable fails, and decode the pinned text back. An expiry of `1797379200.9` must decode to the whole second, and text that isn't base64url, an `expires` that isn't a number, a document cut short and a negative expiry must be `Malformed` without the token in `Display` or `Debug`.
 
 The load tests in `src/credential/tests.rs` take their fake sources from `src/test_support.rs`, along with a token store in memory whose next load can be made to fail. Static fields are read by their lookup names and tokens by the credential's name; a missing static field fails with its lookup name. A name with `/` is `InvalidName`, `MemoryOnly` loads without tokens, malformed stored tokens load as none with one `warn` event, and a Keychain failure from the store fails the load. The `credential loaded` event appears once, with `tokens` `stored` or `none` and no secret value.
+
+The handle tests in `src/handle/tests.rs` publish token fields to a handle with a username and password. Reads must say `LoginInProgress` until the first publish, prefer a token field to a static field of the same label, succeed a second before the earliest expiry and fail with `Expired` at it and after it, and never expire for fields without an expiry. After `report_refused` reads fail with `Refused`, but a report with a `Current` from before the last publish doesn't change the state, two reports of one generation log one event, and a publish clears the refusal. `wait_ready` returns `Stopped` for a stop flag set before or during the wait, `Ready` within a second of a publish from another thread, and, after a refusal, `Ready` only once the next generation is published. A lock poisoned by a panicking thread still reads.
 
 `exit_status_and_stderr_are_classified`, `password_line_is_decoded`, `value_at_the_limit_builds_one_line` and `value_over_the_limit_is_refused_before_running` in `src/keychain/tests.rs` run on macOS without touching the Keychain. Four more tests there are `#[ignore]`, since they use the login Keychain of the user who runs them. They check that an item added with `security add-generic-password` is found by `lookup`, a missing item is `None`, a non-ASCII value reads back as text, and a two-field document saved by the `Keychain` store loads back with the same labels, values and expiries. Each adds its item under an account unique to the run and deletes it when the test ends. Run them with `cargo nextest run -p polaris-credentials --run-ignored ignored-only`.

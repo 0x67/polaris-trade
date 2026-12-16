@@ -10,9 +10,14 @@
 //! [`Fields`] are a credential's values by label. A [`TokenStore`] keeps its
 //! token fields between processes: [`MemoryOnly`] in production, and on macOS
 //! the [`Keychain`] store for local development.
+//!
+//! A host loads each renewable login at start with [`Credential::load`].
+//! Readers hold a [`CredentialHandle`], which gives the current fields from
+//! memory as a [`Current`] and never waits for a renewal.
 
 mod credential;
 mod error;
+mod handle;
 #[cfg(target_os = "macos")]
 mod keychain;
 mod lookup;
@@ -23,6 +28,7 @@ mod test_support;
 
 pub use credential::{Credential, CredentialConfig, Field, Fields, StaticField, label};
 pub use error::{CredentialError, KeychainFailure, RenewError};
+pub use handle::{CredentialHandle, Current, WaitOutcome};
 pub use lookup::{Source, lookup};
 pub use secret::Secret;
 #[cfg(target_os = "macos")]
