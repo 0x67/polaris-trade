@@ -151,15 +151,18 @@ fn non_utf8_value_error_has_no_value() {
     let bytes = [0xff, b'p', b'w', b'-', b'1'];
     let dir = tempfile::tempdir().expect("temp dir");
     fs::write(dir.path().join("FEED_PW"), bytes).expect("write");
-    let mut cases = vec![(sources(&[], Some(dir.path())), Source::CredentialsDirectory)];
+    let file_case = (sources(&[], Some(dir.path())), Source::CredentialsDirectory);
     #[cfg(unix)]
-    {
+    let cases = {
         use std::os::unix::ffi::OsStringExt;
-        cases.push((
+        let env_case = (
             sources(&[("FEED_PW", OsString::from_vec(bytes.to_vec()))], None),
             Source::Environment,
-        ));
-    }
+        );
+        vec![file_case, env_case]
+    };
+    #[cfg(not(unix))]
+    let cases = vec![file_case];
 
     for (sources, source) in cases {
         let error = sources.find("FEED_PW").expect_err("not UTF-8");
