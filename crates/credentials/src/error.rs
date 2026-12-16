@@ -1,5 +1,7 @@
 use std::{io, path::PathBuf, time::Duration};
 
+use crate::Source;
+
 /// Why a secret or credential could not be read, stored or used. No message
 /// holds a value, a provider response or a tool's output.
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +22,14 @@ pub enum CredentialError {
     NotFound {
         /// The name looked up.
         name: String,
+    },
+    /// The value isn't UTF-8.
+    #[error("secret {name} from {found_in} is not valid UTF-8")]
+    NotUnicode {
+        /// The name looked up.
+        name: String,
+        /// The source that had the value.
+        found_in: Source,
     },
     /// The file for the name in `$CREDENTIALS_DIRECTORY` exists but can't be read.
     #[error("secret {name}: cannot read {}: {error}", path.display())]
