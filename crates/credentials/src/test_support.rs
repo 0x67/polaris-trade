@@ -1,8 +1,12 @@
-//! Test-only `tracing` subscriber that collects events, for tests that check
-//! what a log line holds and what it leaves out.
+//! Test doubles: a `tracing` subscriber that collects events, for tests that
+//! check what a log line holds and what it leaves out, fake lookup sources,
+//! and a token store in memory.
 
 use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
     fmt::{Debug, Write as _},
+    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -11,6 +15,74 @@ use tracing::{
     field::{Field, Visit},
     span,
 };
+
+use crate::{CredentialError, Fields, TokenStore, lookup::Sources};
+
+/// Sources with a fake environment of `env`, `dir` as the credentials
+/// directory, and an empty Keychain.
+pub(crate) fn sources(
+    env: &[(&str, OsString)],
+    dir: Option<&Path>,
+) -> Sources<impl Fn(&str) -> Option<OsString> + use<>> {
+    let env: HashMap<String, OsString> = env
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.clone()))
+        .collect();
+    Sources {
+        env: move |name: &str| env.get(name).cloned(),
+        credentials_dir: dir.map(Path::to_path_buf),
+        keychain: |_| Ok(None),
+    }
+}
+
+/// A token store in memory whose next load can be made to fail.
+#[derive(Default)]
+pub(crate) struct TestStore {
+    stored: Mutex<BTreeMap<String, Fields>>,
+    next_load_error: Mutex<Option<CredentialError>>,
+}
+
+impl TestStore {
+    /// A store with `tokens` stored for `credential`.
+    pub(crate) fn holding(credential: &str, tokens: Fields) -> Self {
+        let store = Self::default();
+        store
+            .stored
+            .lock()
+            .expect("store lock")
+            .insert(credential.to_owned(), tokens);
+        store
+    }
+
+    /// A store whose next load returns `error`.
+    pub(crate) fn failing_load(error: CredentialError) -> Self {
+        let store = Self::default();
+        *store.next_load_error.lock().expect("store lock") = Some(error);
+        store
+    }
+}
+
+impl TokenStore for TestStore {
+    fn load(&self, credential: &str) -> Result<Option<Fields>, CredentialError> {
+        if let Some(error) = self.next_load_error.lock().expect("store lock").take() {
+            return Err(error);
+        }
+        Ok(self
+            .stored
+            .lock()
+            .expect("store lock")
+            .get(credential)
+            .cloned())
+    }
+
+    fn save(&self, credential: &str, tokens: &Fields) -> Result<(), CredentialError> {
+        self.stored
+            .lock()
+            .expect("store lock")
+            .insert(credential.to_owned(), tokens.clone());
+        Ok(())
+    }
+}
 
 /// Runs `run` and returns its result with every event it logged: the level,
 /// and the fields as `name=value` text in `Debug` form.

@@ -1,26 +1,9 @@
-use std::{collections::HashMap, ffi::OsString, fs, path::Path};
+use std::{ffi::OsString, fs};
 
 use tracing::Level;
 
 use super::*;
-use crate::test_support::logged;
-
-/// Sources with a fake environment of `env` and `dir` as the credentials
-/// directory.
-fn sources(
-    env: &[(&str, OsString)],
-    dir: Option<&Path>,
-) -> Sources<impl Fn(&str) -> Option<OsString> + use<>> {
-    let env: HashMap<String, OsString> = env
-        .iter()
-        .map(|(name, value)| ((*name).to_owned(), value.clone()))
-        .collect();
-    Sources {
-        env: move |name: &str| env.get(name).cloned(),
-        credentials_dir: dir.map(Path::to_path_buf),
-        keychain: |_| Ok(None),
-    }
-}
+use crate::test_support::{logged, sources};
 
 fn found(result: Result<(Secret, Source), CredentialError>) -> (String, Source) {
     let (secret, source) = result.expect("found");

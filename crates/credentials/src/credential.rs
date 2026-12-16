@@ -1,8 +1,12 @@
-//! The fields of a credential: the values a host reads to connect, by label.
+//! A renewable credential: its fields, the values a host reads to connect,
+//! and its load at start.
 
-use std::{collections::BTreeMap, time::SystemTime};
+use std::{collections::BTreeMap, ffi::OsString, sync::Arc, time::SystemTime};
 
-use crate::Secret;
+use crate::{
+    CredentialError, Secret, TokenStore,
+    lookup::{Sources, check_name},
+};
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod document;
@@ -48,3 +52,102 @@ impl Fields {
         self.by_label.get(label)
     }
 }
+
+/// What a host declares for one renewable login.
+#[derive(Clone, Debug)]
+pub struct CredentialConfig {
+    /// The credential's name: the account of its token item and the
+    /// `credential` field of its log events. Checked like a lookup name.
+    pub name: String,
+    /// Who issues the tokens, for the logs.
+    pub provider: String,
+    /// The login account at the provider, for the logs.
+    pub account: String,
+    /// The fields read once at start, by lookup name.
+    pub static_fields: Vec<StaticField>,
+}
+
+/// A field read once at start through [`lookup`](crate::lookup), such as
+/// `password` from `BROKER_PASSWORD`.
+#[derive(Clone, Debug)]
+pub struct StaticField {
+    /// The label it is read under.
+    pub label: String,
+    /// The secret name it is looked up by.
+    pub lookup: String,
+}
+
+/// A renewable credential as loaded at start: its static fields and the token
+/// fields its store had.
+#[expect(dead_code, reason = "the renewal takes the loaded credential apart")]
+pub struct Credential<S> {
+    config: CredentialConfig,
+    statics: Arc<Fields>,
+    tokens: Option<Fields>,
+    store: S,
+}
+
+impl<S: TokenStore> Credential<S> {
+    /// Looks up each static field and reads the stored token fields. Stored
+    /// fields that don't decode log a warning and load as none, which costs a
+    /// login. Load a credential name once per process.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::InvalidName`] for the credential's name, the first
+    /// lookup error of a static field, and a store error other than
+    /// [`CredentialError::Malformed`].
+    pub fn load(config: CredentialConfig, store: S) -> Result<Self, CredentialError> {
+        Self::load_from(config, store, &Sources::process())
+    }
+
+    fn load_from<E: Fn(&str) -> Option<OsString>>(
+        config: CredentialConfig,
+        store: S,
+        sources: &Sources<E>,
+    ) -> Result<Self, CredentialError> {
+        // the name is the account of a Keychain item
+        check_name(&config.name)?;
+
+        let mut statics = Fields::default();
+        for field in &config.static_fields {
+            let (value, _) = sources.find(&field.lookup)?;
+            statics.insert(
+                field.label.clone(),
+                Field {
+                    value,
+                    expires: None,
+                },
+            );
+        }
+
+        let tokens = match store.load(&config.name) {
+            Ok(tokens) => tokens,
+            Err(CredentialError::Malformed { .. }) => {
+                tracing::warn!(
+                    credential = %config.name,
+                    "stored tokens are malformed; the credential logs in again"
+                );
+                None
+            }
+            Err(error) => return Err(error),
+        };
+
+        tracing::info!(
+            credential = %config.name,
+            provider = %config.provider,
+            account = %config.account,
+            tokens = if tokens.is_some() { "stored" } else { "none" },
+            "credential loaded"
+        );
+        Ok(Self {
+            config,
+            statics: Arc::new(statics),
+            tokens,
+            store,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

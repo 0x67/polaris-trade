@@ -41,14 +41,7 @@ const KEYCHAIN: KeychainRead = |_| Ok(None);
 /// read. On macOS, [`CredentialError::Keychain`] when the Keychain can't be
 /// read.
 pub fn lookup(name: &str) -> Result<Secret, CredentialError> {
-    let sources = Sources {
-        env: |name: &str| std::env::var_os(name),
-        credentials_dir: std::env::var_os(CREDENTIALS_DIRECTORY)
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from),
-        keychain: KEYCHAIN,
-    };
-    sources.find(name).map(|(secret, _)| secret)
+    Sources::process().find(name).map(|(secret, _)| secret)
 }
 
 /// Where a secret was found.
@@ -79,6 +72,19 @@ pub(crate) struct Sources<E> {
     pub(crate) env: E,
     pub(crate) credentials_dir: Option<PathBuf>,
     pub(crate) keychain: KeychainRead,
+}
+
+impl Sources<fn(&str) -> Option<OsString>> {
+    /// The sources of this process, as they are at the call.
+    pub(crate) fn process() -> Self {
+        Self {
+            env: |name| std::env::var_os(name),
+            credentials_dir: std::env::var_os(CREDENTIALS_DIRECTORY)
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from),
+            keychain: KEYCHAIN,
+        }
+    }
 }
 
 impl<E: Fn(&str) -> Option<OsString>> Sources<E> {
@@ -130,7 +136,9 @@ impl<E: Fn(&str) -> Option<OsString>> Sources<E> {
     }
 }
 
-fn check_name(name: &str) -> Result<(), CredentialError> {
+/// Refuses a name that can't be a file name under the credentials directory
+/// or a Keychain account.
+pub(crate) fn check_name(name: &str) -> Result<(), CredentialError> {
     let allowed = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-');
     if name.is_empty()
         || name.len() > MAX_NAME_LEN
