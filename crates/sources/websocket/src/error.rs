@@ -2,6 +2,8 @@
 
 use md_pipeline::StreamId;
 
+use crate::config::PlanError;
+
 /// Failure to start a source. Later connection loss is handled inside
 /// `recv_batch` and surfaces only as `IngestError::Closed`.
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +19,15 @@ pub enum WebSocketError {
     /// The platform root store gave no usable certificate for `wss://` channels.
     #[error("loading platform root certificates failed")]
     NativeRoots(#[source] std::io::Error),
+    /// The planner of a channel failed on its first connect.
+    #[error("connect plan for {stream:?} failed")]
+    Plan {
+        /// Stream of the channel.
+        stream: StreamId,
+        /// What the planner returned.
+        #[source]
+        source: PlanError,
+    },
     /// The first connect, TLS handshake, upgrade or subscribe of a channel failed.
     #[error("websocket connect to {url} failed")]
     Connect {

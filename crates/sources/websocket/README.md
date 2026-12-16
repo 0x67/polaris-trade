@@ -27,14 +27,36 @@ A lost connection reconnects inside `recv_batch`: the call polls the live channe
 
 | Field | Meaning |
 | --- | --- |
-| `channels` | One `ChannelConfig` per stream: `url`, `stream`, the `headers` of the upgrade request, and the `subscribe` messages, text or binary, sent in order after every connect. `connect` refuses channels that share a stream with `WebSocketError::DuplicateStream`. |
+| `channels` | One `ChannelConfig` per stream: its `stream` and its `connect`. `Connect::Fixed(ConnectPlan)` holds the `url`, the `headers` of the upgrade request, and the `subscribe` messages, text or binary, sent in order after every connect. `Connect::Planned` holds a planner that builds a `ConnectPlan` before each connect. `connect` refuses channels that share a stream with `WebSocketError::DuplicateStream`. |
 | `tls` | A `rustls::ClientConfig` for `wss://` channels, in place of the platform root store. |
 | `max_message_size`, `max_frame_size` | A message or frame over the cap drops the connection. |
 | `connect_timeout` | Bound on one connect: the socket connect, the TLS and upgrade handshakes and the subscribe messages. |
 | `reconnect_attempts` | `None` retries until the source is dropped. `Some(n)` ends the source with `IngestError::Closed` after `n` failed attempts in a row on one channel. A reconnect that closes before delivering a message counts as failed. |
 | `backoff_initial`, `backoff_max` | Wait after the first failure, doubling up to the maximum. |
 
-`WebSocketLinkConfig::new(url)` has the same TLS, size and connect fields and its own `headers`; reconnect and backoff belong to the `SequencedSource`. `Debug` prints header names without their values and a channel's subscribe messages as lengths, since either can hold credentials.
+`WebSocketLinkConfig::new(url)` has the same TLS, size and connect fields and its own `headers`; reconnect and backoff belong to the `SequencedSource`. `Debug` prints header names without their values and a plan's subscribe messages as lengths, since either can hold credentials.
+
+A feed whose login token expires, or whose URL counts reconnects, takes a planned channel. The source calls the planner on the polling thread right before each connect with a `ConnectAttempt`: the stream and an index that starts at 0 and rises with every attempt, failed ones included. The planner builds the plan from memory, without I/O. An error fails `connect` on the first attempt and counts as a failed attempt on a reconnect.
+
+```rust
+use std::sync::Arc;
+
+use md_pipeline::StreamId;
+use source_websocket::{ChannelConfig, ClientMessage, Connect, ConnectPlan, ConnectPlanner};
+
+// `session_token` reads the token the host keeps fresh, from memory
+let planner: ConnectPlanner = Arc::new(move |attempt| {
+    Ok(ConnectPlan {
+        url: format!("wss://feed.example/stream?reconnect={}", attempt.index),
+        headers: Vec::new(),
+        subscribe: vec![ClientMessage::Text(format!(r#"{{"token":"{}"}}"#, session_token()?))],
+    })
+});
+let channel = ChannelConfig {
+    stream: StreamId(0),
+    connect: Connect::Planned(planner),
+};
+```
 
 ## Testing
 

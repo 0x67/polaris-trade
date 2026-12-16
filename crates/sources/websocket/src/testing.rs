@@ -19,21 +19,29 @@ use md_pipeline::StreamId;
 use tungstenite::{
     Message, WebSocket,
     handshake::server::{Callback, ErrorResponse, Request, Response},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header::SEC_WEBSOCKET_PROTOCOL},
 };
 
-use crate::{ChannelConfig, ClientMessage, WebSocketConfig};
+use crate::{ChannelConfig, ClientMessage, Connect, ConnectPlan, WebSocketConfig};
 
 trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
-/// Server side of one accepted connection, with the upgrade request's headers.
+/// Server side of one accepted connection, with the upgrade request's path
+/// and headers.
 pub struct Conn {
     ws: WebSocket<Box<dyn Stream>>,
+    path: String,
     headers: HeaderMap,
 }
 
 impl Conn {
+    /// Path and query of the upgrade request, such as `/feed?n=2`.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// Read the next message.
     ///
     /// # Panics
@@ -108,21 +116,41 @@ impl Conn {
     }
 }
 
-/// Keeps the upgrade request's headers for the script to check, or turns the
-/// upgrade down with `503 Service Unavailable`.
+/// Keeps the upgrade request's path and headers for the script to check and
+/// selects the first subprotocol the client offers, or turns the upgrade down
+/// with `503 Service Unavailable`.
 struct Upgrade<'a> {
+    path: &'a mut String,
     headers: &'a mut HeaderMap,
     refuse: bool,
 }
 
 impl Callback for Upgrade<'_> {
-    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+    fn on_request(
+        self,
+        request: &Request,
+        mut response: Response,
+    ) -> Result<Response, ErrorResponse> {
         if self.refuse {
             let mut refusal = ErrorResponse::new(None);
             *refusal.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
             return Err(refusal);
         }
+        if let Some(path) = request.uri().path_and_query() {
+            *self.path = path.to_string();
+        }
         request.headers().clone_into(self.headers);
+        // a client that offers subprotocols fails the handshake unless the
+        // response selects one of them
+        if let Some(offered) = request.headers().get(SEC_WEBSOCKET_PROTOCOL)
+            && let Ok(list) = offered.to_str()
+            && let Some(first) = list.split(',').map(str::trim).next()
+            && let Ok(selected) = HeaderValue::from_str(first)
+        {
+            response
+                .headers_mut()
+                .insert(SEC_WEBSOCKET_PROTOCOL, selected);
+        }
         Ok(response)
     }
 }
@@ -220,8 +248,10 @@ impl<T: Send + 'static> Server<T> {
                 let script = script.clone();
                 let refuse = refuse(index);
                 scripts.push(thread::spawn(move || {
+                    let mut path = String::new();
                     let mut headers = HeaderMap::new();
                     let upgrade = Upgrade {
+                        path: &mut path,
                         headers: &mut headers,
                         refuse,
                     };
@@ -231,6 +261,7 @@ impl<T: Send + 'static> Server<T> {
                     }
                     let mut conn = Conn {
                         ws: upgraded.expect("server upgrade"),
+                        path,
                         headers,
                     };
                     Some(script(index, &mut conn))
@@ -249,6 +280,13 @@ impl<T: Send + 'static> Server<T> {
         Server { url, tls, handle }
     }
 
+    /// The URL a client connects to, ending in `/`, such as
+    /// `ws://127.0.0.1:41234/`.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     /// One channel on stream 0 that gives up on the first lost connection.
     #[must_use]
     pub fn config(&self, subscribe: &[ClientMessage]) -> WebSocketConfig {
@@ -262,10 +300,12 @@ impl<T: Send + 'static> Server<T> {
     #[must_use]
     pub fn channel(&self, stream: StreamId, subscribe: &[ClientMessage]) -> ChannelConfig {
         ChannelConfig {
-            url: self.url.clone(),
             stream,
-            headers: Vec::new(),
-            subscribe: subscribe.to_vec(),
+            connect: Connect::Fixed(ConnectPlan {
+                url: self.url.clone(),
+                headers: Vec::new(),
+                subscribe: subscribe.to_vec(),
+            }),
         }
     }
 

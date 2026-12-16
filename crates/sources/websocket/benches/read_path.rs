@@ -14,7 +14,8 @@ use source_sequenced::{
     v1::{FeedMessage, Kind},
 };
 use source_websocket::{
-    ChannelConfig, WebSocketConfig, WebSocketLink, WebSocketLinkConfig, WebSocketSource,
+    ChannelConfig, Connect, ConnectPlan, WebSocketConfig, WebSocketLink, WebSocketLinkConfig,
+    WebSocketSource,
 };
 
 const PAYLOAD_LEN: u8 = 64;
@@ -86,10 +87,12 @@ fn sequenced(url: String) -> SequencedSource<WebSocketLink> {
 
 fn source(url: String) -> WebSocketSource {
     let channel = ChannelConfig {
-        url,
         stream: StreamId(0),
-        headers: Vec::new(),
-        subscribe: Vec::new(),
+        connect: Connect::Fixed(ConnectPlan {
+            url,
+            headers: Vec::new(),
+            subscribe: Vec::new(),
+        }),
     };
     WebSocketSource::connect(WebSocketConfig::new(vec![channel])).expect("connect")
 }

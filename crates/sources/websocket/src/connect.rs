@@ -18,10 +18,7 @@ use tungstenite::{
     stream::{MaybeTlsStream, Mode},
 };
 
-use crate::{
-    config::{ChannelConfig, ClientMessage, WebSocketConfig},
-    error::WebSocketError,
-};
+use crate::config::{ClientMessage, ConnectPlan, WebSocketConfig};
 
 pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -37,11 +34,11 @@ pub(crate) struct Dial<'a> {
 }
 
 impl<'a> Dial<'a> {
-    pub(crate) fn channel(channel: &'a ChannelConfig, cfg: &'a WebSocketConfig) -> Self {
+    pub(crate) fn new(plan: &'a ConnectPlan, cfg: &'a WebSocketConfig) -> Self {
         Dial {
-            url: &channel.url,
-            headers: &channel.headers,
-            subscribe: &channel.subscribe,
+            url: &plan.url,
+            headers: &plan.headers,
+            subscribe: &plan.subscribe,
             tls: cfg.tls.as_ref(),
             max_message_size: cfg.max_message_size,
             max_frame_size: cfg.max_frame_size,
@@ -54,16 +51,16 @@ impl<'a> Dial<'a> {
 const HANDSHAKE_POLL: Duration = Duration::from_millis(1);
 
 /// Client TLS config over the platform root store, built once per source.
-pub(crate) fn native_roots() -> Result<Arc<rustls::ClientConfig>, WebSocketError> {
+pub(crate) fn native_roots() -> io::Result<Arc<rustls::ClientConfig>> {
     let loaded = rustls_native_certs::load_native_certs();
     if !loaded.errors.is_empty() {
         tracing::warn!(errors = ?loaded.errors, "platform root certificate loading errors");
     }
     if loaded.certs.is_empty() {
-        return Err(WebSocketError::NativeRoots(io::Error::new(
+        return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "no platform root certificates found",
-        )));
+        ));
     }
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(loaded.certs);

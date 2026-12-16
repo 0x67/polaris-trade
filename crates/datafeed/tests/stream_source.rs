@@ -260,7 +260,7 @@ mod broker {
         venue::NASDAQ,
     };
     use md_events::{Control, ControlKind, RecordFlags, rtype};
-    use md_pipeline::{BundledTzdb, StreamId};
+    use md_pipeline::BundledTzdb;
     use source_grpc::testing::ScriptedServer;
     use source_sequenced::testing::{Script, SubscribeLog};
     use source_websocket::testing::{Server, feed_server};
@@ -581,7 +581,7 @@ mod broker {
         });
         let source = SourceConfig::WebSocket {
             framing: Framing::Opaque,
-            channels: vec![channel(server.channel(StreamId(0), &[]).url)],
+            channels: vec![channel(server.url().to_string())],
             reconnect: reconnect(),
             idle_timeout: Duration::from_secs(5),
         };

@@ -1,7 +1,9 @@
 //! The source, its frame type and the per-channel link state.
 
 use std::{
+    borrow::Cow,
     io,
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -10,7 +12,7 @@ use md_pipeline::{IngestError, IngestFrame, IngestSource, StreamId};
 use tungstenite::{Error, Message};
 
 use crate::{
-    config::WebSocketConfig,
+    config::{ChannelConfig, Connect, ConnectAttempt, ConnectPlan, PlanError, WebSocketConfig},
     connect::{Dial, Socket, native_roots, open},
     error::WebSocketError,
 };
@@ -89,6 +91,8 @@ pub struct WebSocketSource {
     links: Vec<Link>,
     /// Per channel, the `venue_seq` of its next message. Starts at 1.
     next_seq: Vec<u64>,
+    /// Per channel, the `ConnectAttempt::index` of its next plan.
+    attempts: Vec<u64>,
     /// Reconnects since the caller last drained them.
     reconnects: Vec<Reconnect>,
     failed_reconnects: u64,
@@ -104,7 +108,10 @@ impl WebSocketSource {
     ///
     /// [`WebSocketError::NoChannels`] for an empty channel list,
     /// [`WebSocketError::DuplicateStream`] when two channels share a stream,
-    /// or [`WebSocketError::Connect`] for the first channel that fails.
+    /// [`WebSocketError::Plan`] for the first planner that fails,
+    /// [`WebSocketError::NativeRoots`] when a `wss://` URL meets no TLS config
+    /// and the platform root store gives no usable certificate, or
+    /// [`WebSocketError::Connect`] for the first channel that fails to connect.
     pub fn connect(mut config: WebSocketConfig) -> Result<Self, WebSocketError> {
         if config.channels.is_empty() {
             return Err(WebSocketError::NoChannels);
@@ -117,18 +124,19 @@ impl WebSocketSource {
                 return Err(WebSocketError::DuplicateStream(channel.stream));
             }
         }
-        if config.tls.is_none() && config.channels.iter().any(|c| c.url.starts_with("wss://")) {
-            config.tls = Some(native_roots()?);
-        }
         let mut links = Vec::with_capacity(config.channels.len());
         for channel in &config.channels {
-            let ws = open(&Dial::channel(channel, &config)).map_err(|source| {
-                WebSocketError::Connect {
-                    url: channel.url.clone(),
-                    source: Box::new(source),
-                }
+            let plan = resolve(channel, 0).map_err(|source| WebSocketError::Plan {
+                stream: channel.stream,
+                source,
             })?;
-            tracing::info!(url = %channel.url, stream = channel.stream.0, "websocket channel connected");
+            ensure_tls(&mut config.tls, &plan.url).map_err(WebSocketError::NativeRoots)?;
+            let ws =
+                open(&Dial::new(&plan, &config)).map_err(|source| WebSocketError::Connect {
+                    url: plan.url.clone(),
+                    source: Box::new(source),
+                })?;
+            tracing::info!(url = %plan.url, stream = channel.stream.0, "websocket channel connected");
             links.push(Link::Up {
                 ws: Box::new(ws),
                 failures: 0,
@@ -136,6 +144,7 @@ impl WebSocketSource {
         }
         Ok(WebSocketSource {
             next_seq: vec![1; links.len()],
+            attempts: vec![1; links.len()],
             reconnects: Vec::new(),
             failed_reconnects: 0,
             config,
@@ -158,7 +167,8 @@ impl WebSocketSource {
     }
 
     fn lose(&mut self, i: usize, failures: u32, err: &Error) {
-        tracing::warn!(url = %self.config.channels[i].url, %err, "websocket channel lost");
+        let stream = self.config.channels[i].stream;
+        tracing::warn!(stream = stream.0, %err, "websocket channel lost");
         self.links[i] = Link::Down {
             failures,
             retry_at: Instant::now() + self.backoff(failures),
@@ -171,9 +181,9 @@ impl WebSocketSource {
         let Link::Down { failures, retry_at } = self.links[i] else {
             return;
         };
-        let url = &self.config.channels[i].url;
+        let stream = self.config.channels[i].stream;
         if self.spent(failures) {
-            tracing::error!(%url, failures, "websocket channel gave up");
+            tracing::error!(stream = stream.0, failures, "websocket channel gave up");
             self.closed = true;
             return;
         }
@@ -181,9 +191,10 @@ impl WebSocketSource {
         if now < retry_at {
             return;
         }
-        match open(&Dial::channel(&self.config.channels[i], &self.config)) {
+        let index = self.attempts[i];
+        self.attempts[i] += 1;
+        match self.redial(i, index) {
             Ok(ws) => {
-                tracing::info!(%url, "websocket channel reconnected");
                 self.links[i] = Link::Up {
                     ws: Box::new(ws),
                     failures: failures + 1,
@@ -191,26 +202,38 @@ impl WebSocketSource {
                 // messages sent while the channel was down are lost, so the
                 // adapter must see a sequence gap before the next one
                 self.reconnects.push(Reconnect {
-                    stream: self.config.channels[i].stream,
+                    stream,
                     skipped_seq: self.next_seq[i],
                 });
                 self.next_seq[i] += 1;
             }
+            // a planner error, a root load error and a failed dial all
+            // count as one failed attempt
             Err(err) => {
                 self.failed_reconnects += 1;
                 let failures = failures + 1;
                 let delay = self.backoff(failures);
-                tracing::warn!(%url, %err, failures, retry_in = ?delay, "websocket reconnect failed");
+                tracing::warn!(stream = stream.0, %err, failures, retry_in = ?delay, "websocket reconnect failed");
                 self.links[i] = Link::Down {
                     failures,
                     retry_at: now + delay,
                 };
                 if self.spent(failures) {
-                    tracing::error!(%url, failures, "websocket channel gave up");
+                    tracing::error!(stream = stream.0, failures, "websocket channel gave up");
                     self.closed = true;
                 }
             }
         }
+    }
+
+    /// Plan attempt `index` of channel `i` and connect with it.
+    fn redial(&mut self, i: usize, index: u64) -> Result<Socket, PlanError> {
+        let channel = &self.config.channels[i];
+        let plan = resolve(channel, index)?;
+        ensure_tls(&mut self.config.tls, &plan.url)?;
+        let ws = open(&Dial::new(&plan, &self.config))?;
+        tracing::info!(url = %plan.url, stream = channel.stream.0, "websocket channel reconnected");
+        Ok(ws)
     }
 
     fn spent(&self, failures: u32) -> bool {
@@ -225,6 +248,29 @@ impl WebSocketSource {
             .saturating_mul(1 << failures.min(16))
             .min(self.config.backoff_max)
     }
+}
+
+/// The plan for one connect: borrowed for a fixed channel, built by the
+/// planner otherwise. The caller has counted the attempt.
+fn resolve(channel: &ChannelConfig, index: u64) -> Result<Cow<'_, ConnectPlan>, PlanError> {
+    match &channel.connect {
+        Connect::Fixed(plan) => Ok(Cow::Borrowed(plan)),
+        Connect::Planned(planner) => planner(ConnectAttempt {
+            stream: channel.stream,
+            index,
+        })
+        .map(Cow::Owned),
+    }
+}
+
+/// Loads the platform roots into `tls` the first time a `wss://` URL meets a
+/// source without a TLS config. A free function over the one field, so a plan
+/// borrowed from `config.channels` can stay alive across the call.
+fn ensure_tls(tls: &mut Option<Arc<rustls::ClientConfig>>, url: &str) -> io::Result<()> {
+    if tls.is_none() && url.starts_with("wss://") {
+        *tls = Some(native_roots()?);
+    }
+    Ok(())
 }
 
 /// Read up to `budget` data messages, numbering them from `next_seq`. `Err`
@@ -310,5 +356,26 @@ impl IngestSource for WebSocketSource {
             return Err(IngestError::Closed);
         }
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::ensure_tls;
+
+    #[test]
+    fn ensure_tls_loads_roots_once_for_wss() {
+        let mut tls = None;
+
+        ensure_tls(&mut tls, "ws://127.0.0.1:1/").expect("plain url");
+        assert!(tls.is_none());
+
+        ensure_tls(&mut tls, "wss://feed.example/").expect("platform roots");
+        let loaded = tls.clone().expect("roots loaded for wss");
+
+        ensure_tls(&mut tls, "wss://other.example/").expect("roots kept");
+        assert!(Arc::ptr_eq(&loaded, tls.as_ref().expect("roots kept")));
     }
 }

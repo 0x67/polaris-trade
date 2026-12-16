@@ -91,7 +91,7 @@ impl WebSocketLink {
     /// config and the platform root store gives no usable certificate.
     pub fn new(mut config: WebSocketLinkConfig) -> Result<Self, WebSocketError> {
         if config.tls.is_none() && config.url.starts_with("wss://") {
-            config.tls = Some(native_roots()?);
+            config.tls = Some(native_roots().map_err(WebSocketError::NativeRoots)?);
         }
         Ok(WebSocketLink {
             config,
