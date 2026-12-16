@@ -12,7 +12,7 @@ use md_pipeline::{
     ingest::testing::{IngestCase, ScenarioSpec, run_ingest_cases},
 };
 use source_websocket::{
-    ChannelConfig, Reconnect, SubscribeMessage, WebSocketConfig, WebSocketError, WebSocketFrame,
+    ChannelConfig, ClientMessage, Reconnect, WebSocketConfig, WebSocketError, WebSocketFrame,
     WebSocketSource,
     testing::{Server, text_frame},
 };
@@ -181,8 +181,8 @@ fn reconnect_replays_headers_and_subscribe(tls: bool) {
         seen
     });
     let mut config = server.config(&[
-        SubscribeMessage::Text("sub-a".to_string()),
-        SubscribeMessage::Binary(Bytes::from_static(&[0x00, 0x01, 0xff])),
+        ClientMessage::Text("sub-a".to_string()),
+        ClientMessage::Binary(Bytes::from_static(&[0x00, 0x01, 0xff])),
     ]);
     config.channels[0].headers = vec![("x-api-key".to_string(), "key-123".to_string())];
     config.reconnect_attempts = Some(3);
@@ -337,8 +337,8 @@ fn debug_output_hides_credentials() {
         stream: StreamId(0),
         headers: vec![("authorization".to_string(), "Bearer tok-123".to_string())],
         subscribe: vec![
-            SubscribeMessage::Text(r#"{"login":"pw-456"}"#.to_string()),
-            SubscribeMessage::Binary(Bytes::from_static(b"pw-789")),
+            ClientMessage::Text(r#"{"login":"pw-456"}"#.to_string()),
+            ClientMessage::Binary(Bytes::from_static(b"pw-789")),
         ],
     };
     let printed = format!("{:?}", WebSocketConfig::new(vec![channel]));

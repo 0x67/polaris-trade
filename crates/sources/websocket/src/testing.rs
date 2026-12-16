@@ -22,7 +22,7 @@ use tungstenite::{
     http::{HeaderMap, StatusCode},
 };
 
-use crate::{ChannelConfig, SubscribeMessage, WebSocketConfig};
+use crate::{ChannelConfig, ClientMessage, WebSocketConfig};
 
 trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
@@ -251,7 +251,7 @@ impl<T: Send + 'static> Server<T> {
 
     /// One channel on stream 0 that gives up on the first lost connection.
     #[must_use]
-    pub fn config(&self, subscribe: &[SubscribeMessage]) -> WebSocketConfig {
+    pub fn config(&self, subscribe: &[ClientMessage]) -> WebSocketConfig {
         let mut config = WebSocketConfig::new(vec![self.channel(StreamId(0), subscribe)]);
         config.tls.clone_from(&self.tls);
         config.reconnect_attempts = Some(0);
@@ -260,7 +260,7 @@ impl<T: Send + 'static> Server<T> {
 
     /// A channel to this server for `stream`.
     #[must_use]
-    pub fn channel(&self, stream: StreamId, subscribe: &[SubscribeMessage]) -> ChannelConfig {
+    pub fn channel(&self, stream: StreamId, subscribe: &[ClientMessage]) -> ChannelConfig {
         ChannelConfig {
             url: self.url.clone(),
             stream,

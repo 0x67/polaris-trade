@@ -11,7 +11,7 @@ use source_sequenced::{
 use tungstenite::{Error, Message};
 
 use crate::{
-    config::SubscribeMessage,
+    config::ClientMessage,
     connect::{Dial, Socket, native_roots, open},
     error::WebSocketError,
 };
@@ -115,9 +115,7 @@ impl SequencedLink for WebSocketLink {
         let request = SubscribeRequest {
             cursors: cursors.to_vec(),
         };
-        let subscribe = [SubscribeMessage::Binary(Bytes::from(
-            request.encode_to_vec(),
-        ))];
+        let subscribe = [ClientMessage::Binary(Bytes::from(request.encode_to_vec()))];
         let config = &self.config;
         let dial = Dial {
             url: &config.url,

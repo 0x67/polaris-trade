@@ -8,18 +8,18 @@ use md_pipeline::StreamId;
 /// One message a channel sends after the upgrade. `Debug` prints the length
 /// only, since a login message can hold credentials.
 #[derive(Clone, PartialEq, Eq)]
-pub enum SubscribeMessage {
+pub enum ClientMessage {
     /// Sent as a text message.
     Text(String),
     /// Sent as a binary message.
     Binary(Bytes),
 }
 
-impl fmt::Debug for SubscribeMessage {
+impl fmt::Debug for ClientMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SubscribeMessage::Text(text) => write!(f, "Text({} bytes)", text.len()),
-            SubscribeMessage::Binary(bytes) => write!(f, "Binary({} bytes)", bytes.len()),
+            ClientMessage::Text(text) => write!(f, "Text({} bytes)", text.len()),
+            ClientMessage::Binary(bytes) => write!(f, "Binary({} bytes)", bytes.len()),
         }
     }
 }
@@ -37,7 +37,7 @@ pub struct ChannelConfig {
     /// Request headers sent on the upgrade request, as name and value.
     pub headers: Vec<(String, String)>,
     /// Messages sent in order after the upgrade, replayed on reconnect.
-    pub subscribe: Vec<SubscribeMessage>,
+    pub subscribe: Vec<ClientMessage>,
 }
 
 impl fmt::Debug for ChannelConfig {
