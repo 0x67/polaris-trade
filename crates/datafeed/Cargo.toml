@@ -167,6 +167,8 @@ md-pipeline = { workspace = true, features = ["testing"] }
 source-sequenced = { workspace = true, features = ["testing"] }
 source-grpc = { workspace = true, features = ["testing"] }
 source-websocket = { workspace = true, features = ["sequenced", "testing"] }
+# the payloads a host source adds in tests/stream_source.rs
+bytes = { workspace = true }
 orderbook-engine = { workspace = true, features = ["testing"] }
 flate2 = { workspace = true }
 sha2 = { workspace = true }

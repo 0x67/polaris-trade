@@ -247,29 +247,40 @@ fn capture_starts_a_new_part_at_each_reset() {
 mod broker {
     use std::{
         collections::BTreeMap,
+        fs,
+        path::{Path, PathBuf},
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
         },
-        time::{Duration, Instant},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
+    use bytes::Bytes;
     use datafeed::{
         FeedSession,
-        config::{Framing, ReconnectConfig, SourceConfig, WebSocketChannel},
+        config::{Framing, ReconnectConfig, SourceConfig, TapConfig, WebSocketChannel},
+        stream::{Loss, StreamSource},
         venue::NASDAQ,
     };
     use md_events::{Control, ControlKind, RecordFlags, rtype};
-    use md_pipeline::BundledTzdb;
+    use md_pipeline::{BundledTzdb, IngestError, IngestFrame, IngestSource, StreamId};
+    use md_replay::CaptureReplay;
     use source_grpc::testing::ScriptedServer;
     use source_sequenced::testing::{Script, SubscribeLog};
-    use source_websocket::testing::{Server, feed_server};
+    use source_websocket::{
+        WebSocketConfig, WebSocketFrame, WebSocketSource,
+        testing::{Server, feed_server},
+    };
 
     use super::{
         first,
-        support::stream::{
-            Collect, Published, SESSION, data, image, message, message_count, replay, run,
-            take_controls,
+        support::{
+            capture_tree::{assert_manifests_verify, output_tree},
+            stream::{
+                Collect, Published, SESSION, data, image, message, message_count, replay,
+                replay_capture, run, take_controls,
+            },
         },
     };
 
@@ -588,5 +599,219 @@ mod broker {
         let run = run_source(source, total as u64, SubscribeLog::default());
         assert!(run.controls.is_empty());
         assert_eq!(run.records, run.replay(&all()));
+    }
+
+    /// A source a host builds over a `WebSocketSource`, as one that fetches
+    /// part of the feed over HTTP would: its own frames go into the inner
+    /// source's batch, and the inner reconnects become its losses.
+    struct HostWrapper {
+        inner: WebSocketSource,
+        /// Frames to add once the inner source has delivered `after` frames.
+        added: Vec<WebSocketFrame>,
+        after: usize,
+        delivered: usize,
+        losses: Vec<Loss>,
+    }
+
+    impl HostWrapper {
+        fn new(config: WebSocketConfig, added: Vec<WebSocketFrame>, after: usize) -> Self {
+            Self {
+                inner: WebSocketSource::connect(config).expect("connect"),
+                added,
+                after,
+                delivered: 0,
+                losses: Vec::new(),
+            }
+        }
+    }
+
+    impl IngestSource for HostWrapper {
+        type Frame = WebSocketFrame;
+
+        fn recv_batch(
+            &mut self,
+            out: &mut Vec<WebSocketFrame>,
+            max: usize,
+        ) -> Result<usize, IngestError> {
+            let read = self.inner.recv_batch(out, max)?;
+            StreamSource::drain_losses(&mut self.inner, &mut self.losses);
+            self.delivered += read;
+
+            let mut added = 0;
+            if self.delivered >= self.after {
+                added = self.added.len().min(max - read);
+                out.extend(self.added.drain(..added));
+            }
+            Ok(read + added)
+        }
+    }
+
+    impl StreamSource for HostWrapper {
+        fn drain_losses(&mut self, out: &mut Vec<Loss>) {
+            out.append(&mut self.losses);
+        }
+
+        fn failed_reconnects(&self) -> u64 {
+            StreamSource::failed_reconnects(&self.inner)
+        }
+    }
+
+    fn now_ns() -> u64 {
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after the epoch");
+        u64::try_from(since.as_nanos()).expect("time fits in u64")
+    }
+
+    fn capture_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "datafeed_stream_source_{name}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// Runs a capturing session over `source` until it has fed `frames`
+    /// frames, then stops it. Returns what it published and its one capture
+    /// part.
+    fn run_host(source: HostWrapper, frames: u64, dir: &Path) -> (Vec<Published>, PathBuf) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let sink = Collect::default();
+        let mut session = FeedSession::builder(&NASDAQ, SourceConfig::Host)
+            .venue_id(super::VENUE_ID)
+            .taps(TapConfig {
+                raw_dir: Some(dir.to_path_buf()),
+                ..TapConfig::default()
+            })
+            .stop(Arc::clone(&stop))
+            .build_with_source(source, sink.clone())
+            .expect("a host source builds");
+        let deadline = Instant::now() + DEADLINE;
+        while session.stats().frames < frames {
+            assert!(
+                Instant::now() < deadline,
+                "fed {} of {frames} frames",
+                session.stats().frames
+            );
+            session.poll().expect("the host source runs");
+        }
+        stop.store(true, Ordering::Relaxed);
+        run(session);
+
+        assert_eq!(assert_manifests_verify(dir), 1, "one capture part");
+        let [(part, _)] = &output_tree(dir)
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".mdc1.zst"))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one capture part expected");
+        };
+        (sink.take(), dir.join(part))
+    }
+
+    /// Every row of the capture at `path`, as its stream and payload.
+    fn captured(path: &Path) -> Vec<(StreamId, Vec<u8>)> {
+        let mut source = CaptureReplay::from_reader(fs::File::open(path).expect("open capture"))
+            .expect("the capture decodes");
+        let mut frames = Vec::new();
+        while source.recv_batch(&mut frames, usize::MAX) != Err(IngestError::Closed) {}
+        frames
+            .iter()
+            .map(|frame| (frame.stream(), frame.payload().to_vec()))
+            .collect()
+    }
+
+    // The server sends all but the fixture's last two messages. The host then
+    // adds an empty frame and those two messages on the same stream, numbered
+    // on from the source's counter, as it would add a fetched response. The
+    // session taps and feeds them like the socket's frames, so the capture
+    // replays to what it published.
+    #[test]
+    fn host_wrapper_frames_reach_the_capture_and_replay_like_socket_frames() {
+        let total = message_count();
+        let socket = total - 2;
+        let server = Server::start(false, 1, move |_, conn| {
+            for n in 1..=socket {
+                conn.send_binary(&message(n));
+            }
+            conn.hold();
+        });
+        let mut payloads = vec![Vec::new(), message(total - 1), message(total)];
+        let added = payloads
+            .iter()
+            .zip(socket as u64 + 1..)
+            .map(|(payload, seq)| {
+                WebSocketFrame::new(Bytes::from(payload.clone()), now_ns(), StreamId(0), seq)
+            })
+            .collect();
+        let source = HostWrapper::new(server.config(&[]), added, socket);
+        let dir = capture_dir("host_frames");
+
+        let (mut published, part) = run_host(source, total as u64 + 1, &dir);
+        let rows = captured(&part);
+        let replayed = replay_capture(&part);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(take_controls(&mut published).is_empty());
+        let expected: Vec<(StreamId, Vec<u8>)> = (1..=socket)
+            .map(message)
+            .chain(payloads.drain(..))
+            .map(|payload| (StreamId(0), payload))
+            .collect();
+        assert_eq!(rows, expected);
+        assert!(
+            published
+                .iter()
+                .any(|rec| rec.header.venue_seq > socket as u64 + 1),
+            "the added messages publish records"
+        );
+        assert_eq!(published, replayed);
+    }
+
+    // Connection 0 sends messages 1 to 3 and drops, and connection 1 sends 4
+    // to 6 numbered from 5. The wrapper hands the inner reconnect on as its
+    // loss, so the gap record comes before the new connection's records, and
+    // the capture keeps one part since nothing asked for a rebuild.
+    #[test]
+    fn host_wrapper_publishes_inner_reconnect_as_a_loss() {
+        let server = Server::start(false, 2, |index, conn| {
+            let numbers = if index == 0 { 1..=3 } else { 4..=6 };
+            for n in numbers {
+                conn.send_binary(&message(n));
+            }
+            if index == 1 {
+                conn.hold();
+            }
+        });
+        let mut config = server.config(&[]);
+        config.reconnect_attempts = Some(3);
+        config.backoff_initial = Duration::from_millis(1);
+        let source = HostWrapper::new(config, Vec::new(), 0);
+        let dir = capture_dir("host_loss");
+
+        let (mut published, _) = run_host(source, 6, &dir);
+        let _ = fs::remove_dir_all(&dir);
+
+        let control_streams: Vec<StreamId> = published
+            .iter()
+            .filter(|rec| rec.header.rtype == rtype::CONTROL)
+            .map(|rec| rec.stream)
+            .collect();
+        let controls = take_controls(&mut published);
+        let [(at, control)] = controls[..] else {
+            panic!("one control record expected, got {}", controls.len());
+        };
+        assert_eq!(control_streams, [StreamId(0)]);
+        assert_eq!(
+            (control.kind, control.hdr.venue_seq, control.aux),
+            (ControlKind::GapDetected, 4, 0)
+        );
+        let reconnected = published
+            .iter()
+            .position(|rec| rec.header.venue_seq > 4)
+            .expect("records from the new connection");
+        assert_eq!(at, reconnected);
+        assert!(published[..at].iter().all(|rec| rec.header.venue_seq < 4));
     }
 }

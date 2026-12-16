@@ -34,6 +34,18 @@ pub struct WebSocketFrame {
 }
 
 impl WebSocketFrame {
+    /// A frame a host source adds beside the ones the source reads, such as a
+    /// response fetched over HTTP.
+    #[inline]
+    pub fn new(payload: Bytes, ts_recv: u64, stream: StreamId, venue_seq: u64) -> Self {
+        Self {
+            payload,
+            ts_recv,
+            stream,
+            venue_seq,
+        }
+    }
+
     /// Take the payload without a copy, to keep it past the frame.
     #[inline]
     pub fn into_payload(self) -> Bytes {

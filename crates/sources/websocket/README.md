@@ -55,8 +55,11 @@ let planner: ConnectPlanner = Arc::new(move |attempt| {
 let channel = ChannelConfig {
     stream: StreamId(0),
     connect: Connect::Planned(planner),
+    keepalive: None,
 };
 ```
+
+A host can wrap the source in one of its own to add frames that don't come from the socket, such as a response fetched over HTTP. `WebSocketFrame::new(payload, ts_recv, stream, venue_seq)` builds such a frame, and the wrapper pushes it into the batch the inner source fills. Each call reads the live channels before it retries the lost ones, so a wrapper that calls `drain_reconnects` after every inner `recv_batch` sees a reconnect before any frame of the new connection.
 
 ## Testing
 

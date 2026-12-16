@@ -316,6 +316,56 @@ fn reconnect_skips_one_sequence_number() {
     );
 }
 
+// A host source that adds a frame marking the reconnect relies on this order:
+// the reconnect is drained before the new connection's first frame arrives.
+#[test]
+fn reconnect_is_drained_before_any_frame_of_the_new_connection() {
+    let server = Server::start(false, 2, |index, conn| {
+        if index == 0 {
+            conn.send_text("a");
+        } else {
+            conn.send_text("b");
+            conn.hold();
+        }
+    });
+    let mut config = server.config(&[]);
+    config.reconnect_attempts = Some(3);
+    config.backoff_initial = Duration::from_millis(1);
+    let mut src = WebSocketSource::connect(config).expect("connect");
+
+    // each batch's payloads, with the reconnects drained right after it
+    let mut batches: Vec<(Vec<String>, usize)> = Vec::new();
+    let start = Instant::now();
+    while !batches
+        .iter()
+        .any(|(payloads, _)| payloads.iter().any(|p| p == "b"))
+    {
+        let mut batch = Vec::new();
+        src.recv_batch(&mut batch, 8).expect("source open");
+        let mut reconnects = Vec::new();
+        src.drain_reconnects(&mut reconnects);
+        batches.push((payloads(&batch), reconnects.len()));
+        assert!(
+            start.elapsed() < DEADLINE,
+            "no frame from the new connection"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    let drained = batches
+        .iter()
+        .position(|(_, reconnects)| *reconnects > 0)
+        .expect("the reconnect is drained");
+    assert!(drained < batches.len() - 1, "{batches:?}");
+    assert_eq!(
+        batches
+            .iter()
+            .map(|(_, reconnects)| reconnects)
+            .sum::<usize>(),
+        1
+    );
+}
+
 #[test]
 fn no_attempt_limit_keeps_retrying() {
     // the one connection drops at once and every reconnect meets a closed
