@@ -14,11 +14,13 @@ use crate::{
     config::ClientMessage,
     connect::{Dial, Socket, native_roots, open},
     error::WebSocketError,
+    redact::RedactedUrl,
 };
 
 /// Settings of a [`WebSocketLink`].
 ///
-/// `Debug` prints header names only, since header values can hold credentials.
+/// `Debug` prints the URL without its userinfo, query and fragment, and header
+/// names only, since any of those can hold credentials.
 #[derive(Clone)]
 pub struct WebSocketLinkConfig {
     /// `ws://` or `wss://` URL of the feed server.
@@ -56,7 +58,7 @@ impl fmt::Debug for WebSocketLinkConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let header_names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
         f.debug_struct("WebSocketLinkConfig")
-            .field("url", &self.url)
+            .field("url", &format_args!("{}", RedactedUrl(&self.url)))
             .field("headers", &header_names)
             .field("tls", &self.tls.is_some())
             .field("max_message_size", &self.max_message_size)
@@ -127,7 +129,7 @@ impl SequencedLink for WebSocketLink {
             connect_timeout: config.connect_timeout,
         };
         let ws = open(&dial).map_err(|err| LinkError::Transport(Box::new(err)))?;
-        tracing::info!(url = %config.url, "feed websocket connected");
+        tracing::info!(url = %RedactedUrl(&config.url), "feed websocket connected");
         self.ws = Some(ws);
         Ok(())
     }
@@ -170,7 +172,7 @@ impl SequencedLink for WebSocketLink {
             };
             if !self.undecodable_logged {
                 self.undecodable_logged = true;
-                tracing::warn!(url = %self.config.url, error = %undecodable, "feed message did not decode and was dropped");
+                tracing::warn!(url = %RedactedUrl(&self.config.url), error = %undecodable, "feed message did not decode and was dropped");
             }
         };
         if replies {

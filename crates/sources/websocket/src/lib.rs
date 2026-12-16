@@ -41,6 +41,7 @@
 mod config;
 mod connect;
 mod error;
+mod redact;
 #[cfg(feature = "sequenced")]
 mod sequenced;
 mod source;

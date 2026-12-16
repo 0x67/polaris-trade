@@ -5,6 +5,8 @@ use std::{fmt, sync::Arc, time::Duration};
 use bytes::Bytes;
 use md_pipeline::StreamId;
 
+use crate::redact::RedactedUrl;
+
 /// One message a channel sends after the upgrade. `Debug` prints the length
 /// only, since a login message can hold credentials.
 #[derive(Clone, PartialEq, Eq)]
@@ -27,8 +29,8 @@ impl fmt::Debug for ClientMessage {
 /// What one connect sends: the URL, the upgrade headers and the subscribe
 /// messages, in order.
 ///
-/// `Debug` prints header names and message lengths only, since header values
-/// and a login message can hold credentials.
+/// `Debug` prints the URL without its userinfo, query and fragment, header
+/// names and message lengths only, since any of those can hold credentials.
 #[derive(Clone)]
 pub struct ConnectPlan {
     /// `ws://` or `wss://` URL.
@@ -43,7 +45,7 @@ impl fmt::Debug for ConnectPlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let header_names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
         f.debug_struct("ConnectPlan")
-            .field("url", &self.url)
+            .field("url", &format_args!("{}", RedactedUrl(&self.url)))
             .field("headers", &header_names)
             .field("subscribe", &self.subscribe)
             .finish()

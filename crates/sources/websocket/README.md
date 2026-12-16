@@ -34,7 +34,7 @@ A lost connection reconnects inside `recv_batch`: the call polls the live channe
 | `reconnect_attempts` | `None` retries until the source is dropped. `Some(n)` ends the source with `IngestError::Closed` after `n` failed attempts in a row on one channel. A reconnect that closes before delivering a message counts as failed. |
 | `backoff_initial`, `backoff_max` | Wait after the first failure, doubling up to the maximum. |
 
-`WebSocketLinkConfig::new(url)` has the same TLS, size and connect fields and its own `headers`; reconnect and backoff belong to the `SequencedSource`. `Debug` prints header names without their values and a plan's subscribe messages as lengths, since either can hold credentials.
+`WebSocketLinkConfig::new(url)` has the same TLS, size and connect fields and its own `headers`; reconnect and backoff belong to the `SequencedSource`. `Debug`, logs and errors print a URL as its scheme, host, port and path, without the userinfo, query and fragment. `Debug` also prints header names without their values and a plan's subscribe messages as lengths, since any of these can hold credentials.
 
 A feed whose login token expires, or whose URL counts reconnects, takes a planned channel. The source calls the planner on the polling thread right before each connect with a `ConnectAttempt`: the stream and an index that starts at 0 and rises with every attempt, failed ones included. The planner builds the plan from memory, without I/O. An error fails `connect` on the first attempt and counts as a failed attempt on a reconnect.
 

@@ -31,7 +31,7 @@ pub enum WebSocketError {
     /// The first connect, TLS handshake, upgrade or subscribe of a channel failed.
     #[error("websocket connect to {url} failed")]
     Connect {
-        /// Channel URL as configured.
+        /// Channel URL without its userinfo, query and fragment.
         url: String,
         /// Underlying connect or handshake error.
         #[source]

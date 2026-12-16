@@ -1,5 +1,7 @@
 //! `WebSocketSource` against a local scripted server, plain and over TLS.
 
+pub mod support;
+
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -16,6 +18,7 @@ use source_websocket::{
     WebSocketConfig, WebSocketError, WebSocketFrame, WebSocketSource,
     testing::{Conn, Server, text_frame},
 };
+use support::{assert_no_secret, capture, event};
 use tungstenite::Message;
 
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -406,10 +409,10 @@ fn channels_sharing_a_stream_are_refused() {
 
 #[test]
 fn debug_output_hides_credentials() {
-    let channel = ChannelConfig {
+    let fixed = ChannelConfig {
         stream: StreamId(0),
         connect: Connect::Fixed(ConnectPlan {
-            url: "wss://feed.example/".to_string(),
+            url: "wss://feed.example/feed?token=tok-000".to_string(),
             headers: vec![("authorization".to_string(), "Bearer tok-123".to_string())],
             subscribe: vec![
                 ClientMessage::Text(r#"{"login":"pw-456"}"#.to_string()),
@@ -417,9 +420,20 @@ fn debug_output_hides_credentials() {
             ],
         }),
     };
-    let printed = format!("{:?}", WebSocketConfig::new(vec![channel]));
-    assert!(printed.contains("authorization"), "{printed}");
-    for secret in ["tok-123", "pw-456", "pw-789"] {
+    let captured = "pw-planner".to_string();
+    let planned = ChannelConfig {
+        stream: StreamId(1),
+        connect: Connect::Planned(Arc::new(move |_| {
+            Err(format!("no plan for {captured}").into())
+        })),
+    };
+
+    let printed = format!("{:?}", WebSocketConfig::new(vec![fixed, planned]));
+
+    for shown in ["feed.example/feed", "authorization", "Planned"] {
+        assert!(printed.contains(shown), "{shown} missing from {printed}");
+    }
+    for secret in ["tok-000", "tok-123", "pw-456", "pw-789", "pw-planner"] {
         assert!(!printed.contains(secret), "{secret} in {printed}");
     }
 }
@@ -662,4 +676,76 @@ fn planner_error_on_first_connect_fails_connect() {
         result.err()
     );
     assert_eq!(indexes(&log), [(StreamId(5), 0)]);
+}
+
+#[test]
+fn urls_reach_logs_errors_and_debug_without_secrets() {
+    let secrets = ["SECRET_Q", "SECRET_H", "SECRET_S"];
+    let server = Server::start(false, 2, plan_script);
+    let base = server.url().to_string();
+    let planner: ConnectPlanner = Arc::new(move |attempt: ConnectAttempt| {
+        if attempt.index == 1 {
+            return Err("token not ready".into());
+        }
+        Ok(ConnectPlan {
+            url: format!("{base}feed?token=SECRET_Q"),
+            headers: vec![("authorization".to_string(), "SECRET_H".to_string())],
+            subscribe: vec![ClientMessage::Text("SECRET_S".to_string())],
+        })
+    });
+    let mut config = server.config(&[]);
+    config.channels[0] = ChannelConfig {
+        stream: StreamId(7),
+        connect: Connect::Planned(planner),
+    };
+    config.reconnect_attempts = Some(5);
+    config.backoff_initial = Duration::from_millis(1);
+
+    let (frames, events) = capture(|| {
+        let mut src = WebSocketSource::connect(config).expect("connect");
+        collect(&mut src, 2)
+    });
+    server.join();
+
+    assert_eq!(payloads(&frames), ["msg 0", "msg 1"]);
+    assert_no_secret(&events, &secrets);
+    for message in [
+        "websocket channel connected",
+        "websocket channel reconnected",
+    ] {
+        let url = event(&events, message).field("url").expect("url field");
+        assert!(
+            url.contains("127.0.0.1") && url.contains("/feed"),
+            "{message}: {url}"
+        );
+    }
+    let failed = event(&events, "websocket reconnect failed");
+    assert_eq!(failed.field("stream"), Some("7"));
+    assert!(
+        failed
+            .field("err")
+            .is_some_and(|err| err.contains("token not ready")),
+        "{failed:?}"
+    );
+
+    // a closed port: the error names the path but not the token
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("free port")
+        .port();
+    let refused = WebSocketConfig::new(vec![ChannelConfig {
+        stream: StreamId(0),
+        connect: Connect::Fixed(ConnectPlan {
+            url: format!("ws://127.0.0.1:{port}/feed?token=SECRET_Q"),
+            headers: Vec::new(),
+            subscribe: Vec::new(),
+        }),
+    }]);
+    let err = WebSocketSource::connect(refused)
+        .err()
+        .expect("closed port");
+    for printed in [err.to_string(), format!("{err:?}")] {
+        assert!(printed.contains("/feed"), "{printed}");
+        assert!(!printed.contains("SECRET_Q"), "{printed}");
+    }
 }
