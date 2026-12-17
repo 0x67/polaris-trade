@@ -53,9 +53,9 @@ pub enum MetricsExporterConfig {
         #[serde(default)]
         grpc: bool,
         /// Request headers for a collector that wants a credential: header
-        /// name to the name of the environment variable holding its value.
-        /// The value is read at start, so no secret sits in the config file,
-        /// and a variable that is not set fails the start.
+        /// name to the name of the secret holding its value. The value is read
+        /// at start through `polaris_credentials::lookup`, so no secret sits in
+        /// the config file, and a secret no source has fails the start.
         #[serde(default)]
         header_env: BTreeMap<String, String>,
         /// Resource attributes stamped on every exported metric and log

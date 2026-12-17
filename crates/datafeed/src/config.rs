@@ -152,7 +152,7 @@ pub enum SourceConfig {
     Grpc {
         /// `http://` or `https://` URL of the `polaris.feed.v1.Feed` server.
         endpoint: String,
-        /// Metadata key to the environment variable that holds its value.
+        /// Metadata key to the name of the secret that holds its value.
         #[serde(default)]
         metadata_env: BTreeMap<String, String>,
         #[serde(default)]
@@ -166,8 +166,8 @@ pub enum SourceConfig {
     GrpcListen {
         /// Address to listen on. An address off loopback needs `token_env`.
         bind: SocketAddr,
-        /// Environment variable that holds the `authorization` value every
-        /// call must carry, such as `Bearer <secret>`.
+        /// Name of the secret that holds the `authorization` value every call
+        /// must carry, such as `Bearer <secret>`.
         #[serde(default)]
         token_env: Option<String>,
         /// Serve TLS; absent serves plaintext.
@@ -285,7 +285,7 @@ pub enum Framing {
 pub struct WebSocketChannel {
     /// `ws://` or `wss://` URL.
     pub url: String,
-    /// Header name to the environment variable that holds its value.
+    /// Header name to the name of the secret that holds its value.
     #[serde(default)]
     pub header_env: BTreeMap<String, String>,
     /// Opaque framing only: messages sent after every connect.
@@ -299,8 +299,8 @@ pub struct WebSocketChannel {
 pub enum SubscribeMessage {
     /// Sent as text, as written.
     Text(String),
-    /// Sent as text: the whole value of the named environment variable, for
-    /// a login message that holds a credential.
+    /// Sent as text: the whole value of the named secret, for a login message
+    /// that holds a credential.
     TextEnv(String),
     /// Sent as binary: the bytes this hex string spells.
     BinaryHex(String),

@@ -148,7 +148,7 @@ mod websocket {
             .insert("authorization".to_string(), var.to_string());
         let err = build_error(websocket(Framing::Opaque, vec![with_header]));
         // `NotFound`, or on a macOS host whose Keychain can't be read
-        // `Keychain`; both name the variable
+        // `Keychain`; both name the secret
         assert!(
             matches!(&err, FeedError::Config(ConfigError::Secret(_)))
                 && err.to_string().contains(var),

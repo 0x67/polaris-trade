@@ -15,7 +15,13 @@ default = []
 # tokio runtime for its background tasks and the metrics gate. Off, the crate
 # is the config types, so a binary parses an `observability` block in
 # every build and refuses it at start when it cannot honor it.
-install = ["dep:observability", "dep:tokio", "dep:transport-core", "dep:thiserror"]
+install = [
+  "dep:observability",
+  "dep:tokio",
+  "dep:transport-core",
+  "dep:thiserror",
+  "dep:polaris-credentials",
+]
 
 [dependencies]
 serde = { workspace = true }
@@ -30,6 +36,8 @@ tokio = { workspace = true, optional = true, features = ["rt-multi-thread"] }
 # the metrics gate every polaris crate reads, turned on after the install
 transport-core = { workspace = true, optional = true, features = ["observability"] }
 thiserror = { workspace = true, optional = true }
+# the OTLP header values, read by name at install
+polaris-credentials = { workspace = true, optional = true }
 
 [lints]
 workspace = true
