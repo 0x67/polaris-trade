@@ -94,11 +94,12 @@ pub enum KeychainFailure {
         /// The tool's exit status.
         exit: i32,
     },
-    /// The tool failed with an exit status the crate doesn't classify.
-    #[error("security exited with {exit}")]
+    /// The tool failed with an exit status the crate doesn't classify, or
+    /// was ended by a signal.
+    #[error("security failed: {}", exit_text(*exit))]
     Exit {
-        /// The tool's exit status.
-        exit: i32,
+        /// The tool's exit status, `None` when a signal ended it.
+        exit: Option<i32>,
     },
     /// The tool could not be started.
     #[error("security could not be run: {kind}")]
@@ -114,6 +115,9 @@ pub enum KeychainFailure {
         /// The longest value accepted.
         limit: usize,
     },
+    /// The tool's `password:` line is in a form the crate doesn't read.
+    #[error("security printed the password in an unknown form")]
+    UnknownFormat,
     /// The value read back after a write differs from the value written.
     #[error("the value read back differs from the value written")]
     ReadBack,
@@ -154,4 +158,11 @@ pub enum RenewError {
         /// The field's label.
         label: &'static str,
     },
+}
+
+fn exit_text(exit: Option<i32>) -> String {
+    exit.map_or_else(
+        || "ended by a signal".to_owned(),
+        |code| format!("exit status {code}"),
+    )
 }
