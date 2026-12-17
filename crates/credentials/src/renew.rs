@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::{Field, Fields, RenewError};
+use crate::{Field, Fields, RenewError, schedule::Trigger};
 
 /// A provider's renewal call: a refresh, or a login that may wait for a 2FA
 /// prompt.
@@ -49,24 +49,23 @@ pub struct Attempt<'a> {
     credential: &'a str,
     statics: &'a Fields,
     tokens: Option<&'a Fields>,
+    trigger: Trigger,
     clock: &'a mut dyn Clock,
 }
 
 impl<'a> Attempt<'a> {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the renewal builds one for each call")
-    )]
     pub(crate) fn new(
         credential: &'a str,
         statics: &'a Fields,
         tokens: Option<&'a Fields>,
+        trigger: Trigger,
         clock: &'a mut dyn Clock,
     ) -> Self {
         Self {
             credential,
             statics,
             tokens,
+            trigger,
             clock,
         }
     }
@@ -96,6 +95,15 @@ impl<'a> Attempt<'a> {
     /// prompt.
     pub fn sleep(&mut self, duration: Duration) {
         self.clock.sleep(duration);
+    }
+
+    /// Why the renewal is due.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the refresh-or-login helper reads it")
+    )]
+    pub(crate) fn trigger(&self) -> Trigger {
+        self.trigger
     }
 }
 

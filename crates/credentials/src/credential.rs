@@ -59,6 +59,17 @@ impl Fields {
             .filter_map(|field| field.expires)
             .min()
     }
+
+    /// These fields over `base`: a label in both keeps this field, and a label
+    /// only in `base` keeps that one.
+    pub(crate) fn merged_over(mut self, base: &Fields) -> Fields {
+        for (label, field) in &base.by_label {
+            self.by_label
+                .entry(label.clone())
+                .or_insert_with(|| field.clone());
+        }
+        self
+    }
 }
 
 /// What a host declares for one renewable login.
@@ -87,12 +98,11 @@ pub struct StaticField {
 
 /// A renewable credential as loaded at start: its static fields and the token
 /// fields its store had.
-#[expect(dead_code, reason = "the renewal takes the loaded credential apart")]
 pub struct Credential<S> {
-    config: CredentialConfig,
-    statics: Arc<Fields>,
-    tokens: Option<Fields>,
-    store: S,
+    pub(crate) config: CredentialConfig,
+    pub(crate) statics: Arc<Fields>,
+    pub(crate) tokens: Option<Fields>,
+    pub(crate) store: S,
 }
 
 impl<S: TokenStore> Credential<S> {

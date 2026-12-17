@@ -27,12 +27,23 @@ struct Shared {
     published: Condvar,
 }
 
+#[derive(Clone)]
 pub(crate) enum TokenState {
     /// No token yet: the first login hasn't succeeded.
     Missing,
     Valid(Tokens),
     /// A reader reported that the provider refused these tokens.
     Refused(Tokens),
+}
+
+impl TokenState {
+    /// The published tokens, refused or not.
+    pub(crate) fn tokens(&self) -> Option<&Tokens> {
+        match self {
+            Self::Missing => None,
+            Self::Valid(tokens) | Self::Refused(tokens) => Some(tokens),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -75,13 +86,6 @@ pub enum WaitOutcome {
 impl CredentialHandle {
     /// A handle with `statics` and no token yet, so reads fail with
     /// `LoginInProgress` until the first publish.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the renewal builds the handle of a loaded credential"
-        )
-    )]
     pub(crate) fn new(name: String, statics: Arc<Fields>) -> Self {
         let shared = Shared {
             name,
@@ -156,17 +160,10 @@ impl CredentialHandle {
 
     /// Replaces the token fields with `tokens`, published at `at`, one
     /// generation on, and wakes every `wait_ready`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the renewal publishes each login and refresh")
-    )]
     pub(crate) fn publish(&self, tokens: Fields, at: SystemTime) {
         {
             let mut state = self.state();
-            let generation = match &*state {
-                TokenState::Missing => 1,
-                TokenState::Valid(current) | TokenState::Refused(current) => current.generation + 1,
-            };
+            let generation = state.tokens().map_or(1, |current| current.generation + 1);
             *state = TokenState::Valid(Tokens {
                 fields: Arc::new(tokens),
                 generation,
@@ -174,6 +171,11 @@ impl CredentialHandle {
             });
         }
         self.shared.published.notify_all();
+    }
+
+    /// A copy of the token state, for the renewal's checks.
+    pub(crate) fn snapshot(&self) -> TokenState {
+        self.state().clone()
     }
 
     /// The state, also after a panic in another holder: every write replaces

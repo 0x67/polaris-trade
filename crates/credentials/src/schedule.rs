@@ -141,14 +141,10 @@ impl Schedule {
         at: SystemTime,
         timing: &Timing,
     ) -> SystemTime {
-        let backoff = match error {
-            RenewError::Request { .. }
-            | RenewError::RefreshRefused
-            | RenewError::MissingField { .. } => timing.retry,
-            RenewError::LoginRefused
-            | RenewError::ApprovalRefused
-            | RenewError::ApprovalUnanswered { .. }
-            | RenewError::SessionReplaced => timing.after_prompt,
+        let backoff = if after_prompt(error) {
+            timing.after_prompt
+        } else {
+            timing.retry
         };
         let previous = match self.status {
             Status::Waiting => Duration::ZERO,
@@ -162,6 +158,20 @@ impl Schedule {
         let retry_at = at + wait;
         self.status = Status::Backoff { retry_at, wait };
         retry_at
+    }
+}
+
+/// Whether `error` failed a login or its 2FA prompt, which waits from the
+/// longer minimum and always logs at `error`.
+pub(crate) fn after_prompt(error: &RenewError) -> bool {
+    match error {
+        RenewError::Request { .. }
+        | RenewError::RefreshRefused
+        | RenewError::MissingField { .. } => false,
+        RenewError::LoginRefused
+        | RenewError::ApprovalRefused
+        | RenewError::ApprovalUnanswered { .. }
+        | RenewError::SessionReplaced => true,
     }
 }
 

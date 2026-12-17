@@ -31,7 +31,13 @@ fn field_reads_tokens_before_statics_expired_ones_included() {
     );
     let mut clock = FakeClock::at(now());
 
-    let with_tokens = Attempt::new("broker-data", &statics, Some(&tokens), &mut clock);
+    let with_tokens = Attempt::new(
+        "broker-data",
+        &statics,
+        Some(&tokens),
+        Trigger::Expiring,
+        &mut clock,
+    );
     assert_eq!(value(&with_tokens, label::ACCESS).as_deref(), Some("tok-1"));
     assert_eq!(
         value(&with_tokens, label::USERNAME).as_deref(),
@@ -39,7 +45,7 @@ fn field_reads_tokens_before_statics_expired_ones_included() {
     );
     assert_eq!(value(&with_tokens, label::PIN), None);
 
-    let without_tokens = Attempt::new("broker-data", &statics, None, &mut clock);
+    let without_tokens = Attempt::new("broker-data", &statics, None, Trigger::NoToken, &mut clock);
     assert_eq!(
         value(&without_tokens, label::ACCESS).as_deref(),
         Some("static-1")
