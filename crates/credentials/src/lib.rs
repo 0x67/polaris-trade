@@ -13,9 +13,10 @@
 //!
 //! A host loads each renewable login at start with [`Credential::load`] and
 //! hands it to a [`Renewal`] with the provider's [`Renew`] call, which reads
-//! the credential's fields through an [`Attempt`]. The host calls
-//! [`Renewal::poll`] on a thread of its own; a due poll runs the call, stores
-//! the returned tokens and then publishes them. Readers hold a
+//! the credential's fields through an [`Attempt`]. [`Renewal::spawn`] runs it
+//! on a thread of its own, or a host that owns a thread calls
+//! [`Renewal::poll`] there; a due poll runs the call, stores the returned
+//! tokens and then publishes them. Readers hold a
 //! [`CredentialHandle`], which gives the current fields from memory as a
 //! [`Current`] and never waits for a renewal. [`Timing`] sets when a renewal
 //! is due, by default 30 minutes before the earliest token expiry or at half
@@ -40,7 +41,7 @@ pub use error::{CredentialError, KeychainFailure, RenewError};
 pub use handle::{CredentialHandle, Current, WaitOutcome};
 pub use lookup::{Source, lookup};
 pub use renew::{Attempt, Clock, Renew, SystemClock};
-pub use renewal::Renewal;
+pub use renewal::{Renewal, RenewalThread};
 pub use schedule::{Backoff, Timing};
 pub use secret::Secret;
 #[cfg(target_os = "macos")]
