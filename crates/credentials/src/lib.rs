@@ -16,7 +16,8 @@
 //! memory as a [`Current`] and never waits for a renewal. [`Timing`] sets when
 //! a renewal is due, by default 30 minutes before the earliest token expiry or
 //! at half the lifetime of a shorter token, and how long it waits after a
-//! failure.
+//! failure. A provider renews a credential by implementing [`Renew`], whose
+//! call reads the credential's fields through an [`Attempt`].
 
 mod credential;
 mod error;
@@ -24,6 +25,7 @@ mod handle;
 #[cfg(target_os = "macos")]
 mod keychain;
 mod lookup;
+mod renew;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the renewal asks the schedule when to renew")
@@ -38,6 +40,7 @@ pub use credential::{Credential, CredentialConfig, Field, Fields, StaticField, l
 pub use error::{CredentialError, KeychainFailure, RenewError};
 pub use handle::{CredentialHandle, Current, WaitOutcome};
 pub use lookup::{Source, lookup};
+pub use renew::{Attempt, Clock, Renew, SystemClock};
 pub use schedule::{Backoff, Timing};
 pub use secret::Secret;
 #[cfg(target_os = "macos")]
