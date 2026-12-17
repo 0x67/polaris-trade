@@ -1,5 +1,3 @@
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
 use super::*;
 
 /// The `exp` of the test tokens, in Unix seconds.
