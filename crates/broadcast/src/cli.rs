@@ -70,9 +70,15 @@ fn usage() -> String {
 }
 
 fn run(path: &Path) -> Result<(), CliError> {
-    let mut config = BroadcastConfig::load(path)?;
-    // held to the end of the run: dropping it stops the exporter
-    let _telemetry = telemetry::install(config.observability.take().as_ref())?;
+    // The upstream password lookup logs where the value came from, before the
+    // config says where logs go, so the start has a stderr logger of its own.
+    let (config, _telemetry) =
+        tracing::subscriber::with_default(telemetry::start_logger(), || {
+            let mut config = BroadcastConfig::load(path)?;
+            // held to the end of the run: dropping it stops the exporter
+            let telemetry = telemetry::install(config.observability.take().as_ref())?;
+            Ok::<_, CliError>((config, telemetry))
+        })?;
 
     // SIGINT and SIGTERM set the flag the loop reads; storing into it is all
     // the handler does

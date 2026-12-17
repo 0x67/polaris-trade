@@ -1,11 +1,14 @@
 //! The YAML config: what loads, what is refused, and what it prints.
 
+mod support;
+
 use std::{path::Path, time::Duration};
 
 use polaris_broadcast::{
     Capacity, Compression, ServerLimits, SessionLimits,
-    config::{BroadcastConfig, Upstream},
+    config::{BroadcastConfig, ConfigError, Upstream},
 };
+use support::secrets::upstream_password;
 
 const EXAMPLE: &str = include_str!("../config.example.yaml");
 
@@ -18,7 +21,8 @@ accounts:
 
 #[test]
 fn example_file_loads_with_the_documented_defaults() {
-    let config = BroadcastConfig::from_yaml(EXAMPLE).expect("example config");
+    let config = BroadcastConfig::from_yaml(EXAMPLE, upstream_password("change-me"))
+        .expect("example config");
 
     let Upstream::Live {
         endpoint,
@@ -36,7 +40,8 @@ fn example_file_loads_with_the_documented_defaults() {
 
     // the file says its optional values are the defaults; a config without
     // them must load the same
-    let minimal = BroadcastConfig::from_yaml(MINIMAL).expect("minimal config");
+    let minimal =
+        BroadcastConfig::from_yaml(MINIMAL, upstream_password("up-pass")).expect("minimal config");
     assert_eq!(config.limits, ServerLimits::default());
     assert_eq!(config.capacity, Capacity::default());
     assert_eq!(upstream.session_retry, Duration::from_secs(30));
@@ -56,7 +61,7 @@ fn every_optional_key_reaches_its_setting() {
 upstream:
   kind: live
   endpoint: 127.0.0.1:9000
-  login: { username: USER01, password: up-pass }
+  login: { username: USER01, password_env: UPSTREAM_PASSWORD }
 listen: 127.0.0.1:9100
 accounts:
   - { username: DESK01, password: desk-pass, compression: plain }
@@ -67,6 +72,7 @@ client_timeout: 7s
 login_timeout: 11s
 session_retry: 500ms
 ",
+        upstream_password("up-pass"),
     )
     .expect("config");
 
@@ -115,6 +121,7 @@ accounts:
   - { username: DESK02, password: desk-pass, compression: zlib }
 compression: zlib
 ",
+        upstream_password("up-pass"),
     )
     .expect("config");
 
@@ -141,7 +148,7 @@ fn zlib_compression_is_refused_without_the_feature() {
             "accounts.compression",
         ),
     ] {
-        let error = BroadcastConfig::from_yaml(&raw)
+        let error = BroadcastConfig::from_yaml(&raw, upstream_password("up-pass"))
             .expect_err("zlib without the feature")
             .to_string();
 
@@ -155,7 +162,7 @@ fn zlib_compression_is_refused_without_the_feature() {
 }
 
 const ZLIB_UPSTREAM: &str = "
-upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass }, compression: zlib }
+upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password_env: UPSTREAM_PASSWORD }, compression: zlib }
 listen: 127.0.0.1:9100
 accounts:
   - { username: DESK01, password: desk-pass }
@@ -165,7 +172,7 @@ accounts:
 // crate's feature. The listener stays on plain either way.
 #[test]
 fn zlib_upstream_follows_the_client_build() {
-    let loaded = BroadcastConfig::from_yaml(ZLIB_UPSTREAM);
+    let loaded = BroadcastConfig::from_yaml(ZLIB_UPSTREAM, upstream_password("up-pass"));
 
     if !client_soupbintcp::Compression::Zlib.is_available() {
         assert_eq!(
@@ -193,12 +200,13 @@ fn zlib_upstream_follows_the_client_build() {
 fn unquoted_scalar_passwords_load_as_written() {
     let config = BroadcastConfig::from_yaml(
         "
-upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: 123456, password: 8675309 } }
+upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: 123456, password_env: UPSTREAM_PASSWORD } }
 listen: 127.0.0.1:9100
 accounts:
   - { username: DESK01, password: 0x1F2E }
   - { username: DESK02, password: true }
 ",
+        upstream_password("up-pass"),
     )
     .expect("config");
 
@@ -209,12 +217,11 @@ accounts:
         panic!("live upstream expected");
     };
     assert_eq!(upstream.login.username, "123456");
-    assert_eq!(upstream.login.password, "8675309");
     assert!(config.accounts.check("DESK01", "0x1F2E").is_some());
     assert!(config.accounts.check("DESK02", "true").is_some());
 }
 
-const LIVE: &str = "upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass } }";
+const LIVE: &str = "upstream: { kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password_env: UPSTREAM_PASSWORD } }";
 const LISTEN: &str = "listen: 127.0.0.1:9100";
 const ACCOUNTS: &str = "accounts: [{ username: DESK01, password: desk-pass }]";
 
@@ -222,7 +229,7 @@ const ACCOUNTS: &str = "accounts: [{ username: DESK01, password: desk-pass }]";
 // what the message must say to an operator who reads only the message.
 fn assert_refused(rows: &[(String, &str)]) {
     for (yaml, names) in rows {
-        let error = BroadcastConfig::from_yaml(yaml)
+        let error = BroadcastConfig::from_yaml(yaml, upstream_password("up-pass"))
             .expect_err(yaml)
             .to_string();
 
@@ -282,20 +289,22 @@ fn invalid_configs_are_refused() {
     ]);
 }
 
+// A config whose live upstream has the `login` block given.
+fn with_login(login: &str) -> String {
+    format!(
+        "upstream: {{ kind: live, endpoint: 127.0.0.1:9000, login: {login} }}\n{LISTEN}\n{ACCOUNTS}"
+    )
+}
+
 #[test]
 fn invalid_upstreams_are_refused() {
     let upstream = |block: &str| format!("upstream: {block}\n{LISTEN}\n{ACCOUNTS}");
-    let login = |login: &str| {
-        upstream(&format!(
-            "{{ kind: live, endpoint: 127.0.0.1:9000, login: {login} }}"
-        ))
-    };
 
     assert_refused(&[
         (upstream("{ kind: pcap, path: /data/a.pcap }"), "pcap"),
         (
             upstream(
-                "{ kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass }, tls: true }",
+                "{ kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password_env: UPSTREAM_PASSWORD }, tls: true }",
             ),
             "tls",
         ),
@@ -305,7 +314,7 @@ fn invalid_upstreams_are_refused() {
         ),
         (
             upstream(
-                "{ kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password: up-pass }, path: /data/a.bin }",
+                "{ kind: live, endpoint: 127.0.0.1:9000, login: { username: USER01, password_env: UPSTREAM_PASSWORD }, path: /data/a.bin }",
             ),
             "upstream of kind live takes `endpoint` and `login`",
         ),
@@ -322,26 +331,82 @@ fn invalid_upstreams_are_refused() {
             "upstream of kind replay takes `path`",
         ),
         (
-            login("{ username: USER001, password: up-pass }"),
+            with_login("{ username: USER001, password_env: UPSTREAM_PASSWORD }"),
             "upstream.login.username is longer than 6 bytes",
         ),
+        (with_login("{ username: USER01 }"), "password_env"),
+    ]);
+}
+
+// serde's message for the unknown key lists the expected ones and leaves the
+// value out, whatever its YAML type
+#[test]
+fn inline_upstream_password_is_refused_naming_password_env() {
+    assert_refused(&[
         (
-            login("{ username: USER01, password: up-pass-too-long }"),
-            "upstream.login.password is longer than 10 bytes",
+            with_login("{ username: USER01, password: up-pass }"),
+            "password_env",
         ),
         (
-            login("{ username: USER01, password: 86753098675 }"),
-            "upstream.login.password is longer than 10 bytes",
+            with_login("{ username: USER01, password: 8675309 }"),
+            "password_env",
         ),
         (
-            login("{ username: USER01, password: [up-pass, 8675309] }"),
-            "upstream.login.password",
-        ),
-        (
-            login("{ username: USER01, password: { value: up-pass } }"),
-            "upstream.login.password",
+            with_login(
+                "{ username: USER01, password: [up-pass, 8675309], password_env: UPSTREAM_PASSWORD }",
+            ),
+            "password_env",
         ),
     ]);
+}
+
+// the client cuts a longer password to the field's width
+#[test]
+fn upstream_password_over_10_bytes_is_refused() {
+    let raw = format!("{LIVE}\n{LISTEN}\n{ACCOUNTS}");
+
+    let config =
+        BroadcastConfig::from_yaml(&raw, upstream_password("up-pass-10")).expect("10 bytes");
+    let Upstream::Live {
+        config: upstream, ..
+    } = config.upstream
+    else {
+        panic!("live upstream expected");
+    };
+    assert_eq!(upstream.login.password, "up-pass-10");
+
+    let error = BroadcastConfig::from_yaml(&raw, upstream_password("up-pass-11b"))
+        .expect_err("11 bytes")
+        .to_string();
+    assert_eq!(
+        error,
+        "invalid config: upstream.login.password_env names a password longer than 10 bytes"
+    );
+}
+
+#[test]
+fn missing_upstream_secret_names_the_key() {
+    let raw = format!("{LIVE}\n{LISTEN}\n{ACCOUNTS}").replace("UPSTREAM_PASSWORD", "DESK_KEY");
+
+    let error =
+        BroadcastConfig::from_yaml(&raw, upstream_password("up-pass")).expect_err("no such secret");
+
+    assert!(
+        matches!(
+            &error,
+            ConfigError::Secret {
+                key: "upstream.login.password_env",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.starts_with("invalid config: upstream.login.password_env: ")
+            && message.contains("DESK_KEY"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -351,11 +416,12 @@ fn debug_output_has_no_password() {
 upstream:
   kind: live
   endpoint: 127.0.0.1:9000
-  login: { username: USER01, password: up-pass }
+  login: { username: USER01, password_env: UPSTREAM_PASSWORD }
 listen: 127.0.0.1:9100
 accounts:
   - { username: DESK01, password: desk-pass }
 ",
+        upstream_password("up-pass"),
     )
     .expect("config");
 

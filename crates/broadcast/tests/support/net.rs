@@ -25,6 +25,8 @@ use polaris_broadcast::{
 };
 use transport_socket::{TcpConfig, mio::MioTcp};
 
+use super::secrets::upstream_password;
+
 pub const SESSION: [u8; 10] = *b"SESSION001";
 // a step that takes longer has failed
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -181,7 +183,8 @@ impl RunningHost {
     /// Bind the host of the config `yaml` and run it once the sender is
     /// dropped, so a test can queue connections before the first turn.
     pub fn bind_held(yaml: &str) -> (Self, Sender<()>) {
-        let config = BroadcastConfig::from_yaml(yaml).expect("config");
+        let config =
+            BroadcastConfig::from_yaml(yaml, upstream_password("up-pass")).expect("config");
         let stop = Arc::new(AtomicBool::new(false));
         let (bound, addr) = mpsc::channel();
         let (release, held) = mpsc::channel();

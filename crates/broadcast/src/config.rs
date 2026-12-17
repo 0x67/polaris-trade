@@ -9,6 +9,7 @@ use std::{
 
 // the client's enum has both values in every build, so it reads both keys
 use client_soupbintcp::{Compression as Stream, SoupBinClientConfig};
+use polaris_credentials::{CredentialError, Secret};
 use polaris_exporter::ObservabilityConfig;
 use serde::Deserialize;
 
@@ -49,6 +50,15 @@ pub enum ConfigError {
         /// What is wrong with its value.
         reason: &'static str,
     },
+    /// The secret a key names can't be read; the error names it.
+    #[error("invalid config: {key}: {source}")]
+    Secret {
+        /// The key in the file.
+        key: &'static str,
+        /// Why the lookup failed.
+        #[source]
+        source: CredentialError,
+    },
 }
 
 /// Where the stored session comes from.
@@ -88,7 +98,8 @@ pub struct BroadcastConfig {
 }
 
 impl BroadcastConfig {
-    /// Read and check the YAML file at `path`.
+    /// Read and check the YAML file at `path`, reading the upstream password
+    /// through `polaris_credentials::lookup`.
     ///
     /// # Errors
     ///
@@ -99,22 +110,29 @@ impl BroadcastConfig {
             path: path.to_path_buf(),
             source,
         })?;
-        Self::from_yaml(&raw)
+        Self::from_yaml(&raw, polaris_credentials::lookup)
     }
 
-    /// Parse and check a config.
+    /// Parse and check a config, reading the upstream password through
+    /// `lookup`.
     ///
     /// # Errors
     ///
+    /// [`ConfigError::Secret`] when `lookup` can't read the secret
+    /// `upstream.login.password_env` names;
     /// [`ConfigError::Parse`] for a missing key, an unknown key or a value of
-    /// the wrong type; [`ConfigError::Account`] for an account the server
+    /// the wrong type, an inline `upstream.login.password` included;
+    /// [`ConfigError::Account`] for an account the server
     /// cannot check a login against; [`ConfigError::Invalid`] for an upstream
     /// list with no account, an upstream whose keys do not fit its kind, an
     /// upstream login that does not fit a Login Request, a timer of zero, a
     /// connection limit that is not above the number of accounts, or `zlib`
     /// for any `compression` key in a build without the `compressed`
     /// feature.
-    pub fn from_yaml(raw: &str) -> Result<Self, ConfigError> {
+    pub fn from_yaml(
+        raw: &str,
+        lookup: impl Fn(&str) -> Result<Secret, CredentialError>,
+    ) -> Result<Self, ConfigError> {
         let file: File = serde_norway::from_str(raw)?;
 
         let compression = client_stream(file.compression)
@@ -161,7 +179,7 @@ impl BroadcastConfig {
         let session_retry = timer("session_retry", file.session_retry)?;
 
         Ok(Self {
-            upstream: upstream(file.upstream, session_retry)?,
+            upstream: upstream(file.upstream, session_retry, lookup)?,
             listen: file.listen,
             accounts: Accounts::new(&accounts)?,
             capacity: Capacity {
@@ -207,6 +225,7 @@ fn timer(key: &'static str, value: Option<Duration>) -> Result<Option<Duration>,
 fn upstream(
     entry: UpstreamEntry,
     session_retry: Option<Duration>,
+    lookup: impl Fn(&str) -> Result<Secret, CredentialError>,
 ) -> Result<Upstream, ConfigError> {
     let (endpoint, login, compression) = match entry {
         UpstreamEntry {
@@ -248,12 +267,6 @@ fn upstream(
             reason: "is longer than 6 bytes",
         });
     }
-    if login.password.len() > PASSWORD_LEN {
-        return Err(ConfigError::Invalid {
-            key: "upstream.login.password",
-            reason: "is longer than 10 bytes",
-        });
-    }
 
     // asked of the client crate, which reads the stream
     if !compression.is_available() {
@@ -263,13 +276,24 @@ fn upstream(
         });
     }
 
+    let password = lookup(&login.password_env).map_err(|source| ConfigError::Secret {
+        key: "upstream.login.password_env",
+        source,
+    })?;
+    if password.expose().len() > PASSWORD_LEN {
+        return Err(ConfigError::Invalid {
+            key: "upstream.login.password_env",
+            reason: "names a password longer than 10 bytes",
+        });
+    }
+
     let defaults = UpstreamConfig::default();
     Ok(Upstream::Live {
         endpoint,
         config: UpstreamConfig {
             login: SoupBinClientConfig {
                 username: login.username,
-                password: login.password,
+                password: password.expose().to_owned(),
                 compression,
                 ..defaults.login
             },
@@ -321,11 +345,13 @@ enum Kind {
     Replay,
 }
 
+// An inline `password` is an unknown field, and serde's message for it lists
+// `password_env` without printing the value.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Credentials {
     username: String,
-    password: String,
+    password_env: String,
 }
 
 #[derive(Deserialize)]

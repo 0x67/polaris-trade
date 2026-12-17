@@ -1,13 +1,16 @@
-# polaris-broadcast config. It holds the exchange login and every account
-# password, so only the user the server runs as should be able to read it
-# (chmod 600).
+# polaris-broadcast config. It holds every account password, so only the
+# user the server runs as should be able to read it (chmod 600).
 
 upstream:
   kind: live
   endpoint: 10.0.0.1:9000
   login:
     username: USER01
-    password: change-me
+    # The name of the secret that holds the exchange password, looked up at
+    # start in the environment, then in $CREDENTIALS_DIRECTORY/<name>, then on
+    # macOS in the Keychain item with service `polaris`. A `password` key here
+    # is refused.
+    password_env: UPSTREAM_PASSWORD
   # Optional. What the exchange sends: `plain`, or `zlib` for the compressed
   # SoupBinTCP variant, which needs a binary built with `--features compressed`.
   compression: plain
