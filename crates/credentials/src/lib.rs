@@ -11,13 +11,15 @@
 //! token fields between processes: [`MemoryOnly`] in production, and on macOS
 //! the [`Keychain`] store for local development.
 //!
-//! A host loads each renewable login at start with [`Credential::load`].
-//! Readers hold a [`CredentialHandle`], which gives the current fields from
-//! memory as a [`Current`] and never waits for a renewal. [`Timing`] sets when
-//! a renewal is due, by default 30 minutes before the earliest token expiry or
-//! at half the lifetime of a shorter token, and how long it waits after a
-//! failure. A provider renews a credential by implementing [`Renew`], whose
-//! call reads the credential's fields through an [`Attempt`].
+//! A host loads each renewable login at start with [`Credential::load`] and
+//! hands it to a [`Renewal`] with the provider's [`Renew`] call, which reads
+//! the credential's fields through an [`Attempt`]. The host calls
+//! [`Renewal::poll`] on a thread of its own; a due poll runs the call, stores
+//! the returned tokens and then publishes them. Readers hold a
+//! [`CredentialHandle`], which gives the current fields from memory as a
+//! [`Current`] and never waits for a renewal. [`Timing`] sets when a renewal
+//! is due, by default 30 minutes before the earliest token expiry or at half
+//! the lifetime of a shorter token, and how long it waits after a failure.
 
 mod credential;
 mod error;
@@ -26,10 +28,7 @@ mod handle;
 mod keychain;
 mod lookup;
 mod renew;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the renewal asks the schedule when to renew")
-)]
+mod renewal;
 mod schedule;
 mod secret;
 mod store;
@@ -41,6 +40,7 @@ pub use error::{CredentialError, KeychainFailure, RenewError};
 pub use handle::{CredentialHandle, Current, WaitOutcome};
 pub use lookup::{Source, lookup};
 pub use renew::{Attempt, Clock, Renew, SystemClock};
+pub use renewal::Renewal;
 pub use schedule::{Backoff, Timing};
 pub use secret::Secret;
 #[cfg(target_os = "macos")]

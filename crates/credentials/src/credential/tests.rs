@@ -1,11 +1,11 @@
-use std::ffi::OsString;
+use std::{ffi::OsString, time::SystemTime};
 
 use tracing::Level;
 
 use super::*;
 use crate::{
-    KeychainFailure, MemoryOnly,
-    test_support::{TestStore, logged, sources},
+    KeychainFailure, MemoryOnly, Renewal, Timing,
+    test_support::{TestStore, logged, scripted, sources},
 };
 
 const BROKER_ENV: [(&str, &str); 2] = [("BROKER_USER", "user-1"), ("BROKER_PASSWORD", "pass-1")];
@@ -109,8 +109,18 @@ fn credential_name_is_checked() {
 #[test]
 fn memory_only_starts_without_tokens() {
     let credential = load(login_fields(), MemoryOnly).expect("load");
-
     assert!(credential.tokens.is_none());
+
+    let renew = scripted(|_| unreachable!("never polled"));
+    let renewal = Renewal::new(credential, renew, Timing::default()).expect("default timing");
+    let error = renewal
+        .handle()
+        .read(SystemTime::now())
+        .expect_err("no token yet");
+    assert!(
+        matches!(&error, CredentialError::LoginInProgress { credential } if credential == "broker-data"),
+        "{error:?}"
+    );
 }
 
 #[test]

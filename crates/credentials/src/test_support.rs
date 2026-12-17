@@ -1,6 +1,7 @@
 //! Test doubles: a `tracing` subscriber that collects events, for tests that
 //! check what a log line holds and what it leaves out, fake lookup sources,
-//! a field builder, a token store in memory and a fake clock.
+//! a field builder, a token store in memory, a fake clock and a scripted
+//! renewal call.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -17,7 +18,9 @@ use tracing::{
     span,
 };
 
-use crate::{Clock, CredentialError, Fields, Secret, TokenStore, lookup::Sources};
+use crate::{
+    Attempt, Clock, CredentialError, Fields, Renew, RenewError, Secret, TokenStore, lookup::Sources,
+};
 
 /// Sources with a fake environment of `env`, `dir` as the credentials
 /// directory, and an empty Keychain.
@@ -46,10 +49,16 @@ pub(crate) fn field(value: &str, expires: Option<SystemTime>) -> crate::Field {
 }
 
 /// A token store in memory whose next load can be made to fail.
+/// Clones share one store, so a test keeps a clone to look into the store a
+/// renewal owns.
+#[derive(Clone, Default)]
+pub(crate) struct TestStore(Arc<StoreState>);
+
 #[derive(Default)]
-pub(crate) struct TestStore {
+struct StoreState {
     stored: Mutex<BTreeMap<String, Fields>>,
     next_load_error: Mutex<Option<CredentialError>>,
+    on_save: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl TestStore {
@@ -57,6 +66,7 @@ impl TestStore {
     pub(crate) fn holding(credential: &str, tokens: Fields) -> Self {
         let store = Self::default();
         store
+            .0
             .stored
             .lock()
             .expect("store lock")
@@ -67,26 +77,40 @@ impl TestStore {
     /// A store whose next load returns `error`.
     pub(crate) fn failing_load(error: CredentialError) -> Self {
         let store = Self::default();
-        *store.next_load_error.lock().expect("store lock") = Some(error);
+        *store.0.next_load_error.lock().expect("store lock") = Some(error);
         store
+    }
+
+    /// Runs `hook` at the start of every save.
+    pub(crate) fn on_save(&self, hook: impl Fn() + Send + 'static) {
+        *self.0.on_save.lock().expect("store lock") = Some(Box::new(hook));
+    }
+
+    /// The tokens stored for `credential`.
+    pub(crate) fn stored(&self, credential: &str) -> Option<Fields> {
+        self.0
+            .stored
+            .lock()
+            .expect("store lock")
+            .get(credential)
+            .cloned()
     }
 }
 
 impl TokenStore for TestStore {
     fn load(&self, credential: &str) -> Result<Option<Fields>, CredentialError> {
-        if let Some(error) = self.next_load_error.lock().expect("store lock").take() {
+        if let Some(error) = self.0.next_load_error.lock().expect("store lock").take() {
             return Err(error);
         }
-        Ok(self
-            .stored
-            .lock()
-            .expect("store lock")
-            .get(credential)
-            .cloned())
+        Ok(self.stored(credential))
     }
 
     fn save(&self, credential: &str, tokens: &Fields) -> Result<(), CredentialError> {
-        self.stored
+        if let Some(hook) = &*self.0.on_save.lock().expect("store lock") {
+            hook();
+        }
+        self.0
+            .stored
             .lock()
             .expect("store lock")
             .insert(credential.to_owned(), tokens.clone());
@@ -104,6 +128,10 @@ impl FakeClock {
         Self(Arc::new(Mutex::new(time)))
     }
 
+    pub(crate) fn set(&self, time: SystemTime) {
+        *self.0.lock().expect("clock lock") = time;
+    }
+
     pub(crate) fn advance(&self, by: Duration) {
         *self.0.lock().expect("clock lock") += by;
     }
@@ -116,6 +144,25 @@ impl Clock for FakeClock {
 
     fn sleep(&mut self, duration: Duration) {
         self.advance(duration);
+    }
+}
+
+/// A renewal call that runs `call`, so a test scripts what the provider does.
+pub(crate) fn scripted<F>(call: F) -> Scripted<F>
+where
+    F: FnMut(&mut Attempt<'_>) -> Result<Fields, RenewError>,
+{
+    Scripted(call)
+}
+
+pub(crate) struct Scripted<F>(F);
+
+impl<F> Renew for Scripted<F>
+where
+    F: FnMut(&mut Attempt<'_>) -> Result<Fields, RenewError>,
+{
+    fn renew(&mut self, attempt: &mut Attempt<'_>) -> Result<Fields, RenewError> {
+        (self.0)(attempt)
     }
 }
 

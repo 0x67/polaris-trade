@@ -1,4 +1,5 @@
 use std::{
+    sync::Barrier,
     thread,
     time::{Instant, UNIX_EPOCH},
 };
@@ -7,11 +8,11 @@ use tracing::Level;
 
 use super::*;
 use crate::{
-    label,
-    test_support::{field, logged},
+    Credential, CredentialConfig, MemoryOnly, Renewal, Timing, label,
+    test_support::{FakeClock, field, logged, scripted},
 };
 
-/// Expiry of the access token in [`expiring_at`], in Unix seconds.
+/// Expiry of the access token in [`expiry`], in Unix seconds.
 const EXPIRES_UNIX_SECONDS: u64 = 1_797_379_200;
 
 fn expiry() -> SystemTime {
@@ -266,4 +267,52 @@ fn a_poisoned_lock_still_reads() {
         .read(before_expiry())
         .expect("read through the poison");
     assert_eq!(exposed(&current, label::ACCESS).as_deref(), Some("tok-1"));
+}
+
+#[test]
+fn read_returns_old_fields_while_a_renewal_is_in_progress() {
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let renew = scripted({
+        let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+        move |_| {
+            entered.wait();
+            release.wait();
+            Ok(access("tok-2", Some(expiry())))
+        }
+    });
+    let credential = Credential {
+        config: CredentialConfig {
+            name: "broker-data".to_owned(),
+            provider: "broker".to_owned(),
+            account: "acct-7".to_owned(),
+            static_fields: Vec::new(),
+        },
+        statics: Arc::new(Fields::default()),
+        tokens: Some(access("tok-1", Some(expiry()))),
+        store: MemoryOnly,
+    };
+    let clock = FakeClock::at(published_at());
+    let mut renewal = Renewal::with_clock(credential, renew, Timing::default(), clock.clone())
+        .expect("default timing");
+    let handle = renewal.handle();
+    // published an hour before the expiry, so due half an hour before it
+    let due = expiry() - Duration::from_mins(30);
+    clock.set(due);
+
+    let during = thread::scope(|scope| {
+        let polling = scope.spawn(|| renewal.poll(due));
+        entered.wait();
+        let during = handle
+            .read(due)
+            .ok()
+            .and_then(|current| exposed(&current, label::ACCESS));
+        release.wait();
+        polling.join().expect("poll");
+        during
+    });
+
+    assert_eq!(during.as_deref(), Some("tok-1"));
+    let after = handle.read(due).expect("generation 2");
+    assert_eq!(exposed(&after, label::ACCESS).as_deref(), Some("tok-2"));
 }
