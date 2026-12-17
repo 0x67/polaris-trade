@@ -2,16 +2,18 @@ use std::{
     collections::VecDeque,
     sync::{
         Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
     },
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 use tracing::Level;
 
 use super::*;
 use crate::{
-    CredentialConfig, MemoryOnly, label,
+    CredentialConfig, MemoryOnly, Secret, WaitOutcome, label,
     test_support::{FakeClock, TestStore, field, logged, scripted},
 };
 
@@ -656,4 +658,106 @@ fn no_event_holds_a_field_value() {
         assert!(!fields.contains("SECRET"), "{fields}");
     }
     assert!(!read_error.to_string().contains("SECRET"), "{read_error}");
+}
+
+/// Tokens a renewal thread publishes, valid for two hours from now.
+fn fresh_tokens() -> Fields {
+    access("tok-2", SystemTime::now() + Duration::from_hours(2))
+}
+
+#[test]
+fn spawned_thread_publishes_and_wait_ready_returns() {
+    let renew = scripted(|_| Ok(fresh_tokens()));
+    let renewal = Renewal::new(credential(None, MemoryOnly), renew, Timing::default())
+        .expect("default timing");
+    let handle = renewal.handle();
+    let _renewal_thread = renewal.spawn().expect("spawn");
+
+    // stop the wait after 2 s, so a thread that never publishes fails the test
+    let stop = AtomicBool::new(false);
+    let outcome = thread::scope(|scope| {
+        let waiter = scope.spawn(|| handle.wait_ready(&stop));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !waiter.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, Ordering::Relaxed);
+        waiter.join().expect("waiter")
+    });
+
+    assert_eq!(outcome, WaitOutcome::Ready);
+    let current = handle.read(SystemTime::now()).expect("published");
+    assert_eq!(
+        current.field(label::ACCESS).map(Secret::expose),
+        Some("tok-2")
+    );
+}
+
+#[test]
+fn renewal_thread_is_named_after_the_credential() {
+    let (sender, names) = mpsc::channel();
+    let renew = scripted(move |_| {
+        let name = thread::current().name().map(str::to_owned);
+        sender.send(name).expect("the test receives");
+        Ok(fresh_tokens())
+    });
+    let renewal = Renewal::new(credential(None, MemoryOnly), renew, Timing::default())
+        .expect("default timing");
+    let _renewal_thread = renewal.spawn().expect("spawn");
+
+    let name = names
+        .recv_timeout(Duration::from_secs(2))
+        .expect("a renewal call");
+    assert_eq!(name.as_deref(), Some("renew-broker-data"));
+}
+
+#[test]
+fn spawned_thread_renews_when_due() {
+    let (sender, calls) = mpsc::channel();
+    let renew = scripted(move |_| {
+        sender.send(()).expect("the test receives");
+        Ok(fresh_tokens())
+    });
+    let timing = Timing {
+        check_interval: Duration::from_millis(50),
+        ..Timing::default()
+    };
+    // a 600 ms token is due at half its lifetime
+    let stored = access("tok-1", SystemTime::now() + Duration::from_millis(600));
+    let renewal =
+        Renewal::new(credential(Some(stored), MemoryOnly), renew, timing).expect("timing");
+    let _renewal_thread = renewal.spawn().expect("spawn");
+
+    calls
+        .recv_timeout(Duration::from_secs(2))
+        .expect("a renewal within 2 s");
+}
+
+#[test]
+fn dropping_the_thread_handle_stops_an_idle_thread() {
+    let held = Arc::new(());
+    let in_renew = Arc::clone(&held);
+    let renew = scripted(move |_| {
+        unreachable!(
+            "no renewal is due, {} holders",
+            Arc::strong_count(&in_renew)
+        )
+    });
+    let renewal = Renewal::new(
+        credential(Some(fresh_tokens()), MemoryOnly),
+        renew,
+        Timing::default(),
+    )
+    .expect("default timing");
+    let renewal_thread = renewal.spawn().expect("spawn");
+
+    // let the thread poll once and park for its one-minute check interval
+    thread::sleep(Duration::from_millis(100));
+    drop(renewal_thread);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Arc::strong_count(&held) > 1 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(Arc::strong_count(&held), 1);
 }

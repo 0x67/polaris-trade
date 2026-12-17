@@ -76,6 +76,12 @@ A failed call doesn't touch the published tokens. Its `renewal failed` event giv
 
 The first poll at or after the published tokens' earliest expiry logs `credential expired` at `error`, the instant from which reads fail with `Expired`. The renewal keeps the generation it logged and logs each generation once, however many polls follow.
 
+### Renewal thread
+
+`Renewal::spawn` moves a renewal onto a thread named `renew-<credential>`, which calls `poll` with the system time and parks until the time `poll` returns.
+
+A host with no renewable credential doesn't build a `Renewal` or start a thread. One thread per credential keeps a login that waits for a 2FA approval from holding up any other credential. The host keeps the returned [[crates/credentials/src/renewal.rs#RenewalThread]] and waits for the first publish with `CredentialHandle::wait_ready`. Dropping the `RenewalThread` sets the thread's stop flag and unparks it, without joining: an idle thread ends at once, and a call in progress runs to its end or ends with the process. `spawn` is only on a renewal with the system clock, since the loop passes the system time to `poll`.
+
 ## Keychain
 
 On macOS, [[crates/credentials/src/keychain.rs#find]] reads a generic password item by running `/usr/bin/security find-generic-password -g` by absolute path, so a `PATH` entry can't replace the tool.
@@ -115,5 +121,7 @@ The renewal tests in `src/renewal/tests.rs` drive `poll` on the test thread with
 After one failed save the new token is still read, one `error` is logged, and the next poll stores it without a second call; the poll after saves nothing. Tokens too long for the Keychain log one `warn` and are never saved again. A renewal followed by a hundred reads and a failed renewal logs exactly four events, each with the credential name: two `renewal started` with the trigger, `credential renewed` with the expiry, and `renewal failed` at `warn` with the error and the retry time. A replaced session fails at `error` with the other-session message and retries after 15 minutes.
 
 Stored tokens that expire later than the published ones are read without a call, logged as adopted and not saved again. Stored tokens with the same or an earlier expiry still lead to one call. A re-read failing with `Unreachable` logs one `warn` and the call still runs. When another process saves newer tokens after one of our saves failed, the next poll adopts them and the store keeps them. Expiry is logged once over the four polls after the first tokens expire, and once more when the renewed tokens expire in turn. With `user-SECRET`, `pass-SECRET` and `tok-SECRET` as values, none of the events of a lifecycle with a failed save, a renewal, failed calls and an expiry contains `SECRET`, and neither does the read error after the expiry.
+
+The thread tests run a real thread with `MemoryOnly`. Its first renewal wakes `wait_ready` within 2 s and the read returns the new token, and the call runs on a thread named `renew-broker-data`. With a 50 ms check interval, a 600 ms token is renewed within 2 s with no unpark from outside. Dropping the `RenewalThread` of an idle renewal ends the thread within a second, which the test sees when its renewal call's `Arc` is released.
 
 `exit_status_and_stderr_are_classified`, `password_line_is_decoded`, `value_at_the_limit_builds_one_line` and `value_over_the_limit_is_refused_before_running` in `src/keychain/tests.rs` run on macOS without touching the Keychain. Four more tests there are `#[ignore]`, since they use the login Keychain of the user who runs them. They check that an item added with `security add-generic-password` is found by `lookup`, a missing item is `None`, a non-ASCII value reads back as text, and a two-field document saved by the `Keychain` store loads back with the same labels, values and expiries. Each adds its item under an account unique to the run and deletes it when the test ends. Run them with `cargo nextest run -p polaris-credentials --run-ignored ignored-only`.

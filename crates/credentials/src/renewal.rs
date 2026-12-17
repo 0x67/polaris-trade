@@ -2,7 +2,12 @@
 //! and then publishes them to readers.
 
 use std::{
-    sync::Arc,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -45,6 +50,50 @@ impl<R: Renew, S: TokenStore> Renewal<R, S> {
         timing: Timing,
     ) -> Result<Self, CredentialError> {
         Self::with_clock(credential, renew, timing, SystemClock)
+    }
+}
+
+impl<R: Renew + Send + 'static, S: TokenStore> Renewal<R, S> {
+    /// Moves the renewal to a thread named `renew-<credential>`, which calls
+    /// [`poll`](Self::poll) with the system time and parks until the time it
+    /// returns. A host with no renewable credential starts none.
+    ///
+    /// # Errors
+    ///
+    /// The thread can't be started.
+    pub fn spawn(mut self) -> io::Result<RenewalThread> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let thread = thread::Builder::new()
+            .name(format!("renew-{}", self.handle.name()))
+            .spawn(move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    let next = self.poll(SystemTime::now());
+                    let wait = next.duration_since(SystemTime::now()).unwrap_or_default();
+                    thread::park_timeout(wait);
+                }
+            })?;
+
+        Ok(RenewalThread {
+            stop,
+            thread: thread.thread().clone(),
+        })
+    }
+}
+
+/// The thread a [`Renewal`] runs on. Dropping it asks the thread to stop and
+/// doesn't wait: a renewal call in progress finishes first, or ends with the
+/// process.
+#[must_use = "dropping it stops the renewal thread"]
+pub struct RenewalThread {
+    stop: Arc<AtomicBool>,
+    thread: thread::Thread,
+}
+
+impl Drop for RenewalThread {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.unpark();
     }
 }
 
