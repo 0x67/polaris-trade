@@ -58,6 +58,14 @@ A provider renews a credential by implementing [[crates/credentials/src/renew.rs
 
 The call gets an [[crates/credentials/src/renew.rs#Attempt]], its view of the credential. `field` returns the token field with a label ahead of the static field, expired and refused ones included, since a refresh needs the refresh token whatever happened to the access token. `now` and `sleep` go through the renewal's [[crates/credentials/src/renew.rs#Clock]], which is [[crates/credentials/src/renew.rs#SystemClock]] outside tests, so tests of a login that waits for a 2FA prompt don't sleep.
 
+### Refresh or login
+
+[[crates/credentials/src/renew.rs#refresh_or_login]] is the renewal call most providers write: their refresh request, with their login as the fallback.
+
+It refreshes when the attempt has an unexpired `refresh` field, and otherwise logs in. A refresh that fails with anything but `RefreshRefused` returns that error without a login, so a refresh endpoint that is down doesn't send a 2FA prompt. After a refused refresh it re-reads the store and returns stored tokens that expire later than the attempt's, since another process may have renewed and replaced the refresh token.
+
+Each login ends the other sessions of the same account and platform, and sessions that keep logging in would take turns sending 2FA prompts. So when a refresh is refused, or a token is refused with no usable refresh, less than `replaced_window` (10 minutes) after the last successful renewal, the call returns `SessionReplaced` without a login and the renewal waits the longer minimum. An adoption of stored tokens counts as a renewal here; a process that hasn't renewed yet logs in.
+
 ### Approval wait
 
 A login whose provider sends a 2FA prompt waits for the answer with [[crates/credentials/src/renew.rs#wait_for_approval]], which leaves every request to the provider.
@@ -125,6 +133,8 @@ The load tests in `src/credential/tests.rs` take their fake sources from `src/te
 The handle tests in `src/handle/tests.rs` publish token fields to a handle with a username and password. Reads must say `LoginInProgress` until the first publish, prefer a token field to a static field of the same label, succeed a second before the earliest expiry and fail with `Expired` at it and after it, and never expire for fields without an expiry. After `report_refused` reads fail with `Refused`, but a report with a `Current` from before the last publish doesn't change the state, two reports of one generation log one event, and a publish clears the refusal. `wait_ready` returns `Stopped` for a stop flag set before or during the wait, `Ready` within a second of a publish from another thread, and, after a refusal, `Ready` only once the next generation is published. A lock poisoned by a panicking thread still reads. A read on the test thread returns the old token during a renewal call that blocks `poll` on another thread, and the new one after the call returns.
 
 The schedule tests in `src/schedule/tests.rs` pass `SystemTime` values and never sleep. Tokens that expire in two hours are due from 30 minutes before, a 15-minute token at half its lifetime, two fields from the earlier expiry, and tokens without an expiry never; missing and refused tokens are due at once. Nothing is due before the retry time of a failed renewal. Request failures in a row wait 15 s, 30 s, then 1, 2, 4, 8, 15 and 15 minutes, and missed prompts 15 and 30 minutes, then 1, 2 and 2 hours. A request failure after a missed prompt waits 15 minutes, a success clears both the wait and the retry time, and each error kind is checked against its backoff.
+
+The decision table test in `src/renew/tests.rs` runs `refresh_or_login` with a fake clock and the test store. An unexpired refresh returns its tokens without a login, and an attempt whose refresh field is expired or missing logs in without a refresh. After a refused refresh, newer stored tokens come back without a login, and the call logs in when the store isn't newer and the last renewal was 11 minutes ago, exactly 10 minutes ago, or never. It returns `SessionReplaced` without a login 9 minutes after the last renewal, as does a refused token without a usable refresh field. A refresh failing with status 503 returns that error.
 
 The approval test in `src/renew/tests.rs` runs `wait_for_approval` on a fake clock with the default timing. An immediate approval leaves the clock where it was, and three pending answers before the approval move it 15 s. Refusals and probe errors end the wait at once, with `ApprovalRefused` or the probe's error. When the probe never answers, the result is `ApprovalUnanswered` with the 5-minute limit after 5 minutes to 5 minutes 5 seconds on the fake clock, in under a second of wall time.
 

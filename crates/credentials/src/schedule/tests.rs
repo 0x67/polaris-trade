@@ -224,7 +224,7 @@ fn a_success_resets_the_wait() {
         ]
     );
 
-    schedule.renewed();
+    schedule.renewed(published());
 
     // the last retry time no longer holds a due renewal back
     assert_eq!(

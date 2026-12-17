@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    Field, Fields, RenewError,
+    Field, Fields, RenewError, TokenStore, label,
     schedule::{Timing, Trigger},
 };
 
@@ -53,7 +53,10 @@ pub struct Attempt<'a> {
     pub(crate) statics: &'a Fields,
     pub(crate) tokens: Option<&'a Fields>,
     pub(crate) trigger: Trigger,
+    /// When the last renewal in this process succeeded.
+    pub(crate) last_renewed: Option<SystemTime>,
     pub(crate) timing: &'a Timing,
+    pub(crate) store: &'a dyn TokenStore,
     pub(crate) clock: &'a mut dyn Clock,
 }
 
@@ -85,14 +88,80 @@ impl Attempt<'_> {
         self.clock.sleep(duration);
     }
 
-    /// Why the renewal is due.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the refresh-or-login helper reads it")
-    )]
-    pub(crate) fn trigger(&self) -> Trigger {
-        self.trigger
+    /// Stored tokens newer than this attempt's, as after another process
+    /// renewed them.
+    fn reload_newer(&self) -> Option<Fields> {
+        newer_stored(self.store, self.credential, self.tokens)
     }
+
+    /// Whether the last renewal succeeded less than `replaced_window` ago.
+    fn renewed_recently(&self) -> bool {
+        self.last_renewed.is_some_and(|at| {
+            self.now()
+                .duration_since(at)
+                .map_or(true, |since| since < self.timing.replaced_window)
+        })
+    }
+}
+
+/// The stored tokens of `credential` when their earliest expiry is later
+/// than that of `published`, as after another process renewed them. A failed
+/// re-read logs a warning and counts as no stored tokens.
+pub(crate) fn newer_stored(
+    store: &dyn TokenStore,
+    credential: &str,
+    published: Option<&Fields>,
+) -> Option<Fields> {
+    let stored = match store.load(credential) {
+        Ok(stored) => stored?,
+        Err(error) => {
+            tracing::warn!(credential = %credential, %error, "token store re-read failed");
+            return None;
+        }
+    };
+    let published = published.and_then(Fields::earliest_expiry);
+    (stored.earliest_expiry() > published).then_some(stored)
+}
+
+/// Refreshes with an unexpired `refresh` field, else logs in.
+///
+/// A refused refresh re-reads the store and returns newer stored tokens, as
+/// after another process renewed them. Otherwise it logs in, unless the last
+/// renewal succeeded less than `replaced_window` ago: another session on the
+/// same account and platform is then likely active, and the call returns
+/// [`RenewError::SessionReplaced`]. Without a usable `refresh` field, an
+/// attempt triggered by a refused token within that window returns it too. A
+/// refresh that fails another way returns its error without a login, so a
+/// refresh endpoint that is down doesn't send a 2FA prompt.
+///
+/// # Errors
+///
+/// The error of `refresh` or `login`, or [`RenewError::SessionReplaced`].
+pub fn refresh_or_login(
+    attempt: &mut Attempt<'_>,
+    refresh: impl FnOnce(&mut Attempt<'_>) -> Result<Fields, RenewError>,
+    login: impl FnOnce(&mut Attempt<'_>) -> Result<Fields, RenewError>,
+) -> Result<Fields, RenewError> {
+    let now = attempt.now();
+    let refreshable = attempt
+        .field(label::REFRESH)
+        .is_some_and(|field| field.expires.is_none_or(|expires| now < expires));
+
+    if refreshable {
+        match refresh(attempt) {
+            Err(RenewError::RefreshRefused) => {}
+            result => return result,
+        }
+        if let Some(stored) = attempt.reload_newer() {
+            return Ok(stored);
+        }
+        if attempt.renewed_recently() {
+            return Err(RenewError::SessionReplaced);
+        }
+    } else if attempt.trigger == Trigger::Refused && attempt.renewed_recently() {
+        return Err(RenewError::SessionReplaced);
+    }
+    login(attempt)
 }
 
 /// A 2FA probe's answer.
