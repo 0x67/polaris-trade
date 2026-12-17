@@ -51,6 +51,14 @@ impl Fields {
     pub fn get(&self, label: &str) -> Option<&Field> {
         self.by_label.get(label)
     }
+
+    /// When the first field stops working, `None` when no field expires.
+    pub(crate) fn earliest_expiry(&self) -> Option<SystemTime> {
+        self.by_label
+            .values()
+            .filter_map(|field| field.expires)
+            .min()
+    }
 }
 
 /// What a host declares for one renewable login.
