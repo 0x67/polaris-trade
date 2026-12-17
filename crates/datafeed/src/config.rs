@@ -6,8 +6,9 @@
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, time::Duration};
 
 use client_soupbintcp::SoupBinClientConfig;
+use polaris_credentials::{CredentialError, Secret};
 pub use polaris_exporter::{MetricsExporterConfig, ObservabilityConfig};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use thiserror::Error;
 
 use crate::{
@@ -94,15 +95,26 @@ pub enum SourceConfig {
     /// Single-channel live venue: one SoupBinTCP session.
     Live {
         endpoint: SocketAddr,
-        #[serde(default)]
+        /// The client settings. A config file can't hold the password here;
+        /// it names the secret in `password_env`.
+        #[serde(default, deserialize_with = "soupbin_block")]
         soupbin: SoupBinClientConfig,
+        /// Name of the secret holding the SoupBinTCP password, read through
+        /// `polaris_credentials::lookup` when a config file loads. A source
+        /// built in code sets `soupbin.password` itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password_env: Option<String>,
     },
     /// Dual-channel live venue: primary + secondary channel, each its own TCP session.
     LiveDual {
         primary_endpoint: SocketAddr,
         secondary_endpoint: SocketAddr,
-        #[serde(default)]
+        /// See [`SourceConfig::Live`].
+        #[serde(default, deserialize_with = "soupbin_block")]
         soupbin: SoupBinClientConfig,
+        /// See [`SourceConfig::Live`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password_env: Option<String>,
     },
     /// Replay from a capture file on disk.
     Replay {
@@ -203,6 +215,48 @@ impl SourceConfig {
             _ => None,
         }
     }
+}
+
+/// The refusal of a password written into the config file. It names no value.
+const INLINE_PASSWORD: &str =
+    "source.soupbin.password is refused; give the secret's name in source.password_env";
+
+/// Reads a `soupbin` block untyped, refuses a `password` that isn't the empty
+/// string, then types the rest. The check runs before typing because a typed
+/// read of an unquoted number prints the number in its error. The client's
+/// `Serialize` writes `password: ""`, so the empty string is let through.
+fn soupbin_block<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SoupBinClientConfig, D::Error> {
+    let block = serde_norway::Mapping::deserialize(deserializer)?;
+    if block
+        .get("password")
+        .is_some_and(|password| password.as_str() != Some(""))
+    {
+        return Err(D::Error::custom(INLINE_PASSWORD));
+    }
+    serde_norway::from_value(serde_norway::Value::Mapping(block)).map_err(D::Error::custom)
+}
+
+/// Puts the secret `password_env` names into `soupbin.password`.
+fn soupbin_password(
+    source: &mut SourceConfig,
+    lookup: impl Fn(&str) -> Result<Secret, CredentialError>,
+) -> Result<(), ConfigError> {
+    if let SourceConfig::Live {
+        soupbin,
+        password_env: Some(name),
+        ..
+    }
+    | SourceConfig::LiveDual {
+        soupbin,
+        password_env: Some(name),
+        ..
+    } = source
+    {
+        soupbin.password = lookup(name)?.expose().to_owned();
+    }
+    Ok(())
 }
 
 fn default_step_ns() -> u64 {
@@ -425,8 +479,11 @@ impl ConfigFile {
     /// session would otherwise decode the feed with another venue's adapter.
     /// A live source that asks for a zlib stream the client cannot read, and a
     /// broker feed whose source this build left out, are refused before
-    /// anything loads.
-    pub(crate) fn resolve(self, mut venues: VenueRegistry) -> Result<DatafeedConfig, FeedError> {
+    /// anything loads. A live source's `password_env` is then looked up.
+    pub(crate) fn resolve(
+        mut self,
+        mut venues: VenueRegistry,
+    ) -> Result<DatafeedConfig, FeedError> {
         if let SourceConfig::Live { soupbin, .. } | SourceConfig::LiveDual { soupbin, .. } =
             &self.source
             && !soupbin.compression.is_available()
@@ -440,6 +497,7 @@ impl ConfigFile {
             }
             .into());
         }
+        soupbin_password(&mut self.source, polaris_credentials::lookup)?;
 
         if let Some(path) = &self.plugin {
             // SAFETY: the config's author names the library and vouches for it, as the field's
@@ -478,9 +536,10 @@ impl DatafeedConfig {
     ///
     /// # Errors
     ///
-    /// [`FeedError::Config`] for JSON that is no config, an unknown venue
-    /// name, or a plugin whose venue the config does not select or whose name
-    /// is taken; [`FeedError::Plugin`] for a plugin that does not load.
+    /// [`FeedError::Config`] for JSON that is no config, a secret that
+    /// `password_env` names and the lookup can't find, an unknown venue name,
+    /// or a plugin whose venue the config does not select or whose name is
+    /// taken; [`FeedError::Plugin`] for a plugin that does not load.
     pub fn from_json(json: &str, venues: VenueRegistry) -> Result<Self, FeedError> {
         let file: ConfigFile = serde_json::from_str(json).map_err(ConfigError::from)?;
         file.resolve(venues)
@@ -556,363 +615,4 @@ pub fn resolve_resolutions(tokens: &[String]) -> Result<Vec<u64>, ResolutionPars
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::venue::NASDAQ;
-
-    fn decode(json: &str) -> Result<DatafeedConfig, FeedError> {
-        DatafeedConfig::from_json(json, VenueRegistry::default())
-    }
-
-    #[test]
-    fn live_source_round_trips() {
-        let cfg = DatafeedConfig {
-            venue: &NASDAQ,
-            plugin: None,
-            venue_id: 1,
-            session_midnight_ns: 0,
-            source: SourceConfig::Live {
-                endpoint: "127.0.0.1:18001".parse().unwrap(),
-                soupbin: SoupBinClientConfig::default(),
-            },
-            sink: SinkKind::Null,
-            taps: TapConfig::default(),
-            ohlcv_resolutions: default_resolution_tokens(),
-            iteration: 0,
-            order_capacity: 0,
-            observability: None,
-        };
-        let json = serde_json::to_string(&cfg).expect("serialize live config");
-        let back = decode(&json).expect("deserialize live config");
-        assert_eq!(back.venue.name, NASDAQ.name);
-        match back.source {
-            SourceConfig::Live { endpoint, .. } => {
-                assert_eq!(endpoint, "127.0.0.1:18001".parse().unwrap());
-            }
-            other => panic!("expected Live, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn replay_source_round_trips() {
-        let cfg = DatafeedConfig {
-            venue: &NASDAQ,
-            plugin: None,
-            venue_id: 2,
-            session_midnight_ns: 1_000,
-            source: SourceConfig::Replay {
-                path: PathBuf::from("/tmp/sample.bin"),
-                format: ReplayFormat::Binary,
-                base_ts: 0,
-                step_ns: 1,
-                load: LoadMode::Eager,
-                pacing: PacingConfig {
-                    default_mode: PacingModeConfig::Unthrottled,
-                    windows: vec![PaceWindowConfig {
-                        from_ts: 1_000,
-                        to_ts: 2_000,
-                        mode: PacingModeConfig::Scaled { scale: 2.0 },
-                    }],
-                },
-            },
-            sink: SinkKind::Null,
-            taps: TapConfig {
-                raw_dir: Some(PathBuf::from("/tmp/raw")),
-                normalized_dir: Some(PathBuf::from("/tmp/normalized")),
-                capture_date: 20260101,
-                ..TapConfig::default()
-            },
-            ohlcv_resolutions: default_resolution_tokens(),
-            iteration: 0,
-            order_capacity: 0,
-            observability: None,
-        };
-        let json = serde_json::to_string(&cfg).expect("serialize replay config");
-        let back = decode(&json).expect("deserialize replay config");
-        assert_eq!(back.venue.name, NASDAQ.name);
-        assert!(back.taps.raw_dir.is_some() && back.taps.normalized_dir.is_some());
-        match back.source {
-            SourceConfig::Replay {
-                path,
-                format,
-                load,
-                pacing,
-                ..
-            } => {
-                assert_eq!(path, PathBuf::from("/tmp/sample.bin"));
-                assert_eq!(format, ReplayFormat::Binary);
-                assert_eq!(load, LoadMode::Eager);
-                assert_eq!(pacing.windows.len(), 1);
-                assert_eq!(
-                    pacing.windows[0].mode,
-                    PacingModeConfig::Scaled { scale: 2.0 }
-                );
-            }
-            other => panic!("expected Replay, got {other:?}"),
-        }
-    }
-
-    // Replay config written before `load`/`pacing` existed must still parse,
-    // defaulting to streaming load and unthrottled fixed pacing.
-    #[test]
-    fn missing_replay_fields_default_stream_unthrottled() {
-        let json = r#"{
-            "venue": "nasdaq",
-            "venue_id": 1,
-            "session_midnight_ns": 0,
-            "source": {
-                "kind": "replay",
-                "path": "/tmp/sample.bin"
-            }
-        }"#;
-        let cfg = decode(json).expect("deserialize legacy config");
-        match cfg.source {
-            SourceConfig::Replay {
-                format,
-                load,
-                pacing,
-                ..
-            } => {
-                assert_eq!(format, ReplayFormat::Binary);
-                assert_eq!(load, LoadMode::Stream);
-                assert_eq!(pacing, PacingConfig::default());
-            }
-            other => panic!("expected Replay, got {other:?}"),
-        }
-    }
-
-    // Config JSON written before `sink` existed has no such key; it must
-    // still load and default to `Null` (discard), not fail to parse.
-    #[test]
-    fn missing_sink_field_defaults_to_null() {
-        let json = r#"{
-            "venue": "nasdaq",
-            "venue_id": 1,
-            "session_midnight_ns": 0,
-            "source": {
-                "kind": "live",
-                "endpoint": "127.0.0.1:18001"
-            }
-        }"#;
-        let cfg = decode(json).expect("deserialize legacy config");
-        assert_eq!(cfg.sink, SinkKind::Null);
-    }
-
-    // Each config venue name resolves to the storage tag, version, and MDC1 feed
-    // id the capture tree on disk already uses; an unknown name fails the load.
-    #[test]
-    fn venue_names_resolve_to_on_disk_identity() {
-        let load = |venue: &str| {
-            decode(&format!(
-                r#"{{"venue": "{venue}", "venue_id": 1, "session_midnight_ns": 0,
-                    "source": {{"kind": "live", "endpoint": "127.0.0.1:18001"}}}}"#
-            ))
-            .map(|cfg| (cfg.venue.tag, cfg.venue.version, cfg.venue.feed_id))
-        };
-        assert_eq!(load("nasdaq").unwrap(), ("nasdaq", "v5", 3));
-        let err = load("nasdaq-v6").expect_err("unknown venue must not load");
-        assert!(
-            matches!(
-                &err,
-                FeedError::Config(ConfigError::UnknownVenue { name, known })
-                    if name == "nasdaq-v6" && known == &["nasdaq"]
-            ),
-            "got: {err}"
-        );
-    }
-
-    // The default resolution set is the seven sub-day intervals, resolving to
-    // their nanosecond widths in ascending order.
-    #[test]
-    fn default_resolutions_are_seven() {
-        let tokens = default_resolution_tokens();
-        assert_eq!(tokens.len(), 7);
-        let ns = resolve_resolutions(&tokens).expect("defaults resolve");
-        assert_eq!(
-            ns,
-            vec![
-                1_000_000_000,     // 1s
-                60_000_000_000,    // 1m
-                300_000_000_000,   // 5m
-                600_000_000_000,   // 10m
-                900_000_000_000,   // 15m
-                1_800_000_000_000, // 30m
-                3_600_000_000_000, // 1h
-            ]
-        );
-    }
-
-    // Config JSON written before `ohlcv_resolutions` existed has no such key; it
-    // must still load and default to the seven intervals.
-    #[test]
-    fn missing_ohlcv_resolutions_defaults_to_seven() {
-        let json = r#"{
-            "venue": "nasdaq",
-            "venue_id": 1,
-            "session_midnight_ns": 0,
-            "source": { "kind": "live", "endpoint": "127.0.0.1:18001" }
-        }"#;
-        let cfg = decode(json).expect("deserialize legacy config");
-        assert_eq!(cfg.ohlcv_resolutions.len(), 7);
-    }
-
-    // Each duration unit maps to the right nanosecond width; a bad unit, a bare
-    // number, or a unit with no magnitude is rejected.
-    #[test]
-    fn parse_resolution_units() {
-        assert_eq!(parse_resolution("1s").unwrap(), 1_000_000_000);
-        assert_eq!(parse_resolution("1m").unwrap(), 60_000_000_000);
-        assert_eq!(parse_resolution("1h").unwrap(), 3_600_000_000_000);
-        assert_eq!(parse_resolution("2h").unwrap(), 7_200_000_000_000);
-        assert_eq!(parse_resolution("1d").unwrap(), 86_400_000_000_000);
-        assert!(parse_resolution("5x").is_err());
-        assert!(parse_resolution("m").is_err());
-        assert!(parse_resolution("100").is_err());
-    }
-
-    // Broker feed sources decode from YAML and JSON in every build: the kind tags
-    // are `websocket` and `grpc`, durations are humantime strings, and an absent
-    // attempt limit means retry until stopped.
-    #[test]
-    fn broker_feed_sources_decode() {
-        let yaml = r#"
-kind: websocket
-framing: opaque
-channels:
-  - url: wss://feed.example/md
-    header_env: { x-api-key: FEED_KEY }
-    subscribe:
-      - text: '{"op":"subscribe"}'
-      - text_env: FEED_LOGIN
-      - binary_hex: 0a0b
-idle_timeout: 30s
-reconnect: { backoff_max: 2s }
-"#;
-        let SourceConfig::WebSocket {
-            framing,
-            channels,
-            reconnect,
-            idle_timeout,
-        } = serde_norway::from_str(yaml).expect("websocket source decodes")
-        else {
-            panic!("expected the websocket variant");
-        };
-        assert_eq!(framing, Framing::Opaque);
-        assert_eq!(idle_timeout, Duration::from_secs(30));
-        assert_eq!(reconnect.attempts, None);
-        assert_eq!(reconnect.backoff_max, Duration::from_secs(2));
-        assert_eq!(
-            reconnect.backoff_initial,
-            ReconnectConfig::default().backoff_initial
-        );
-        assert_eq!(channels[0].header_env["x-api-key"], "FEED_KEY");
-        assert_eq!(
-            channels[0].subscribe,
-            [
-                SubscribeMessage::Text(r#"{"op":"subscribe"}"#.into()),
-                SubscribeMessage::TextEnv("FEED_LOGIN".into()),
-                SubscribeMessage::BinaryHex("0a0b".into()),
-            ]
-        );
-
-        let json = r#"{"kind": "grpc", "endpoint": "https://feed.example:443",
-            "reconnect": {"attempts": 3, "connect_timeout": "500ms"}}"#;
-        let SourceConfig::Grpc {
-            reconnect,
-            idle_timeout,
-            ..
-        } = serde_json::from_str(json).expect("grpc source decodes")
-        else {
-            panic!("expected the grpc variant");
-        };
-        assert_eq!(reconnect.attempts, Some(3));
-        assert_eq!(reconnect.connect_timeout, Duration::from_millis(500));
-        assert_eq!(idle_timeout, default_idle_timeout());
-
-        let yaml = r#"
-kind: grpc-listen
-bind: 0.0.0.0:50051
-token_env: FEED_TOKEN
-tls: { cert_path: /etc/feed/cert.pem, key_path: /etc/feed/key.pem }
-"#;
-        let SourceConfig::GrpcListen {
-            bind,
-            token_env,
-            tls,
-            reconnect,
-            ..
-        } = serde_norway::from_str(yaml).expect("grpc-listen source decodes")
-        else {
-            panic!("expected the grpc-listen variant");
-        };
-        assert_eq!(bind.port(), 50051);
-        assert_eq!(token_env.as_deref(), Some("FEED_TOKEN"));
-        assert_eq!(
-            tls.map(|tls| tls.key_path),
-            Some(PathBuf::from("/etc/feed/key.pem"))
-        );
-        assert_eq!(reconnect, ReconnectConfig::default());
-    }
-
-    // A broker feed source loads only in a build with its feature; without it,
-    // the error names the kind and the feature to turn on.
-    #[test]
-    fn broker_feed_needs_its_feature() {
-        let load = |source: &str| {
-            decode(&format!(
-                r#"{{"venue": "nasdaq", "venue_id": 1, "session_midnight_ns": 0,
-                    "source": {source}}}"#
-            ))
-        };
-        let websocket = load(
-            r#"{"kind": "websocket", "framing": "sequenced", "channels": [{"url": "ws://x"}]}"#,
-        );
-        let grpc = load(r#"{"kind": "grpc", "endpoint": "http://x"}"#);
-        let grpc_listen = load(r#"{"kind": "grpc-listen", "bind": "127.0.0.1:0"}"#);
-        let refused = |result: &Result<DatafeedConfig, FeedError>, want: (&str, &str)| {
-            matches!(
-                result,
-                Err(FeedError::Config(ConfigError::SourceUnavailable { kind, feature }))
-                    if (*kind, *feature) == want
-            )
-        };
-
-        if cfg!(feature = "source-websocket") {
-            assert!(websocket.is_ok(), "{:?}", websocket.err());
-        } else {
-            assert!(refused(&websocket, ("websocket", "source-websocket")));
-        }
-        if cfg!(feature = "source-grpc") {
-            assert!(grpc.is_ok(), "{:?}", grpc.err());
-        } else {
-            assert!(refused(&grpc, ("grpc", "source-grpc")));
-        }
-        if cfg!(feature = "source-grpc-listen") {
-            assert!(grpc_listen.is_ok(), "{:?}", grpc_listen.err());
-        } else {
-            assert!(refused(&grpc_listen, ("grpc-listen", "source-grpc-listen")));
-        }
-    }
-
-    // A zero-width token is rejected; duplicates collapse and the result is
-    // ascending; an empty list is rejected.
-    #[test]
-    fn resolve_rejects_zero_dedups_sorts() {
-        assert!(matches!(
-            resolve_resolutions(&["0s".to_string()]),
-            Err(ResolutionParseError::Zero { .. })
-        ));
-        let ns = resolve_resolutions(&[
-            "1h".to_string(),
-            "1s".to_string(),
-            "1s".to_string(),
-            "5m".to_string(),
-        ])
-        .expect("valid tokens resolve");
-        assert_eq!(ns, vec![1_000_000_000, 300_000_000_000, 3_600_000_000_000]);
-        assert!(matches!(
-            resolve_resolutions(&[]),
-            Err(ResolutionParseError::Empty)
-        ));
-    }
-}
+mod tests;

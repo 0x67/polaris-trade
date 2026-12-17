@@ -104,7 +104,12 @@ fn live_dial(source: &SourceConfig, venue: &VenueDescriptor) -> Option<LiveDial>
         return None;
     }
     match (source, venue.streams) {
-        (SourceConfig::Live { endpoint, soupbin }, &[stream]) => Some(LiveDial::Single {
+        (
+            SourceConfig::Live {
+                endpoint, soupbin, ..
+            },
+            &[stream],
+        ) => Some(LiveDial::Single {
             endpoint: *endpoint,
             soupbin: soupbin.clone(),
             stream,
@@ -114,6 +119,7 @@ fn live_dial(source: &SourceConfig, venue: &VenueDescriptor) -> Option<LiveDial>
                 primary_endpoint,
                 secondary_endpoint,
                 soupbin,
+                ..
             },
             &[primary, secondary],
         ) => Some(LiveDial::Dual {
@@ -362,6 +368,7 @@ mod tests {
         let live = SourceConfig::Live {
             endpoint: primary_endpoint,
             soupbin: Default::default(),
+            password_env: None,
         };
         assert!(matches!(
             live_dial(&live, &one_stream),
@@ -379,6 +386,7 @@ mod tests {
             primary_endpoint,
             secondary_endpoint,
             soupbin: Default::default(),
+            password_env: None,
         };
         let Some(LiveDial::Dual {
             primary_endpoint: primary,
@@ -411,6 +419,7 @@ mod tests {
             let source = SourceConfig::Live {
                 endpoint: "127.0.0.1:1".parse().expect("loopback address"),
                 soupbin: Default::default(),
+                password_env: None,
             };
             FeedSession::builder(&NASDAQ_SOUPBIN, source)
                 .venue_id(1)
@@ -448,6 +457,7 @@ mod tests {
         let source = SourceConfig::Live {
             endpoint: "127.0.0.1:1".parse().expect("loopback address"),
             soupbin: Default::default(),
+            password_env: None,
         };
         let mut session = FeedSession::builder(&NASDAQ_SOUPBIN, source)
             .venue_id(1)

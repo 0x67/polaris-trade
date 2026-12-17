@@ -132,6 +132,8 @@ source-grpc = { workspace = true, optional = true }
 # on with `exporter`, adds the recorder and exporter
 polaris-exporter = { workspace = true }
 metrics = { workspace = true, optional = true }
+# the SoupBinTCP password and the broker feed credentials, read by name
+polaris-credentials = { workspace = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }

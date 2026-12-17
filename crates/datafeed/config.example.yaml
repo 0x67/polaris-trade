@@ -62,12 +62,18 @@ source:
 
 # Single-channel SoupBinTCP live (replace the `source` block above). No
 # built-in venue runs live yet: NASDAQ needs a MoldUDP source.
+#
+# Secrets never sit in this file. `password_env` and every `*_env` key below
+# name a secret, which the binary reads at start from the process environment,
+# then from the file of that name in $CREDENTIALS_DIRECTORY (systemd's
+# LoadCredential), then on macOS from the Keychain item with service `polaris`
+# and the name as account. A `password` inside `soupbin` is refused.
 # source:
 #   kind: live
 #   endpoint: 127.0.0.1:18001
+#   password_env: FEED_PASSWORD
 #   soupbin:
 #     username: user01
-#     password: replace-me
 #     requested_session: ""
 #     requested_sequence_number: 1
 #     login_timeout: 30s
@@ -85,9 +91,9 @@ source:
 #   kind: live-dual
 #   primary_endpoint: 127.0.0.1:18001
 #   secondary_endpoint: 127.0.0.1:18002
+#   password_env: FEED_PASSWORD
 #   soupbin:
 #     username: user01
-#     password: replace-me
 #     requested_session: ""
 #     requested_sequence_number: 1
 #     login_timeout: 30s
@@ -102,8 +108,8 @@ source:
 # `sequenced` (each message is a polaris.feed.v1 FeedMessage; one channel) or
 # `opaque` (each message goes to the venue adapter as the broker sent it; one
 # channel per venue stream, in the venue's stream order). Credentials never sit
-# here: `header_env` maps a header name to the environment variable that holds
-# its value.
+# here: `header_env` maps a header name to the secret that holds its value,
+# read as `password_env` is.
 # source:
 #   kind: websocket
 #   framing: opaque
@@ -111,8 +117,8 @@ source:
 #     - url: wss://feed.broker.example/md
 #       header_env: { x-api-key: BROKER_API_KEY }
 #       # Sent in order after every connect and reconnect. `text` is sent as
-#       # written, `text_env` sends the whole value of the named environment
-#       # variable, and `binary_hex` sends the bytes the hex string spells.
+#       # written, `text_env` sends the whole value of the named secret, and
+#       # `binary_hex` sends the bytes the hex string spells.
 #       subscribe:
 #         - text: '{"op":"subscribe","channel":"book"}'
 #         # - text_env: BROKER_LOGIN_MESSAGE
@@ -129,7 +135,7 @@ source:
 
 # A broker feed over gRPC, always in the polaris.feed.v1 contract. Needs a build
 # with the `source-grpc` feature. `metadata_env` maps a metadata key to the
-# environment variable that holds its value. `reconnect` and `idle_timeout`
+# secret that holds its value. `reconnect` and `idle_timeout`
 # work as in the WebSocket block.
 # source:
 #   kind: grpc
@@ -141,7 +147,7 @@ source:
 # sends its cursors as the first message of every call and ends the call with
 # ABORTED when it needs the broker to resend from a new position; the broker
 # then calls again. A bind address off loopback needs `token_env`: every call
-# must carry that variable's value as its `authorization` metadata. Leave
+# must carry that secret's value as its `authorization` metadata. Leave
 # `tls` out to serve plaintext. `reconnect` and `idle_timeout` work as above.
 # source:
 #   kind: grpc-listen

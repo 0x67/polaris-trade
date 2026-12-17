@@ -292,6 +292,7 @@ mod tests {
             source: SourceConfig::Live {
                 endpoint: "127.0.0.1:1".parse().unwrap(),
                 soupbin: Default::default(),
+                password_env: None,
             },
             sink: SinkKind::Null,
             taps: TapConfig::default(),
@@ -550,6 +551,7 @@ source:
             source: SourceConfig::Live {
                 endpoint: "127.0.0.1:1".parse().unwrap(),
                 soupbin: Default::default(),
+                password_env: None,
             },
             sink: SinkKind::Null,
             taps: TapConfig::default(),

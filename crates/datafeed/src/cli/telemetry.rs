@@ -1,6 +1,7 @@
 //! Logging and metrics installs for the binary: the one `tracing` subscriber
 //! and, when the config asks for it, the metrics recorder and exporter.
 
+use tracing::Subscriber;
 use tracing_subscriber::EnvFilter;
 
 use crate::{FeedError, config::ObservabilityConfig};
@@ -13,10 +14,30 @@ pub type Telemetry = polaris_exporter::ExporterGuard;
 #[cfg(not(feature = "exporter"))]
 pub type Telemetry = std::convert::Infallible;
 
+/// Filter of the fallback subscriber unless `RUST_LOG` is set: warnings, and
+/// the lookups that say where each secret came from.
+const DEFAULT_FILTER: &str = "warn,polaris_credentials=info";
+
+/// Filter of the start logger unless `RUST_LOG` is set: the lookups alone. An
+/// error at start reaches stderr once, as the line `run` prints.
+const START_FILTER: &str = "polaris_credentials=info";
+
+/// A stderr subscriber for the start, before the config says where logs go.
+pub fn start_logger() -> impl Subscriber + Send + Sync {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(filter(START_FILTER))
+        .finish()
+}
+
+fn filter(default: &str) -> EnvFilter {
+    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default))
+}
+
 /// Install the process logging and metrics for one run. With an
 /// observability config the recorder, exporter and JSON logs come up on a
 /// fresh runtime; without one a stderr `fmt` subscriber honoring `RUST_LOG`
-/// (default `warn`) is installed.
+/// (default [`DEFAULT_FILTER`]) is installed.
 pub fn install(cfg: Option<&ObservabilityConfig>) -> Result<Option<Telemetry>, FeedError> {
     let Some(cfg) = cfg else {
         install_fallback_logging();
@@ -30,9 +51,7 @@ pub fn install(cfg: Option<&ObservabilityConfig>) -> Result<Option<Telemetry>, F
 fn install_fallback_logging() {
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
-        )
+        .with_env_filter(filter(DEFAULT_FILTER))
         .try_init();
 }
 
