@@ -2,6 +2,8 @@
 
 `polaris-credentials` under `crates/credentials/` holds the secret type, the lookup of a secret by name, a credential's fields and where its tokens persist, and the errors that polaris hosts and binaries share for secrets and renewable credentials.
 
+The crate's `README.md` has the operator setup: secret names, the Keychain commands, systemd credentials and the hosting rule.
+
 A host links the crate without the feed stack: it has no features and depends on `base64`, `serde`, `serde_json`, `thiserror`, `tracing` and `zeroize` alone, with no `polaris-*` crate and no async runtime.
 
 ## Secret
@@ -88,7 +90,7 @@ A host hands each loaded credential and its provider's renewal call to a [[crate
 
 When a renewal is due, or a save is still outstanding, `poll` first re-reads the store, since another process with the same credential may have renewed it. Stored tokens whose earliest expiry is later than the published ones are published with a `stored tokens adopted` event, and neither a call nor a save follows: the call would renew them a second time, and the save would overwrite them with older tokens. A failed re-read logs a warning and counts as an empty store.
 
-Otherwise a due `poll` logs `renewal started` with the trigger and calls the provider with an `Attempt` holding the static fields, the current tokens and the renewal's clock.
+Otherwise a due `poll` logs `renewal started` with the trigger and calls the provider with an `Attempt` holding the static fields, the current tokens, the token store, the time of the last successful renewal and the renewal's clock.
 
 Returned fields are merged over the current tokens: a label the call omits keeps its value and expiry. The merged tokens are saved to the store first and published after. A refresh token the provider has just replaced is therefore stored before any reader can use it, and a process that stops in between doesn't lose it. When the save fails, `token save failed` is logged at `error`, the tokens are published anyway, and each later poll saves the published tokens again, after the re-read, until one save succeeds. Tokens too long for the Keychain log a warning instead and stay in memory only, since the same tokens would fail again. `credential renewed` gives the new earliest expiry in Unix seconds.
 
