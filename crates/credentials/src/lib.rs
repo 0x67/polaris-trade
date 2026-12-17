@@ -21,9 +21,12 @@
 //! [`Current`] and never waits for a renewal. [`Timing`] sets when a renewal
 //! is due, by default 30 minutes before the earliest token expiry or at half
 //! the lifetime of a shorter token, and how long it waits after a failure.
+//! [`expiry`] reads a returned token's expiry from its JWT `exp` claim or from
+//! an `expires_in` value.
 
 mod credential;
 mod error;
+pub mod expiry;
 mod handle;
 #[cfg(target_os = "macos")]
 mod keychain;

@@ -58,6 +58,12 @@ A provider renews a credential by implementing [[crates/credentials/src/renew.rs
 
 The call gets an [[crates/credentials/src/renew.rs#Attempt]], its view of the credential. `field` returns the token field with a label ahead of the static field, expired and refused ones included, since a refresh needs the refresh token whatever happened to the access token. `now` and `sleep` go through the renewal's [[crates/credentials/src/renew.rs#Clock]], which is [[crates/credentials/src/renew.rs#SystemClock]] outside tests, so tests of a login that waits for a 2FA prompt don't sleep.
 
+### Token expiry
+
+The `expiry` module gives a provider the expiry of a token it got back, which the renewal schedule needs on every token field.
+
+[[crates/credentials/src/expiry.rs#from_jwt]] reads a JWT's `exp` claim without checking the signature, since the expiry only schedules the renewal. It decodes the payload into a buffer that is overwritten when dropped and reads only `exp`, as a JSON number rounded down. Any other token, payload or `exp` type gives `None`: no error can print the token, and an `exp` past the range of `SystemTime` can't panic the renewal thread. [[crates/credentials/src/expiry.rs#from_expires_in]] adds an `expires_in` value to the time the request was sent, which makes the network delay move the expiry earlier, and gives `None` on overflow.
+
 ## Renewal
 
 A host hands each loaded credential and its provider's renewal call to a [[crates/credentials/src/renewal.rs#Renewal]], whose `poll` renews the credential when its schedule says. The host calls `poll` on its own thread, apart from the readers.
@@ -100,7 +106,7 @@ Every failure is one of the enums below, and their messages and fields leave out
 
 ## Tests
 
-In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, the credential load, the handle, the renewal schedule, the renewal call's view, the renewal and the `security` calls.
+In-crate tests cover `Secret`'s formatting, the lookup's order, name rules and logging, the token document, the load, the handle, the schedule, the renewal call's view, token expiries, the renewal and the `security` calls.
 
 `debug_and_display_print_the_marker` checks that `{:?}`, `{:#?}` and `{}` print the marker and that a struct deriving `Debug` around a `Secret` shows its other fields but not the value. The two `compile_fail` doc tests on `Secret` run under `cargo test --doc`.
 
@@ -113,6 +119,8 @@ The load tests in `src/credential/tests.rs` take their fake sources from `src/te
 The handle tests in `src/handle/tests.rs` publish token fields to a handle with a username and password. Reads must say `LoginInProgress` until the first publish, prefer a token field to a static field of the same label, succeed a second before the earliest expiry and fail with `Expired` at it and after it, and never expire for fields without an expiry. After `report_refused` reads fail with `Refused`, but a report with a `Current` from before the last publish doesn't change the state, two reports of one generation log one event, and a publish clears the refusal. `wait_ready` returns `Stopped` for a stop flag set before or during the wait, `Ready` within a second of a publish from another thread, and, after a refusal, `Ready` only once the next generation is published. A lock poisoned by a panicking thread still reads. A read on the test thread returns the old token during a renewal call that blocks `poll` on another thread, and the new one after the call returns.
 
 The schedule tests in `src/schedule/tests.rs` pass `SystemTime` values and never sleep. Tokens that expire in two hours are due from 30 minutes before, a 15-minute token at half its lifetime, two fields from the earlier expiry, and tokens without an expiry never; missing and refused tokens are due at once. Nothing is due before the retry time of a failed renewal. Request failures in a row wait 15 s, 30 s, then 1, 2, 4, 8, 15 and 15 minutes, and missed prompts 15 and 30 minutes, then 1, 2 and 2 hours. A request failure after a missed prompt waits 15 minutes, a success clears both the wait and the retry time, and each error kind is checked against its backoff.
+
+The expiry tests in `src/expiry/tests.rs` read `exp` from a JWT with other claims and round `1797379200.9` down. They get `None` for an `exp` given as a string, a payload without `exp`, a token of two segments, a payload that isn't base64url or isn't JSON, and an `exp` of `1e30`. `from_expires_in` adds 900 seconds and gives `None` for `u64::MAX`.
 
 The attempt test in `src/renew/tests.rs` reads a token field ahead of a static field of the same label, also after the token expired, the static field when there are no tokens, and nothing for a label in neither.
 
