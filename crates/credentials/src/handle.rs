@@ -27,7 +27,7 @@ struct Shared {
     published: Condvar,
 }
 
-enum TokenState {
+pub(crate) enum TokenState {
     /// No token yet: the first login hasn't succeeded.
     Missing,
     Valid(Tokens),
@@ -36,9 +36,12 @@ enum TokenState {
 }
 
 #[derive(Clone)]
-struct Tokens {
-    fields: Arc<Fields>,
-    generation: u64,
+pub(crate) struct Tokens {
+    pub(crate) fields: Arc<Fields>,
+    pub(crate) generation: u64,
+    /// When these fields replaced the previous ones, the start of their
+    /// lifetime for the renewal schedule.
+    pub(crate) published_at: SystemTime,
 }
 
 /// One read: the static fields and the token fields of one generation.
@@ -151,13 +154,13 @@ impl CredentialHandle {
         }
     }
 
-    /// Replaces the token fields with `tokens`, one generation on, and wakes
-    /// every `wait_ready`.
+    /// Replaces the token fields with `tokens`, published at `at`, one
+    /// generation on, and wakes every `wait_ready`.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the renewal publishes each login and refresh")
     )]
-    pub(crate) fn publish(&self, tokens: Fields) {
+    pub(crate) fn publish(&self, tokens: Fields, at: SystemTime) {
         {
             let mut state = self.state();
             let generation = match &*state {
@@ -167,6 +170,7 @@ impl CredentialHandle {
             *state = TokenState::Valid(Tokens {
                 fields: Arc::new(tokens),
                 generation,
+                published_at: at,
             });
         }
         self.shared.published.notify_all();

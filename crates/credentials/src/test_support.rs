@@ -1,6 +1,6 @@
 //! Test doubles: a `tracing` subscriber that collects events, for tests that
 //! check what a log line holds and what it leaves out, fake lookup sources,
-//! and a token store in memory.
+//! a field builder and a token store in memory.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -8,6 +8,7 @@ use std::{
     fmt::{Debug, Write as _},
     path::Path,
     sync::{Arc, Mutex},
+    time::SystemTime,
 };
 
 use tracing::{
@@ -16,7 +17,7 @@ use tracing::{
     span,
 };
 
-use crate::{CredentialError, Fields, TokenStore, lookup::Sources};
+use crate::{CredentialError, Fields, Secret, TokenStore, lookup::Sources};
 
 /// Sources with a fake environment of `env`, `dir` as the credentials
 /// directory, and an empty Keychain.
@@ -32,6 +33,15 @@ pub(crate) fn sources(
         env: move |name: &str| env.get(name).cloned(),
         credentials_dir: dir.map(Path::to_path_buf),
         keychain: |_| Ok(None),
+    }
+}
+
+/// A field holding `value` that expires at `expires`. Named in full, as
+/// `tracing` has a `Field` too.
+pub(crate) fn field(value: &str, expires: Option<SystemTime>) -> crate::Field {
+    crate::Field {
+        value: Secret::new(value.to_owned()),
+        expires,
     }
 }
 

@@ -6,20 +6,16 @@ use std::{
 use tracing::Level;
 
 use super::*;
-use crate::{Field, label, test_support::logged};
+use crate::{
+    label,
+    test_support::{field, logged},
+};
 
 /// Expiry of the access token in [`expiring_at`], in Unix seconds.
 const EXPIRES_UNIX_SECONDS: u64 = 1_797_379_200;
 
 fn expiry() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(EXPIRES_UNIX_SECONDS)
-}
-
-fn field(value: &str, expires: Option<SystemTime>) -> Field {
-    Field {
-        value: Secret::new(value.to_owned()),
-        expires,
-    }
 }
 
 fn handle() -> CredentialHandle {
@@ -33,6 +29,11 @@ fn access(value: &str, expires: Option<SystemTime>) -> Fields {
     let mut tokens = Fields::default();
     tokens.insert(label::ACCESS, field(value, expires));
     tokens
+}
+
+/// When the tests publish: an hour before [`expiry`].
+fn published_at() -> SystemTime {
+    expiry() - Duration::from_hours(1)
 }
 
 /// A read at a time no test token has expired by.
@@ -65,7 +66,7 @@ fn reads_say_login_in_progress_until_the_first_publish() {
         "{error:?}"
     );
 
-    handle.publish(access("tok-1", Some(expiry())));
+    handle.publish(access("tok-1", Some(expiry())), published_at());
 
     let current = handle.read(before_expiry()).expect("published");
     assert_eq!(exposed(&current, label::ACCESS).as_deref(), Some("tok-1"));
@@ -80,7 +81,7 @@ fn token_field_is_read_before_a_static_field_of_the_same_label() {
     let handle = handle();
     let mut tokens = access("tok-1", None);
     tokens.insert(label::PASSWORD, field("session-pass", None));
-    handle.publish(tokens);
+    handle.publish(tokens, published_at());
 
     let current = handle.read(before_expiry()).expect("published");
 
@@ -98,7 +99,7 @@ fn reads_fail_with_the_name_after_expiry() {
         label::REFRESH,
         field("ref-1", Some(expiry() + Duration::from_hours(1))),
     );
-    handle.publish(tokens);
+    handle.publish(tokens, published_at());
     let second = Duration::from_secs(1);
 
     assert!(handle.read(expiry() - second).is_ok());
@@ -114,7 +115,7 @@ fn reads_fail_with_the_name_after_expiry() {
 #[test]
 fn fields_without_expiry_never_expire() {
     let handle = handle();
-    handle.publish(access("tok-1", None));
+    handle.publish(access("tok-1", None), published_at());
 
     let year_later = expiry() + Duration::from_hours(365 * 24);
 
@@ -124,7 +125,7 @@ fn fields_without_expiry_never_expire() {
 #[test]
 fn report_refused_fails_reads_with_the_name() {
     let handle = handle();
-    handle.publish(access("tok-1", None));
+    handle.publish(access("tok-1", None), published_at());
     let current = handle.read(before_expiry()).expect("published");
 
     handle.report_refused(&current);
@@ -139,9 +140,9 @@ fn report_refused_fails_reads_with_the_name() {
 #[test]
 fn a_report_about_an_older_generation_is_ignored() {
     let handle = handle();
-    handle.publish(access("tok-1", None));
+    handle.publish(access("tok-1", None), published_at());
     let old = handle.read(before_expiry()).expect("generation 1");
-    handle.publish(access("tok-2", None));
+    handle.publish(access("tok-2", None), published_at());
 
     handle.report_refused(&old);
 
@@ -153,7 +154,7 @@ fn a_report_about_an_older_generation_is_ignored() {
 #[test]
 fn one_refused_event_per_generation() {
     let handle = handle();
-    handle.publish(access("tok-1", None));
+    handle.publish(access("tok-1", None), published_at());
     let current = handle.read(before_expiry()).expect("published");
 
     let ((), events) = logged(|| {
@@ -174,11 +175,11 @@ fn one_refused_event_per_generation() {
 #[test]
 fn a_publish_clears_a_refusal() {
     let handle = handle();
-    handle.publish(access("tok-1", None));
+    handle.publish(access("tok-1", None), published_at());
     let refused = handle.read(before_expiry()).expect("generation 1");
     handle.report_refused(&refused);
 
-    handle.publish(access("tok-2", None));
+    handle.publish(access("tok-2", None), published_at());
 
     let current = handle.read(before_expiry()).expect("generation 2");
     assert_eq!(exposed(&current, label::ACCESS).as_deref(), Some("tok-2"));
@@ -215,7 +216,7 @@ fn publish_later(handle: &CredentialHandle, tokens: Fields) -> thread::JoinHandl
     let handle = handle.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(50));
-        handle.publish(tokens);
+        handle.publish(tokens, published_at());
     })
 }
 
@@ -235,7 +236,7 @@ fn wait_ready_returns_ready_on_publish() {
     publisher.join().expect("publisher");
 
     let refused = handle();
-    refused.publish(access("tok-1", None));
+    refused.publish(access("tok-1", None), published_at());
     let current = refused.read(before_expiry()).expect("generation 1");
     refused.report_refused(&current);
     let publisher = publish_later(&refused, access("tok-2", None));
@@ -251,7 +252,7 @@ fn wait_ready_returns_ready_on_publish() {
 #[test]
 fn a_poisoned_lock_still_reads() {
     let handle = handle();
-    handle.publish(access("tok-1", None));
+    handle.publish(access("tok-1", None), published_at());
     let holder = handle.clone();
 
     let panicked = thread::spawn(move || {
