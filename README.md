@@ -17,7 +17,7 @@ cargo run --release -p polaris-datafeed -- crates/datafeed/config.yaml
 
 ## Crates
 
-The twenty-eight members share one version, and a release tags the repository `vX.Y.Z`. A consumer in another repository pins the crates it uses by that git tag.
+The twenty-nine members share one version, and a release tags the repository `vX.Y.Z`. A consumer in another repository pins the crates it uses by that git tag.
 
 | Crate | Package | What it is |
 | --- | --- | --- |
@@ -48,6 +48,7 @@ The twenty-eight members share one version, and a release tags the repository `v
 | [`crates/venues/common`](crates/venues/common/README.md) | `polaris-venue-common` | Shared hand-written error types and alpha-field helpers for generated venue crates |
 | [`crates/codegen`](crates/codegen/README.md) | `polaris-codegen` | Wire-schema DSL loader and code generator for venue feed protocols |
 | `crates/exporter` | `polaris-exporter` | Metrics exporter config and install shared by the polaris binaries |
+| `crates/credentials` | `polaris-credentials` | Secrets by name and renewable credentials for polaris hosts |
 | [`crates/tools/mdex`](crates/tools/mdex/README.md) | `polaris-mdex` | Offline diagnostic and replay explorer for pbn market-data files. The library reads and indexes a file; the `mdex` binary has no subcommands yet |
 
 The codegen input schemas are under `schemas/`.

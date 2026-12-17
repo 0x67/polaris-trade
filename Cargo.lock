@@ -2005,6 +2005,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "polaris-credentials"
+version = "0.12.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "polaris-datafeed"
 version = "0.12.0"
 dependencies = [
