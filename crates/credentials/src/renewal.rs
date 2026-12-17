@@ -217,13 +217,14 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
         let credential = self.handle.name();
         tracing::info!(credential = %credential, trigger = ?trigger, "renewal started");
 
-        let mut attempt = Attempt::new(
+        let mut attempt = Attempt {
             credential,
-            &self.statics,
-            current.as_deref(),
+            statics: &self.statics,
+            tokens: current.as_deref(),
             trigger,
-            &mut self.clock,
-        );
+            timing: &self.timing,
+            clock: &mut self.clock,
+        };
         let result = self.renew.renew(&mut attempt);
 
         let at = self.clock.now();

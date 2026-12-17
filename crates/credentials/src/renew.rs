@@ -1,12 +1,15 @@
-//! What a provider writes to renew a credential, and the view of the
-//! credential that its renewal call gets.
+//! What a provider writes to renew a credential, the view of the credential
+//! that its renewal call gets, and the helpers it builds the call from.
 
 use std::{
     thread,
     time::{Duration, SystemTime},
 };
 
-use crate::{Field, Fields, RenewError, schedule::Trigger};
+use crate::{
+    Field, Fields, RenewError,
+    schedule::{Timing, Trigger},
+};
 
 /// A provider's renewal call: a refresh, or a login that may wait for a 2FA
 /// prompt.
@@ -46,30 +49,15 @@ impl Clock for SystemClock {
 
 /// One renewal call's view of the credential.
 pub struct Attempt<'a> {
-    credential: &'a str,
-    statics: &'a Fields,
-    tokens: Option<&'a Fields>,
-    trigger: Trigger,
-    clock: &'a mut dyn Clock,
+    pub(crate) credential: &'a str,
+    pub(crate) statics: &'a Fields,
+    pub(crate) tokens: Option<&'a Fields>,
+    pub(crate) trigger: Trigger,
+    pub(crate) timing: &'a Timing,
+    pub(crate) clock: &'a mut dyn Clock,
 }
 
-impl<'a> Attempt<'a> {
-    pub(crate) fn new(
-        credential: &'a str,
-        statics: &'a Fields,
-        tokens: Option<&'a Fields>,
-        trigger: Trigger,
-        clock: &'a mut dyn Clock,
-    ) -> Self {
-        Self {
-            credential,
-            statics,
-            tokens,
-            trigger,
-            clock,
-        }
-    }
-
+impl Attempt<'_> {
     /// The credential's name.
     #[must_use]
     pub fn credential(&self) -> &str {
@@ -104,6 +92,46 @@ impl<'a> Attempt<'a> {
     )]
     pub(crate) fn trigger(&self) -> Trigger {
         self.trigger
+    }
+}
+
+/// A 2FA probe's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Probe<T> {
+    /// The prompt was approved. `T` is whatever the provider needs next, such
+    /// as the tokens the probe returned.
+    Approved(T),
+    /// No answer yet.
+    Pending,
+    /// The prompt was declined.
+    Refused,
+}
+
+/// Calls `probe` every `probe_interval` until it returns
+/// [`Probe::Approved`] or [`Probe::Refused`], or `approval_limit` passes.
+/// The time and the sleep between probes come from the attempt's clock.
+///
+/// # Errors
+///
+/// [`RenewError::ApprovalRefused`] for a declined prompt,
+/// [`RenewError::ApprovalUnanswered`] once `approval_limit` passes, and the
+/// first error `probe` returns.
+pub fn wait_for_approval<T>(
+    attempt: &mut Attempt<'_>,
+    mut probe: impl FnMut() -> Result<Probe<T>, RenewError>,
+) -> Result<T, RenewError> {
+    let limit = attempt.timing.approval_limit;
+    let deadline = attempt.now() + limit;
+    loop {
+        match probe()? {
+            Probe::Approved(value) => return Ok(value),
+            Probe::Refused => return Err(RenewError::ApprovalRefused),
+            Probe::Pending => {}
+        }
+        if attempt.now() >= deadline {
+            return Err(RenewError::ApprovalUnanswered { limit });
+        }
+        attempt.sleep(attempt.timing.probe_interval);
     }
 }
 
