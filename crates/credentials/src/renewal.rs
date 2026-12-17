@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    Credential, CredentialError, CredentialHandle, Fields, RenewError, TokenStore,
+    Credential, CredentialError, CredentialHandle, Fields, KeychainFailure, RenewError, TokenStore,
     renew::{Attempt, Clock, Renew, SystemClock},
     schedule::{Due, Schedule, Timing, Trigger, after_prompt},
 };
@@ -22,6 +22,8 @@ pub struct Renewal<R, S, C = SystemClock> {
     timing: Timing,
     clock: C,
     schedule: Schedule,
+    /// The published tokens failed to save, and the next poll saves them.
+    unsaved: bool,
 }
 
 impl<R: Renew, S: TokenStore> Renewal<R, S> {
@@ -74,6 +76,7 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
             timing,
             clock,
             schedule: Schedule::default(),
+            unsaved: false,
         })
     }
 
@@ -87,6 +90,10 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
     /// `check_interval` later. Calls the store and the provider, so call it on
     /// a thread that no reader waits for.
     pub fn poll(&mut self, now: SystemTime) -> SystemTime {
+        if self.unsaved {
+            self.save_published();
+        }
+
         let trigger = match self
             .schedule
             .due(&self.handle.snapshot(), now, &self.timing)
@@ -159,12 +166,32 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
         }
     }
 
-    /// Stores `tokens` before they are published. A failed save logs an
-    /// error, and the tokens are published anyway.
-    fn save(&self, tokens: &Fields) {
+    fn save_published(&mut self) {
+        if let Some(tokens) = self.handle.snapshot().tokens() {
+            self.save(&tokens.fields);
+        }
+    }
+
+    /// A failed save is retried at the next poll, except one too long for the
+    /// Keychain, which would fail again; those tokens stay in memory only.
+    fn save(&mut self, tokens: &Fields) {
         let credential = self.handle.name();
-        if let Err(error) = self.store.save(credential, tokens) {
-            tracing::error!(credential = %credential, %error, "token save failed");
+        match self.store.save(credential, tokens) {
+            Ok(()) => self.unsaved = false,
+            Err(CredentialError::Keychain {
+                failure: KeychainFailure::TooLong { .. },
+                ..
+            }) => {
+                self.unsaved = false;
+                tracing::warn!(
+                    credential = %credential,
+                    "tokens too long for the Keychain are kept in memory only"
+                );
+            }
+            Err(error) => {
+                self.unsaved = true;
+                tracing::error!(credential = %credential, %error, "token save failed");
+            }
         }
     }
 

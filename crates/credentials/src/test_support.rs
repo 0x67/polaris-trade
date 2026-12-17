@@ -4,11 +4,14 @@
 //! renewal call.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     ffi::OsString,
     fmt::{Debug, Write as _},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -48,7 +51,7 @@ pub(crate) fn field(value: &str, expires: Option<SystemTime>) -> crate::Field {
     }
 }
 
-/// A token store in memory whose next load can be made to fail.
+/// A token store in memory whose next load or saves can be made to fail.
 /// Clones share one store, so a test keeps a clone to look into the store a
 /// renewal owns.
 #[derive(Clone, Default)]
@@ -58,6 +61,8 @@ pub(crate) struct TestStore(Arc<StoreState>);
 struct StoreState {
     stored: Mutex<BTreeMap<String, Fields>>,
     next_load_error: Mutex<Option<CredentialError>>,
+    save_errors: Mutex<VecDeque<CredentialError>>,
+    saves: AtomicUsize,
     on_save: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
@@ -81,9 +86,23 @@ impl TestStore {
         store
     }
 
+    /// Makes the next saves fail with `errors`, in order.
+    pub(crate) fn fail_saves(&self, errors: impl IntoIterator<Item = CredentialError>) {
+        self.0
+            .save_errors
+            .lock()
+            .expect("store lock")
+            .extend(errors);
+    }
+
     /// Runs `hook` at the start of every save.
     pub(crate) fn on_save(&self, hook: impl Fn() + Send + 'static) {
         *self.0.on_save.lock().expect("store lock") = Some(Box::new(hook));
+    }
+
+    /// How many saves were asked for, failed ones included.
+    pub(crate) fn saves(&self) -> usize {
+        self.0.saves.load(Ordering::SeqCst)
     }
 
     /// The tokens stored for `credential`.
@@ -106,8 +125,12 @@ impl TokenStore for TestStore {
     }
 
     fn save(&self, credential: &str, tokens: &Fields) -> Result<(), CredentialError> {
+        self.0.saves.fetch_add(1, Ordering::SeqCst);
         if let Some(hook) = &*self.0.on_save.lock().expect("store lock") {
             hook();
+        }
+        if let Some(error) = self.0.save_errors.lock().expect("store lock").pop_front() {
+            return Err(error);
         }
         self.0
             .stored
