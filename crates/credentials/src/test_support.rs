@@ -1,6 +1,6 @@
 //! Test doubles: a `tracing` subscriber that collects events, for tests that
 //! check what a log line holds and what it leaves out, fake lookup sources,
-//! a field builder and a token store in memory.
+//! a field builder, a token store in memory and a fake clock.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -8,7 +8,7 @@ use std::{
     fmt::{Debug, Write as _},
     path::Path,
     sync::{Arc, Mutex},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use tracing::{
@@ -17,7 +17,7 @@ use tracing::{
     span,
 };
 
-use crate::{CredentialError, Fields, Secret, TokenStore, lookup::Sources};
+use crate::{Clock, CredentialError, Fields, Secret, TokenStore, lookup::Sources};
 
 /// Sources with a fake environment of `env`, `dir` as the credentials
 /// directory, and an empty Keychain.
@@ -91,6 +91,31 @@ impl TokenStore for TestStore {
             .expect("store lock")
             .insert(credential.to_owned(), tokens.clone());
         Ok(())
+    }
+}
+
+/// A clock that moves only when a test moves it or a renewal call sleeps.
+/// Clones share one time.
+#[derive(Clone)]
+pub(crate) struct FakeClock(Arc<Mutex<SystemTime>>);
+
+impl FakeClock {
+    pub(crate) fn at(time: SystemTime) -> Self {
+        Self(Arc::new(Mutex::new(time)))
+    }
+
+    pub(crate) fn advance(&self, by: Duration) {
+        *self.0.lock().expect("clock lock") += by;
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().expect("clock lock")
+    }
+
+    fn sleep(&mut self, duration: Duration) {
+        self.advance(duration);
     }
 }
 

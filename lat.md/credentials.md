@@ -52,6 +52,12 @@ A reader that sees the provider refuse a token passes its `Current` to `report_r
 
 `failed` picks a [[crates/credentials/src/schedule.rs#Backoff]] by the error. A failed request, a refused refresh token or a missing field waits 15 seconds, doubling to 15 minutes. A refused login, a refused or unanswered 2FA prompt or a replaced session waits 15 minutes, doubling to 2 hours, so the phone isn't prompted again at once. Each wait doubles the previous one within the chosen backoff's bounds, so a request failure after a missed prompt still waits 15 minutes, and a success starts over. [[crates/credentials/src/schedule.rs#Timing]] holds these values and the renewal's other intervals; a host changes single fields of `Timing::default()`.
 
+## Renewal call
+
+A provider renews a credential by implementing [[crates/credentials/src/renew.rs#Renew]]: one method that runs its refresh or login requests and returns the token fields to store, each with its expiry.
+
+The call gets an [[crates/credentials/src/renew.rs#Attempt]], its view of the credential. `field` returns the token field with a label ahead of the static field, expired and refused ones included, since a refresh needs the refresh token whatever happened to the access token. `now` and `sleep` go through the renewal's [[crates/credentials/src/renew.rs#Clock]], which is [[crates/credentials/src/renew.rs#SystemClock]] outside tests, so tests of a login that waits for a 2FA prompt don't sleep.
+
 ## Keychain
 
 On macOS, [[crates/credentials/src/keychain.rs#find]] reads a generic password item by running `/usr/bin/security find-generic-password -g` by absolute path, so a `PATH` entry can't replace the tool.
@@ -70,7 +76,7 @@ Every failure is one of the enums below, and their messages and fields leave out
 
 ## Tests
 
-In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, the credential load, the handle, the renewal schedule and the `security` calls.
+In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, the credential load, the handle, the renewal schedule, the renewal call's view and the `security` calls.
 
 `debug_and_display_print_the_marker` checks that `{:?}`, `{:#?}` and `{}` print the marker and that a struct deriving `Debug` around a `Secret` shows its other fields but not the value. The two `compile_fail` doc tests on `Secret` run under `cargo test --doc`.
 
@@ -83,5 +89,7 @@ The load tests in `src/credential/tests.rs` take their fake sources from `src/te
 The handle tests in `src/handle/tests.rs` publish token fields to a handle with a username and password. Reads must say `LoginInProgress` until the first publish, prefer a token field to a static field of the same label, succeed a second before the earliest expiry and fail with `Expired` at it and after it, and never expire for fields without an expiry. After `report_refused` reads fail with `Refused`, but a report with a `Current` from before the last publish doesn't change the state, two reports of one generation log one event, and a publish clears the refusal. `wait_ready` returns `Stopped` for a stop flag set before or during the wait, `Ready` within a second of a publish from another thread, and, after a refusal, `Ready` only once the next generation is published. A lock poisoned by a panicking thread still reads.
 
 The schedule tests in `src/schedule/tests.rs` pass `SystemTime` values and never sleep. Tokens that expire in two hours are due from 30 minutes before, a 15-minute token at half its lifetime, two fields from the earlier expiry, and tokens without an expiry never; missing and refused tokens are due at once. Nothing is due before the retry time of a failed renewal. Request failures in a row wait 15 s, 30 s, then 1, 2, 4, 8, 15 and 15 minutes, and missed prompts 15 and 30 minutes, then 1, 2 and 2 hours. A request failure after a missed prompt waits 15 minutes, a success clears both the wait and the retry time, and each error kind is checked against its backoff.
+
+The attempt test in `src/renew/tests.rs` reads a token field ahead of a static field of the same label, also after the token expired, the static field when there are no tokens, and nothing for a label in neither.
 
 `exit_status_and_stderr_are_classified`, `password_line_is_decoded`, `value_at_the_limit_builds_one_line` and `value_over_the_limit_is_refused_before_running` in `src/keychain/tests.rs` run on macOS without touching the Keychain. Four more tests there are `#[ignore]`, since they use the login Keychain of the user who runs them. They check that an item added with `security add-generic-password` is found by `lookup`, a missing item is `None`, a non-ASCII value reads back as text, and a two-field document saved by the `Keychain` store loads back with the same labels, values and expiries. Each adds its item under an account unique to the run and deletes it when the test ends. Run them with `cargo nextest run -p polaris-credentials --run-ignored ignored-only`.
