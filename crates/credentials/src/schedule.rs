@@ -83,6 +83,8 @@ pub(crate) enum Due {
 #[derive(Default)]
 pub(crate) struct Schedule {
     status: Status,
+    /// When the last renewal, or adoption of stored tokens, succeeded.
+    last_renewed: Option<SystemTime>,
 }
 
 #[derive(Default)]
@@ -128,9 +130,17 @@ impl Schedule {
         }
     }
 
-    /// A renewal succeeded, so the next failure starts from the shortest wait.
-    pub(crate) fn renewed(&mut self) {
+    /// A renewal succeeded at `at`, so the next failure starts from the
+    /// shortest wait.
+    pub(crate) fn renewed(&mut self, at: SystemTime) {
         self.status = Status::Waiting;
+        self.last_renewed = Some(at);
+    }
+
+    /// When the last renewal succeeded, `None` before the first one in this
+    /// process.
+    pub(crate) fn last_renewed(&self) -> Option<SystemTime> {
+        self.last_renewed
     }
 
     /// A renewal failed at `at`: doubles the previous wait, keeps it within

@@ -132,7 +132,7 @@ fn never_called() -> impl Renew {
 /// A renewal call that records each attempt's trigger and returns `tok-2`.
 fn records_triggers(triggers: Arc<Mutex<Vec<Trigger>>>) -> impl Renew {
     scripted(move |attempt| {
-        triggers.lock().expect("triggers").push(attempt.trigger());
+        triggers.lock().expect("triggers").push(attempt.trigger);
         Ok(access("tok-2", second_expiry()))
     })
 }

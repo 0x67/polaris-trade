@@ -14,7 +14,7 @@ use std::{
 use crate::{
     Credential, CredentialError, CredentialHandle, Fields, KeychainFailure, RenewError, TokenStore,
     handle::TokenState,
-    renew::{Attempt, Clock, Renew, SystemClock},
+    renew::{Attempt, Clock, Renew, SystemClock, newer_stored},
     schedule::{Due, Schedule, Timing, Trigger, after_prompt},
 };
 
@@ -183,26 +183,16 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
     /// A failed re-read counts as no stored tokens.
     fn adopt_newer_stored(&mut self) -> bool {
         let credential = self.handle.name();
-        let stored = match self.store.load(credential) {
-            Ok(stored) => stored,
-            Err(error) => {
-                tracing::warn!(credential = %credential, %error, "token store re-read failed");
-                return false;
-            }
-        };
-
-        let published = self
-            .handle
-            .snapshot()
-            .tokens()
-            .and_then(|tokens| tokens.fields.earliest_expiry());
-        let Some(stored) = stored.filter(|stored| stored.earliest_expiry() > published) else {
+        let state = self.handle.snapshot();
+        let published = state.tokens().map(|tokens| &*tokens.fields);
+        let Some(stored) = newer_stored(&self.store, credential, published) else {
             return false;
         };
 
+        let at = self.clock.now();
         let expires_unix = stored.earliest_expiry().map(unix_seconds);
-        self.handle.publish(stored, self.clock.now());
-        self.schedule.renewed();
+        self.handle.publish(stored, at);
+        self.schedule.renewed(at);
         self.unsaved = false;
         tracing::info!(credential = %credential, expires_unix, "stored tokens adopted");
         true
@@ -222,7 +212,9 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
             statics: &self.statics,
             tokens: current.as_deref(),
             trigger,
+            last_renewed: self.schedule.last_renewed(),
             timing: &self.timing,
+            store: &self.store,
             clock: &mut self.clock,
         };
         let result = self.renew.renew(&mut attempt);
@@ -244,7 +236,7 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
 
         let expires_unix = tokens.earliest_expiry().map(unix_seconds);
         self.handle.publish(tokens, at);
-        self.schedule.renewed();
+        self.schedule.renewed(at);
         tracing::info!(
             credential = %self.handle.name(),
             expires_unix,
