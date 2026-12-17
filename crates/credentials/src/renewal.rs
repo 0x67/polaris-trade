@@ -8,6 +8,7 @@ use std::{
 
 use crate::{
     Credential, CredentialError, CredentialHandle, Fields, KeychainFailure, RenewError, TokenStore,
+    handle::TokenState,
     renew::{Attempt, Clock, Renew, SystemClock},
     schedule::{Due, Schedule, Timing, Trigger, after_prompt},
 };
@@ -24,6 +25,8 @@ pub struct Renewal<R, S, C = SystemClock> {
     schedule: Schedule,
     /// The published tokens failed to save, and the next poll saves them.
     unsaved: bool,
+    /// The generation whose expiry was logged.
+    expired_generation: Option<u64>,
 }
 
 impl<R: Renew, S: TokenStore> Renewal<R, S> {
@@ -77,6 +80,7 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
             clock,
             schedule: Schedule::default(),
             unsaved: false,
+            expired_generation: None,
         })
     }
 
@@ -90,25 +94,69 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
     /// `check_interval` later. Calls the store and the provider, so call it on
     /// a thread that no reader waits for.
     pub fn poll(&mut self, now: SystemTime) -> SystemTime {
+        let state = self.handle.snapshot();
+        self.log_expiry(&state, now);
+        let due = self.schedule.due(&state, now, &self.timing);
+
+        // another process may have renewed since: a retried save would
+        // overwrite its tokens, and a call would renew them a second time
+        if (self.unsaved || matches!(due, Due::Now(_))) && self.adopt_newer_stored() {
+            return self.next_poll_after_work();
+        }
         if self.unsaved {
             self.save_published();
         }
 
-        let trigger = match self
-            .schedule
-            .due(&self.handle.snapshot(), now, &self.timing)
-        {
-            Due::Now(trigger) => trigger,
-            due => return self.next_poll(due, now),
+        let Due::Now(trigger) = due else {
+            return self.next_poll(due, now);
         };
         self.renew_now(trigger);
+        self.next_poll_after_work()
+    }
 
-        // count from the call's end: a login can take its whole approval limit
-        let now = self.clock.now();
-        let due = self
-            .schedule
-            .due(&self.handle.snapshot(), now, &self.timing);
-        self.next_poll(due, now)
+    /// Logs the first poll after a generation's earliest expiry, from which
+    /// reads fail with `Expired`.
+    fn log_expiry(&mut self, state: &TokenState, now: SystemTime) {
+        let Some(tokens) = state.tokens() else {
+            return;
+        };
+        let expired = tokens
+            .fields
+            .earliest_expiry()
+            .is_some_and(|expiry| now >= expiry);
+        if expired && self.expired_generation != Some(tokens.generation) {
+            self.expired_generation = Some(tokens.generation);
+            tracing::error!(credential = %self.handle.name(), "credential expired");
+        }
+    }
+
+    /// Publishes stored tokens that expire later than the published ones.
+    /// A failed re-read counts as no stored tokens.
+    fn adopt_newer_stored(&mut self) -> bool {
+        let credential = self.handle.name();
+        let stored = match self.store.load(credential) {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(credential = %credential, %error, "token store re-read failed");
+                return false;
+            }
+        };
+
+        let published = self
+            .handle
+            .snapshot()
+            .tokens()
+            .and_then(|tokens| tokens.fields.earliest_expiry());
+        let Some(stored) = stored.filter(|stored| stored.earliest_expiry() > published) else {
+            return false;
+        };
+
+        let expires_unix = stored.earliest_expiry().map(unix_seconds);
+        self.handle.publish(stored, self.clock.now());
+        self.schedule.renewed();
+        self.unsaved = false;
+        tracing::info!(credential = %credential, expires_unix, "stored tokens adopted");
+        true
     }
 
     fn renew_now(&mut self, trigger: Trigger) {
@@ -193,6 +241,16 @@ impl<R: Renew, S: TokenStore, C: Clock> Renewal<R, S, C> {
                 tracing::error!(credential = %credential, %error, "token save failed");
             }
         }
+    }
+
+    /// The due time after a call or an adoption, counted from the clock: a
+    /// login can take its whole approval limit.
+    fn next_poll_after_work(&self) -> SystemTime {
+        let now = self.clock.now();
+        let due = self
+            .schedule
+            .due(&self.handle.snapshot(), now, &self.timing);
+        self.next_poll(due, now)
     }
 
     /// The due time, at most `check_interval` from `now`. A renewal still due

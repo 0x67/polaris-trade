@@ -46,9 +46,18 @@ fn refresh_expiry() -> SystemTime {
 }
 
 fn credential<S>(tokens: Option<Fields>, store: S) -> Credential<S> {
+    credential_of("user-1", "pass-1", tokens, store)
+}
+
+fn credential_of<S>(
+    username: &str,
+    password: &str,
+    tokens: Option<Fields>,
+    store: S,
+) -> Credential<S> {
     let mut statics = Fields::default();
-    statics.insert(label::USERNAME, field("user-1", None));
-    statics.insert(label::PASSWORD, field("pass-1", None));
+    statics.insert(label::USERNAME, field(username, None));
+    statics.insert(label::PASSWORD, field(password, None));
     statics.insert(label::PIN, field("123456", None));
     Credential {
         config: CredentialConfig {
@@ -479,4 +488,172 @@ fn replaced_session_is_logged_as_another_session() {
         fields.contains(&format!("retry_unix={retry_unix}")),
         "{fields}"
     );
+}
+
+#[test]
+fn newer_stored_tokens_are_published_without_a_renewal_call() {
+    let clock = FakeClock::at(start());
+    let store = TestStore::holding(NAME, access("tok-3", second_expiry()));
+    let mut renewal = renewal(never_called(), store.clone(), &clock);
+
+    let (_, events) = logged(|| poll_at(&mut renewal, &clock, first_due()));
+
+    assert_eq!(
+        read_access(&renewal.handle(), &clock).as_deref(),
+        Some("tok-3")
+    );
+    let adopted = events_with(&events, "stored tokens adopted");
+    assert_eq!(adopted.len(), 1, "{events:?}");
+    let (level, fields) = adopted[0];
+    assert_eq!(*level, Level::INFO);
+    let expires_unix = format!("expires_unix={}", unix_seconds(second_expiry()));
+    assert!(fields.contains(&expires_unix), "{fields}");
+    assert_eq!(store.saves(), 0);
+}
+
+#[test]
+fn equal_or_older_stored_tokens_still_renew() {
+    for stored_expiry in [first_expiry(), first_expiry() - Duration::from_mins(1)] {
+        let clock = FakeClock::at(start());
+        let store = TestStore::holding(NAME, access("tok-0", stored_expiry));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut renewal = renewal(returns_tok_2(Arc::clone(&calls)), store, &clock);
+
+        poll_at(&mut renewal, &clock, first_due());
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "{stored_expiry:?}");
+        assert_eq!(
+            read_access(&renewal.handle(), &clock).as_deref(),
+            Some("tok-2")
+        );
+    }
+}
+
+#[test]
+fn failed_reread_still_renews() {
+    let clock = FakeClock::at(start());
+    let store =
+        TestStore::failing_load(keychain_failure(KeychainFailure::Unreachable { exit: 36 }));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut renewal = renewal(returns_tok_2(Arc::clone(&calls)), store, &clock);
+
+    let (_, events) = logged(|| poll_at(&mut renewal, &clock, first_due()));
+
+    let warnings: Vec<_> = events
+        .iter()
+        .filter(|(level, _)| *level == Level::WARN)
+        .collect();
+    assert_eq!(warnings.len(), 1, "{events:?}");
+    assert!(warnings[0].1.contains("re-read failed"), "{warnings:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        read_access(&renewal.handle(), &clock).as_deref(),
+        Some("tok-2")
+    );
+}
+
+#[test]
+fn retried_save_adopts_newer_stored_tokens_instead_of_overwriting_them() {
+    let clock = FakeClock::at(start());
+    let store = TestStore::default();
+    store.fail_saves([keychain_failure(KeychainFailure::Exit { exit: Some(1) })]);
+    let mut renewal = renewal(returns_tok_2(Arc::default()), store.clone(), &clock);
+    poll_at(&mut renewal, &clock, first_due());
+
+    let newer = access("tok-3", second_expiry() + Duration::from_hours(1));
+    store.save(NAME, &newer).expect("another process saves");
+    poll_at(&mut renewal, &clock, first_due() + Duration::from_mins(1));
+
+    assert_eq!(
+        read_access(&renewal.handle(), &clock).as_deref(),
+        Some("tok-3")
+    );
+    assert_eq!(store.saves(), 2);
+    let stored = store.stored(NAME).expect("the other process's tokens");
+    assert_eq!(
+        stored.get(label::ACCESS).map(|f| f.value.expose()),
+        Some("tok-3")
+    );
+}
+
+#[test]
+fn expiry_is_logged_once_per_generation() {
+    let clock = FakeClock::at(start());
+    let short_expiry = first_expiry() + Duration::from_mins(14);
+    let mut results = VecDeque::from([
+        Err(request_failed()),
+        Err(request_failed()),
+        Err(request_failed()),
+        Err(request_failed()),
+        Ok(access("tok-2", short_expiry)),
+        Err(request_failed()),
+        Err(request_failed()),
+    ]);
+    let renew = scripted(move |_| results.pop_front().expect("a scripted result"));
+    let mut renewal = renewal(renew, TestStore::default(), &clock);
+
+    // the polls after the first expiry come after each backoff
+    let polls = [0, 1, 2, 4].map(|mins| first_expiry() + Duration::from_mins(mins));
+    let ((), events) = logged(|| {
+        poll_at(&mut renewal, &clock, first_due());
+        for at in polls {
+            poll_at(&mut renewal, &clock, at);
+        }
+        poll_at(&mut renewal, &clock, short_expiry);
+        poll_at(&mut renewal, &clock, short_expiry + Duration::from_mins(1));
+    });
+
+    let expired = events_with(&events, "credential expired");
+    assert_eq!(expired.len(), 2, "{events:?}");
+    for (level, fields) in expired {
+        assert_eq!(*level, Level::ERROR);
+        assert!(fields.contains("credential=broker-data"), "{fields}");
+    }
+}
+
+#[test]
+fn no_event_holds_a_field_value() {
+    let clock = FakeClock::at(start());
+    let store = TestStore::default();
+    store.fail_saves([keychain_failure(KeychainFailure::Exit { exit: Some(1) })]);
+    let short_expiry = first_due() + Duration::from_mins(10);
+    let mut results = VecDeque::from([
+        Ok(access("tok-SECRET-2", short_expiry)),
+        Err(request_failed()),
+        Err(request_failed()),
+    ]);
+    let renew = scripted(move |_| results.pop_front().expect("a scripted result"));
+    let credential = credential_of(
+        "user-SECRET",
+        "pass-SECRET",
+        Some(access("tok-SECRET", first_expiry())),
+        store,
+    );
+    let mut renewal =
+        Renewal::with_clock(credential, renew, Timing::default(), clock.clone()).expect("timing");
+    let handle = renewal.handle();
+
+    let (read_error, events) = logged(|| {
+        poll_at(&mut renewal, &clock, first_due());
+        poll_at(&mut renewal, &clock, first_due() + Duration::from_mins(1));
+        poll_at(&mut renewal, &clock, first_due() + Duration::from_mins(5));
+        poll_at(&mut renewal, &clock, short_expiry + Duration::from_mins(1));
+        handle.read(clock.now()).expect_err("expired")
+    });
+
+    for message in [
+        "token save failed",
+        "credential renewed",
+        "renewal failed",
+        "credential expired",
+    ] {
+        assert!(
+            !events_with(&events, message).is_empty(),
+            "{message} not logged"
+        );
+    }
+    for (_, fields) in &events {
+        assert!(!fields.contains("SECRET"), "{fields}");
+    }
+    assert!(!read_error.to_string().contains("SECRET"), "{read_error}");
 }
