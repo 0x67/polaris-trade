@@ -58,6 +58,12 @@ A provider renews a credential by implementing [[crates/credentials/src/renew.rs
 
 The call gets an [[crates/credentials/src/renew.rs#Attempt]], its view of the credential. `field` returns the token field with a label ahead of the static field, expired and refused ones included, since a refresh needs the refresh token whatever happened to the access token. `now` and `sleep` go through the renewal's [[crates/credentials/src/renew.rs#Clock]], which is [[crates/credentials/src/renew.rs#SystemClock]] outside tests, so tests of a login that waits for a 2FA prompt don't sleep.
 
+### Approval wait
+
+A login whose provider sends a 2FA prompt waits for the answer with [[crates/credentials/src/renew.rs#wait_for_approval]], which leaves every request to the provider.
+
+It calls the provider's probe, a request to a protected endpoint, every `probe_interval` (5 s by default) on the attempt's clock. A [[crates/credentials/src/renew.rs#Probe]] of `Approved` returns its value, which may be the tokens or whatever the provider's next request needs. `Refused` fails with `ApprovalRefused`, and a probe still `Pending` once `approval_limit` has passed fails with `ApprovalUnanswered`. Both start the longer wait after a prompt. A probe error is returned at once.
+
 ### Token expiry
 
 The `expiry` module gives a provider the expiry of a token it got back, which the renewal schedule needs on every token field.
@@ -119,6 +125,8 @@ The load tests in `src/credential/tests.rs` take their fake sources from `src/te
 The handle tests in `src/handle/tests.rs` publish token fields to a handle with a username and password. Reads must say `LoginInProgress` until the first publish, prefer a token field to a static field of the same label, succeed a second before the earliest expiry and fail with `Expired` at it and after it, and never expire for fields without an expiry. After `report_refused` reads fail with `Refused`, but a report with a `Current` from before the last publish doesn't change the state, two reports of one generation log one event, and a publish clears the refusal. `wait_ready` returns `Stopped` for a stop flag set before or during the wait, `Ready` within a second of a publish from another thread, and, after a refusal, `Ready` only once the next generation is published. A lock poisoned by a panicking thread still reads. A read on the test thread returns the old token during a renewal call that blocks `poll` on another thread, and the new one after the call returns.
 
 The schedule tests in `src/schedule/tests.rs` pass `SystemTime` values and never sleep. Tokens that expire in two hours are due from 30 minutes before, a 15-minute token at half its lifetime, two fields from the earlier expiry, and tokens without an expiry never; missing and refused tokens are due at once. Nothing is due before the retry time of a failed renewal. Request failures in a row wait 15 s, 30 s, then 1, 2, 4, 8, 15 and 15 minutes, and missed prompts 15 and 30 minutes, then 1, 2 and 2 hours. A request failure after a missed prompt waits 15 minutes, a success clears both the wait and the retry time, and each error kind is checked against its backoff.
+
+The approval test in `src/renew/tests.rs` runs `wait_for_approval` on a fake clock with the default timing. An immediate approval leaves the clock where it was, and three pending answers before the approval move it 15 s. Refusals and probe errors end the wait at once, with `ApprovalRefused` or the probe's error. When the probe never answers, the result is `ApprovalUnanswered` with the 5-minute limit after 5 minutes to 5 minutes 5 seconds on the fake clock, in under a second of wall time.
 
 The expiry tests in `src/expiry/tests.rs` read `exp` from a JWT with other claims and round `1797379200.9` down. They get `None` for an `exp` given as a string, a payload without `exp`, a token of two segments, a payload that isn't base64url or isn't JSON, and an `exp` of `1e30`. `from_expires_in` adds 900 seconds and gives `None` for `u64::MAX`.
 

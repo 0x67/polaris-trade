@@ -43,7 +43,7 @@ pub use credential::{Credential, CredentialConfig, Field, Fields, StaticField, l
 pub use error::{CredentialError, KeychainFailure, RenewError};
 pub use handle::{CredentialHandle, Current, WaitOutcome};
 pub use lookup::{Source, lookup};
-pub use renew::{Attempt, Clock, Renew, SystemClock};
+pub use renew::{Attempt, Clock, Probe, Renew, SystemClock, wait_for_approval};
 pub use renewal::{Renewal, RenewalThread};
 pub use schedule::{Backoff, Timing};
 pub use secret::Secret;
