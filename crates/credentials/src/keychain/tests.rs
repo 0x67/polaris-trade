@@ -1,6 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::*;
+use crate::{Field, Fields, TokenStore};
 
 #[test]
 fn exit_status_and_stderr_are_classified() {
@@ -84,21 +85,54 @@ fn password_line_is_decoded() {
     }
 }
 
+#[test]
+fn value_at_the_limit_builds_one_line() {
+    let value = "v".repeat(3_840);
+
+    let line = add_command(TOKEN_SERVICE, "broker-data", &value).expect("at the limit");
+
+    assert_eq!(
+        line.as_str(),
+        format!("add-generic-password -U -s polaris.tokens -a broker-data -w {value}\n")
+    );
+}
+
+#[test]
+fn value_over_the_limit_is_refused_before_running() {
+    let refused = add_command(TOKEN_SERVICE, "broker-data", &"v".repeat(3_841));
+
+    assert_eq!(
+        refused.map(|line| line.len()),
+        Err(KeychainFailure::TooLong {
+            len: 3_841,
+            limit: 3_840
+        })
+    );
+}
+
 /// A generic password item under an account no other run uses, deleted when
 /// the guard drops, so a failed assertion still leaves the Keychain as it was.
 struct TestItem {
+    service: &'static str,
     account: String,
 }
 
 impl TestItem {
-    fn add(value: &str) -> Self {
+    /// An account under `service` that the test creates itself.
+    fn reserve(service: &'static str) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock after 1970")
             .as_nanos();
-        let item = Self {
+        Self {
+            service,
             account: format!("polaris-test-{}-{nanos}", std::process::id()),
-        };
+        }
+    }
+
+    /// An item with service `polaris`, made the way a developer makes one.
+    fn add(value: &str) -> Self {
+        let item = Self::reserve(STATIC_SERVICE);
         let status = Command::new(SECURITY)
             .args(["add-generic-password", "-s", STATIC_SERVICE, "-a"])
             .args([item.account.as_str(), "-w", value])
@@ -112,10 +146,49 @@ impl TestItem {
 impl Drop for TestItem {
     fn drop(&mut self) {
         let _ = Command::new(SECURITY)
-            .args(["delete-generic-password", "-s", STATIC_SERVICE, "-a"])
+            .args(["delete-generic-password", "-s", self.service, "-a"])
             .arg(&self.account)
             .output();
     }
+}
+
+const EXPIRES_UNIX_SECONDS: u64 = 1_797_379_200;
+
+#[test]
+#[ignore = "reads and writes the login Keychain"]
+fn document_round_trips_through_security() {
+    let item = TestItem::reserve(TOKEN_SERVICE);
+    // Unix seconds, as the document stores them
+    let expires = UNIX_EPOCH + Duration::from_secs(EXPIRES_UNIX_SECONDS);
+    let mut tokens = Fields::default();
+    tokens.insert(
+        "access",
+        Field {
+            value: Secret::new("tok-1".to_owned()),
+            expires: Some(expires),
+        },
+    );
+    tokens.insert(
+        "refresh",
+        Field {
+            value: Secret::new("ref-1".to_owned()),
+            expires: None,
+        },
+    );
+
+    crate::Keychain.save(&item.account, &tokens).expect("save");
+    let loaded = crate::Keychain
+        .load(&item.account)
+        .expect("load")
+        .expect("stored");
+
+    let read = |label| {
+        loaded
+            .get(label)
+            .map(|field| (field.value.expose().to_owned(), field.expires))
+    };
+    assert_eq!(read("access"), Some(("tok-1".to_owned(), Some(expires))));
+    assert_eq!(read("refresh"), Some(("ref-1".to_owned(), None)));
 }
 
 // Reads the login Keychain of the user running the tests; run with
