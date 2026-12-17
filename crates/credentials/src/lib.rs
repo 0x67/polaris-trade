@@ -13,7 +13,10 @@
 //!
 //! A host loads each renewable login at start with [`Credential::load`].
 //! Readers hold a [`CredentialHandle`], which gives the current fields from
-//! memory as a [`Current`] and never waits for a renewal.
+//! memory as a [`Current`] and never waits for a renewal. [`Timing`] sets when
+//! a renewal is due, by default 30 minutes before the earliest token expiry or
+//! at half the lifetime of a shorter token, and how long it waits after a
+//! failure.
 
 mod credential;
 mod error;
@@ -21,6 +24,11 @@ mod handle;
 #[cfg(target_os = "macos")]
 mod keychain;
 mod lookup;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the renewal asks the schedule when to renew")
+)]
+mod schedule;
 mod secret;
 mod store;
 #[cfg(test)]
@@ -30,6 +38,7 @@ pub use credential::{Credential, CredentialConfig, Field, Fields, StaticField, l
 pub use error::{CredentialError, KeychainFailure, RenewError};
 pub use handle::{CredentialHandle, Current, WaitOutcome};
 pub use lookup::{Source, lookup};
+pub use schedule::{Backoff, Timing};
 pub use secret::Secret;
 #[cfg(target_os = "macos")]
 pub use store::Keychain;
