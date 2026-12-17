@@ -2,6 +2,41 @@
 
 Version 0.2.0 is the first public release. Earlier versions were internal releases.
 
+## [0.13.0](https://github.com/0x67/polaris-trade/compare/v0.12.0...v0.13.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **broadcast:** read the upstream password by secret name ([#146](https://github.com/0x67/polaris-trade/issues/146))
+* **exporter:** read otlp header values by secret name ([#145](https://github.com/0x67/polaris-trade/issues/145))
+* **datafeed:** read the soupbintcp password and broker credentials by name ([#144](https://github.com/0x67/polaris-trade/issues/144))
+
+### Features
+
+* **broadcast:** read the upstream password by secret name ([#146](https://github.com/0x67/polaris-trade/issues/146)) ([5bebb34](https://github.com/0x67/polaris-trade/commit/5bebb34278b1abe87285be74aba6b24b0420ed59))
+* **credentials:** add the renewal call a provider implements ([#151](https://github.com/0x67/polaris-trade/issues/151)) ([bfb717c](https://github.com/0x67/polaris-trade/commit/bfb717c1ebeb7ffedaeb0f9d23564173bdfd7716))
+* **credentials:** add the renewal schedule and its failure backoff ([#150](https://github.com/0x67/polaris-trade/issues/150)) ([e96a4e4](https://github.com/0x67/polaris-trade/commit/e96a4e4641f6c069ea7ecc2dbc8a57936286f797))
+* **credentials:** add the secret type and errors ([#140](https://github.com/0x67/polaris-trade/issues/140)) ([248a349](https://github.com/0x67/polaris-trade/commit/248a3498cef50f2484a9c1cdc0c39ed3a27a4b9b))
+* **credentials:** adopt newer stored tokens and log a credential's expiry ([#154](https://github.com/0x67/polaris-trade/issues/154)) ([8a1b9c6](https://github.com/0x67/polaris-trade/commit/8a1b9c603dbbfb1edf8bac0ea61193018787ef89))
+* **credentials:** keep token fields in a memory or keychain store ([#147](https://github.com/0x67/polaris-trade/issues/147)) ([d09e0cd](https://github.com/0x67/polaris-trade/commit/d09e0cd4d2893aca80c0ec6b08b64164c4abf325))
+* **credentials:** load a renewable credential's static fields and stored tokens ([#148](https://github.com/0x67/polaris-trade/issues/148)) ([1cf2ecf](https://github.com/0x67/polaris-trade/commit/1cf2ecf590f45e8d5bd41386ed4df39dae6c45ca))
+* **credentials:** look up secrets by name ([#141](https://github.com/0x67/polaris-trade/issues/141)) ([744f169](https://github.com/0x67/polaris-trade/commit/744f169e685f927a3e0e3eca7c6be9a552870507))
+* **credentials:** read a credential's current fields through a handle ([#149](https://github.com/0x67/polaris-trade/issues/149)) ([084e013](https://github.com/0x67/polaris-trade/commit/084e0130df7d76cb96a5536e71570913aac0c692))
+* **credentials:** read macOS Keychain items through security ([#143](https://github.com/0x67/polaris-trade/issues/143)) ([0afb10b](https://github.com/0x67/polaris-trade/commit/0afb10bcc063095a7b66afddc3a8a9859e37cdb9))
+* **credentials:** read token expiries from a JWT or expires_in ([#156](https://github.com/0x67/polaris-trade/issues/156)) ([0e8af6e](https://github.com/0x67/polaris-trade/commit/0e8af6ec7c5a6f96827f33e289374c891872a801))
+* **credentials:** refresh or log in, backing off a replaced session ([#158](https://github.com/0x67/polaris-trade/issues/158)) ([10633b1](https://github.com/0x67/polaris-trade/commit/10633b1c7e8fd554b99114e43e7fad6f98f9f9e0))
+* **credentials:** renew a due credential, then save and publish its tokens ([#152](https://github.com/0x67/polaris-trade/issues/152)) ([82fe067](https://github.com/0x67/polaris-trade/commit/82fe06714e7a353d634f4c8e85dfb4936fbfe54d))
+* **credentials:** retry a failed token save at the next poll ([#153](https://github.com/0x67/polaris-trade/issues/153)) ([e78a1ef](https://github.com/0x67/polaris-trade/commit/e78a1efac1fd7adcbfee1be94e60526cd50f2826))
+* **credentials:** run a renewal on its own thread ([#155](https://github.com/0x67/polaris-trade/issues/155)) ([d5e57bc](https://github.com/0x67/polaris-trade/commit/d5e57bc577251300192ed92c4267e94221a575a3))
+* **credentials:** wait for a 2FA approval on the attempt's clock ([#157](https://github.com/0x67/polaris-trade/issues/157)) ([40cc409](https://github.com/0x67/polaris-trade/commit/40cc409ebb9c23f6599fe2d0c429425caf774667))
+* **datafeed:** read the soupbintcp password and broker credentials by name ([#144](https://github.com/0x67/polaris-trade/issues/144)) ([61a2ede](https://github.com/0x67/polaris-trade/commit/61a2edeee488e7c6ffad2e604973e80a88ab2765))
+* **exporter:** read otlp header values by secret name ([#145](https://github.com/0x67/polaris-trade/issues/145)) ([302933d](https://github.com/0x67/polaris-trade/commit/302933d86adb39a441e260654e2777162c7fe4da))
+
+
+### Documentation
+
+* **credentials:** document secret setup and hosting ([#159](https://github.com/0x67/polaris-trade/issues/159)) ([3e83db6](https://github.com/0x67/polaris-trade/commit/3e83db610d89043774e38331e2f49ce2a86a08be))
+
 ## [0.12.0](https://github.com/0x67/polaris-trade/compare/v0.11.0...v0.12.0) (2026-12-16)
 
 
