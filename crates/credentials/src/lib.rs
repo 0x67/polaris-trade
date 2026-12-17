@@ -21,7 +21,7 @@ mod store;
 #[cfg(test)]
 mod test_support;
 
-pub use credential::{Field, Fields, label};
+pub use credential::{Credential, CredentialConfig, Field, Fields, StaticField, label};
 pub use error::{CredentialError, KeychainFailure, RenewError};
 pub use lookup::{Source, lookup};
 pub use secret::Secret;

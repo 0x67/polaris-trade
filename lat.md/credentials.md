@@ -28,6 +28,14 @@ A [[crates/credentials/src/store.rs#TokenStore]] keeps a credential's token fiel
 
 The Keychain item contains the token document of [[crates/credentials/src/credential/document.rs#encode]]: the fields as JSON (`{"access":{"value":"<token>","expires":1797379200}}`, expiry in Unix seconds rounded down, `null` for none), then base64url without padding. That line has no space or quote for `security -i` to split on, and it starts with `ey`, never with `-`. [[crates/credentials/src/credential/document.rs#decode]] turns every failure into `Malformed` with the credential's name, since a parser's message can quote the document and so a token. The document has no version key: it caches tokens on a developer's Mac, and one that fails to decode costs a login. The module builds on macOS and in tests only, the one store that writes documents being macOS only.
 
+## Credential load
+
+A host declares each renewable login as a [[crates/credentials/src/credential.rs#CredentialConfig]] and loads it once at start with `load` on [[crates/credentials/src/credential.rs#Credential]], passing its token store.
+
+The config has the credential's name, the provider and account for the logs, and the static fields: each a [[crates/credentials/src/credential.rs#StaticField]] with the label it is read under and the secret name `lookup` reads it by, such as `password` from `BROKER_PASSWORD`. The load checks the credential's name with the lookup's name rule, since it becomes a Keychain account. It then looks up every static field, where the first lookup error fails the load, and reads the stored token fields under the credential's name.
+
+Stored fields that don't decode cost a login: the load logs a `warn` event naming the credential and goes on without tokens. Other store errors, such as an unreachable Keychain, fail it. On success one `info` event, `credential loaded`, gives the credential, provider and account, with `tokens` set to `stored` or `none`. Load each credential name once per process, or it renews twice.
+
 ## Keychain
 
 On macOS, [[crates/credentials/src/keychain.rs#find]] reads a generic password item by running `/usr/bin/security find-generic-password -g` by absolute path, so a `PATH` entry can't replace the tool.
@@ -46,12 +54,14 @@ Every failure is one of the enums below, and their messages and fields leave out
 
 ## Tests
 
-In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, and the `security` calls.
+In-crate tests cover the formatting contract of `Secret`, the order, name rules and logging of the lookup, the token document, the credential load, and the `security` calls.
 
 `debug_and_display_print_the_marker` checks that `{:?}`, `{:#?}` and `{}` print the marker and that a struct deriving `Debug` around a `Secret` shows its other fields but not the value. The two `compile_fail` doc tests on `Secret` run under `cargo test --doc`.
 
 The lookup tests in `src/lookup/tests.rs` use a fake environment and a temporary credentials directory. They check that the environment is read before a file, that a file is used when the environment lacks the name, the newline rule on both sides, `NotFound` and `CredentialsFile` naming the secret, that every refused name fails before a source that answers any name is read, that a 64-byte name is accepted, that a non-UTF-8 value fails without its value in the error, that the one `info` event has the name and source but not the value, that the Keychain is read after the environment and the directory, and that a Keychain failure fails the lookup.
 
 The document tests in `src/credential/document/tests.rs` pin the encoding of a two-field document, so a change that would make stored documents unreadable fails, and decode the pinned text back. An expiry of `1797379200.9` must decode to the whole second, and text that isn't base64url, an `expires` that isn't a number, a document cut short and a negative expiry must be `Malformed` without the token in `Display` or `Debug`.
+
+The load tests in `src/credential/tests.rs` take their fake sources from `src/test_support.rs`, along with a token store in memory whose next load can be made to fail. Static fields are read by their lookup names and tokens by the credential's name; a missing static field fails with its lookup name. A name with `/` is `InvalidName`, `MemoryOnly` loads without tokens, malformed stored tokens load as none with one `warn` event, and a Keychain failure from the store fails the load. The `credential loaded` event appears once, with `tokens` `stored` or `none` and no secret value.
 
 `exit_status_and_stderr_are_classified`, `password_line_is_decoded`, `value_at_the_limit_builds_one_line` and `value_over_the_limit_is_refused_before_running` in `src/keychain/tests.rs` run on macOS without touching the Keychain. Four more tests there are `#[ignore]`, since they use the login Keychain of the user who runs them. They check that an item added with `security add-generic-password` is found by `lookup`, a missing item is `None`, a non-ASCII value reads back as text, and a two-field document saved by the `Keychain` store loads back with the same labels, values and expiries. Each adds its item under an account unique to the run and deletes it when the test ends. Run them with `cargo nextest run -p polaris-credentials --run-ignored ignored-only`.
